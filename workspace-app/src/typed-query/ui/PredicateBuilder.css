@@ -33,3 +33,14 @@ fieldset.predicate-builder{margin:0;padding:0;border:0;min-width:0}.predicate-bu
 
 .pb-value-popup > input[type=search] { margin: 0 7px 5px; padding: 5px 7px; font-size: 12px; }
 .pb-value-options > button > small { color: var(--ink-muted); font-size: 11px; }
+
+/* Let each condition's controls share the height of its longest field label. */
+.pb-condition-main { align-items: stretch; }
+.pb-condition-main > .pb-field-picker { display: flex; }
+.pb-condition-main .pb-field-button,
+.pb-condition-main > .pb-operator,
+.pb-condition-main > .pb-value-control { height: auto; min-height: 36px; }
+.pb-condition-main .pb-value-toggle { height: auto; align-self: stretch; }
+.pb-condition-main > .pb-condition-not,
+.pb-condition-main > .pb-no-value { align-self: center; }
+.pb-condition-main .pb-protocol-alias { display: flex; align-items: center; line-height: normal; }
