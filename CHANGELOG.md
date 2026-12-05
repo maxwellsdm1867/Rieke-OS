@@ -2,6 +2,22 @@
 
 <!-- disco:changelog-insert -->
 
+<!-- disco:changelog-0.2.17:start -->
+## 0.2.17 - 2026-12-05
+
+[Download and release details](https://github.com/maxwellsdm1867/Rieke-OS/releases/tag/desktop-test-v0.2.17) · [Source tag: desktop-test-v0.2.17](https://github.com/maxwellsdm1867/Rieke-OS/tree/desktop-test-v0.2.17)
+
+Unsigned, unnotarized Apple silicon testing build.
+
+### What's new
+
+- Find recorded notes and custom metadata in the predicate field picker by searching **custom note**. Custom properties keep their recorded names, with the preparation, cell or other source level shown for context.
+- Choose existing **Cell notes**, **Prep notes**, and other recorded note values to filter epochs. Note matching uses the complete recorded text. Only note levels present in the recordings appear, and Workbench choices stay within its frozen review scope.
+- Build filters without premature red warnings for unfinished conditions. Field, comparison and value boxes now align in height, including fields with two-line labels.
+
+Packaged source: [`892a0b2`](https://github.com/maxwellsdm1867/Rieke-OS/commit/892a0b2f9dc5576ffc7c526bad18ec90819eabde). See the release notes for qualification evidence and testing limits.
+<!-- disco:changelog-0.2.17:end -->
+
 <!-- disco:changelog-0.2.16:start -->
 ## 0.2.16 - 2026-11-21
 
