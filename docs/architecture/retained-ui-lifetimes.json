@@ -4005,13 +4005,14 @@
       ]
     },
     "src/typed-query/predicateFieldPresentation.js": {
-      "fingerprint": "18ac0e47b07faf64507d7a60939e67a9c4a7bab2338d8ebf2992d29cf5ca8c15",
+      "fingerprint": "de9d05143dbc71fa3aeec60075bbf09e3a3b9ded916a5510ed6be57c3af5f24c",
       "sites": [],
       "lifetime": "transitive-dependency",
-      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof.",
+      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. Independent recorded-note lifecycle review (2026-12-05): Pure custom-property grouping and recorded-note search aliases preserve canonical field IDs; no subscriptions, storage, requests or consent are introduced.",
       "tests": [
         "src/presentationSessionsApp.test.js",
-        "src/presentationSessionsIntegration.test.js"
+        "src/presentationSessionsIntegration.test.js",
+        "src/typed-query/predicateFieldPresentation.test.js"
       ]
     },
     "src/typed-query/predicateIdentity.js": {
@@ -4058,7 +4059,7 @@
       ]
     },
     "src/typed-query/ui/PredicateBuilder.jsx": {
-      "fingerprint": "eb2d710679b6963b1c176e50d069f50dd543d94244e249e3bfde4af938176bc0",
+      "fingerprint": "8daf3196c8f1594bc7e941a64735f4c3a0691d0358d9b84eae7db6508b1827c4",
       "sites": [
         {
           "owner": "FieldPicker",
@@ -4087,16 +4088,17 @@
         }
       ],
       "lifetime": "semantic-chooser-state + active-global-handlers",
-      "reason": "Search/category resets chooser limit/active choice; explicit open/position and keyboard-choice keys control focus/scroll. Global outside/position listeners and popover render only while retained owner is active; cleanup still runs independently. Preview cleanup (2026-10-19): the field picker no longer renders distinct-value counts/examples (only the removed dialog summaries supplied them); effect sites unchanged. Exact JSON and value signatures are H5-specific typed alternatives in the existing condition editor, sharing its retained-view and submission lifetime. The H5 option and selected condition render the decoded leaf and parent heading from the registry. Pointer and keyboard selection pass the original field object. Scalar value controls receive only the applicable field and lookup scope. A changed field, operator, source generation or membership scope remounts the open chooser.",
+      "reason": "Search/category resets chooser limit/active choice; explicit open/position and keyboard-choice keys control focus/scroll. Global outside/position listeners and popover render only while retained owner is active; cleanup still runs independently. Preview cleanup (2026-10-19): the field picker no longer renders distinct-value counts/examples (only the removed dialog summaries supplied them); effect sites unchanged. Exact JSON and value signatures are H5-specific typed alternatives in the existing condition editor, sharing its retained-view and submission lifetime. The H5 option and selected condition render the decoded leaf and parent heading from the registry. Pointer and keyboard selection pass the original field object. Scalar value controls receive only the applicable field and lookup scope. A changed field, operator, source generation or membership scope remounts the open chooser. Independent recorded-note lifecycle review (2026-12-05): Recorded-note selection uses the existing active-owned chooser; frozen lookups are admitted only for note fields. The value component key now includes the complete frozen context alongside field, operator, protocol, filters and generation, retiring the old chooser on authority changes. Field-picker listener cleanup and active-only portal/focus guards are unchanged.",
       "tests": [
         "src/useSemanticReset.test.js",
         "src/semanticPresentationControls.test.js",
         "src/typed-query/predicateState.test.js",
-        "src/requested-summaries/requestedSummariesLifecycle.test.js"
+        "src/requested-summaries/requestedSummariesLifecycle.test.js",
+        "src/predicateDialogLifecycle.test.js"
       ]
     },
     "src/typed-query/ui/PredicateDialog.jsx": {
-      "fingerprint": "bb81b41145e9e07962790a98bee67af6b433be6908da7ff733dd2fbd842096b8",
+      "fingerprint": "904233bb5e31e9986161f49456b7265aa39bd2a6ae486393cc8f1eb7e18389de",
       "sites": [
         {
           "owner": "PredicateDialog",
@@ -4105,16 +4107,17 @@
         }
       ],
       "lifetime": "authored-presentation-versus-consent",
-      "reason": "Names and authored predicates are checkpointed separately. Mixed-protocol review, propagation preview and candidate count/summary consent always refresh under current scope. Reconnect or restart must never revive confirmation, leases or destructive intent. Predicate modal is active-view owned. Summary-after-query review (2026-10-18): predicate editing requests no field statistics (field-summary hook, status and preferred-summary controls removed); explicit preview counts are unchanged. Effect sites unchanged. Preview removal (2026-10-19): the dialog sends no request while a query is built (preview button, candidate/global preview reads, count-preview summary job and their reset effect removed). Remaining effects: retained modal and unmount abort of the explicit search. The current field registry advertises on-demand scalar values. Main Search uses project scope and the ordinary protocol filter passes its actual membership and filters. Custom frozen contexts omit remote choices and stale catalog choices.",
+      "reason": "Names and authored predicates are checkpointed separately. Mixed-protocol review, propagation preview and candidate count/summary consent always refresh under current scope. Reconnect or restart must never revive confirmation, leases or destructive intent. Predicate modal is active-view owned. Summary-after-query review (2026-10-18): predicate editing requests no field statistics (field-summary hook, status and preferred-summary controls removed); explicit preview counts are unchanged. Effect sites unchanged. Preview removal (2026-10-19): the dialog sends no request while a query is built (preview button, candidate/global preview reads, count-preview summary job and their reset effect removed). Remaining effects: retained modal and unmount abort of the explicit search. The current field registry advertises on-demand scalar values. Main Search uses project scope and the ordinary protocol filter passes its actual membership and filters. Custom frozen contexts omit ordinary scalar remote choices and stale catalog choices; advertised frozen note choices use their candidate-owned endpoint. Independent recorded-note lifecycle review (2026-12-05): The advertised frozen-note capability passes the existing read context into a note-only value chooser; frozen catalog choices remain stripped. Authored drafts, retained modal ownership and explicit-search AbortController cleanup are unchanged. Incomplete compilation suppresses only premature validation text while submission remains disabled; invalid later siblings and search errors remain visible. No preview or summary request is added.",
       "tests": [
         "src/authoredDrafts.test.js",
         "src/semanticPresentationControls.test.js",
         "src/protocolPredicateWorkflow.test.js",
-        "src/requested-summaries/requestedSummariesLifecycle.test.js"
+        "src/requested-summaries/requestedSummariesLifecycle.test.js",
+        "src/predicateDialogLifecycle.test.js"
       ]
     },
     "src/typed-query/ui/PredicateValueInput.jsx": {
-      "fingerprint": "b8c757eedc0b7c4f25beabeabc64bc1d7cd091c04bd652a75bbd9629854d09fe",
+      "fingerprint": "b0ba1ff5910c1557898050e93ce423d0f3cda4493545ed1df3bc0a5eaf153d23",
       "sites": [
         {
           "owner": "PredicateValueInput",
@@ -4138,11 +4141,13 @@
         }
       ],
       "lifetime": "semantic-option-scroll + active-global-handlers",
-      "reason": "Selected option identity controls list scroll. Active retained owner gates global outside/position listeners and popover. Disabled-state close and live tag vocabulary keep their existing ordinary effects. Only an open scalar chooser reads the selected field from the registry generation and query scope through useResource; close, disable, field/scope change and hidden retained state retire its request. Selections preserve the typed value and append alternatives without converting previous 64-bit integer literals. Search focus waits for the popup and its containment ref to mount; both pointer and keyboard can reach it. The active recorded-value filter exposes its keyboard option. Successful selection and Escape restore the primary editable caret for scalar and alternative values. Outside pointer dismissal preserves the clicked control\u2019s focus.",
+      "reason": "Selected option identity controls list scroll. Active retained owner gates global outside/position listeners and popover. Disabled-state close and live tag vocabulary keep their existing ordinary effects. Only an open scalar chooser reads the selected field from the registry generation and query scope through useResource; close, disable, field/scope change and hidden retained state retire its request. Selections preserve the typed value and append alternatives without converting previous 64-bit integer literals. Search focus waits for the popup and its containment ref to mount; both pointer and keyboard can reach it. The active recorded-value filter exposes its keyboard option. Successful selection and Escape restore the primary editable caret for scalar and alternative values. Outside pointer dismissal preserves the clicked control\u2019s focus. Independent recorded-note lifecycle review (2026-12-05): An unfilled recorded-note chooser opens on mount, but its request still uses useResource active visibility, cancellation and generation identity; global listeners, focus and portal remain active-retained gated. Frozen requests use the candidate root, scope revision, optional selection token and filters, never the live route; choices additionally require matching candidate and binding fences. Note input is read-only; an explicit choice marks even empty text as selected, closes the menu and restores input focus. No supported effect site or cleanup changed.",
       "tests": [
         "src/useSemanticReset.test.js",
         "src/semanticPresentationControls.test.js",
-        "src/requested-summaries/requestedSummariesLifecycle.test.js"
+        "src/requested-summaries/requestedSummariesLifecycle.test.js",
+        "src/retainedWorkspaceViews.test.js",
+        "src/traces/retainedReadLifecycle.test.js"
       ]
     },
     "src/typed-query/ui/ProtocolViewFilter.jsx": {
@@ -4206,10 +4211,10 @@
       ]
     },
     "src/typed-query/ui/predicateEditor.js": {
-      "fingerprint": "4c80a8127c1e0f9f1ca2013a4744abd027d8f1dea6fef12a1cfe320d572f8249",
+      "fingerprint": "a9acc207bdce1f9c2ba0846933b01661340cc3e1ef4979c7555d0c6a4faf7fa2",
       "sites": [],
       "lifetime": "transitive-dependency",
-      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. H5 numeric, structured and array fields choose exact text by default so the editor preserves raw integer digits before compilation.",
+      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. H5 numeric, structured and array fields choose exact text by default so the editor preserves raw integer digits before compilation. Independent recorded-note lifecycle review (2026-12-05): Pure note-field recognition chooses string membership and initializes an unchosen-value marker. It changes draft defaults only, with no request, effect, persistence or authority owner.",
       "tests": [
         "src/presentationSessionsApp.test.js",
         "src/presentationSessionsIntegration.test.js",
@@ -4217,15 +4222,16 @@
       ]
     },
     "src/typed-query/ui/predicateState.js": {
-      "fingerprint": "12e0a5009a3444aeb44006528b4b4f51e3c88efbdb0dab56ddf505acf4aa837a",
+      "fingerprint": "46959de4ac686e6b02367bdb1e9196712fe0d66828f49a398f41778abb9f016b",
       "sites": [],
       "lifetime": "transitive-dependency",
-      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. Raw-H5 predicate drafts round-trip exact JSON strings and bounded digest comparisons without routing acquisition integers through JavaScript numeric conversion. Encoded number choices preserve the original JSON characters for a scalar or alternatives list when the browser cannot represent the value as a safe number.",
+      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. Raw-H5 predicate drafts round-trip exact JSON strings and bounded digest comparisons without routing acquisition integers through JavaScript numeric conversion. Encoded number choices preserve the original JSON characters for a scalar or alternatives list when the browser cannot represent the value as a safe number. Independent recorded-note lifecycle review (2026-12-05): Restored note predicates preserve explicitly selected empty text; fresh unchosen notes cannot compile as empty-note matches. Missing input carries an incomplete marker, and group compilation checks later siblings before reporting incompleteness. These synchronous compiler rules neither acquire authority nor submit a request; exact types and bounds remain enforced.",
       "tests": [
         "src/presentationSessionsApp.test.js",
         "src/presentationSessionsIntegration.test.js",
         "src/typed-query/predicateState.test.js",
-        "src/requested-summaries/requestedSummariesLifecycle.test.js"
+        "src/requested-summaries/requestedSummariesLifecycle.test.js",
+        "src/predicateDialogLifecycle.test.js"
       ]
     },
     "src/undo/mutationUndo.js": {
