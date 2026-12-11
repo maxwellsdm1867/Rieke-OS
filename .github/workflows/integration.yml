@@ -6,8 +6,8 @@ on:
         description: Parent commit of a staged release-page update
         required: true
         type: string
+  # Dependent PRs target their parent branch and need the same merge verdict.
   pull_request:
-    branches: [main, master]
   push:
     branches: [main, master]
 permissions:
