@@ -577,10 +577,10 @@ class Acceptance {
     // Arm the destination before the Save & export action: production starts the
     // download immediately after its POST receipt, before a manual link exists.
     await this.app.evaluate(({session},{filename,owner,origin})=>{
-      global.__organizationDownload=new Promise(resolve=>session.fromPartition('rieke-desktop').once('will-download',(_event,item,contents)=>{
-        let url;try{url=new URL(item.getURL());}catch {resolve({state:'unexpected-download'});return;}
+      global.__organizationDownload=new Promise(resolve=>session.fromPartition('rieke-desktop').once('will-download',(event,item,contents)=>{
+        let url;try{url=new URL(item.getURL());}catch {event.preventDefault();resolve({state:'unexpected-download'});return;}
         if(contents?.id!==owner||url.origin!==origin||url.search||url.hash||!/^\/api\/exports\/[a-f0-9-]{36}\/download$/i.test(url.pathname)) {
-          resolve({state:'unexpected-download'});return;
+          event.preventDefault();resolve({state:'unexpected-download'});return;
         }
         item.setSavePath(filename);
         item.once('done',(_e,state)=>resolve({state,path:item.getSavePath(),url:item.getURL(),renderer_id:contents.id}));

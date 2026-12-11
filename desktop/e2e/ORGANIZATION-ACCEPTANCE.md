@@ -466,5 +466,6 @@ second manual download link. The POST must return the source-defined 201 receipt
 for the requested format, empty export filters, include-unreviewed policy and 63
 epochs. The file must originate from the exact renderer and receipt dataset URL;
 its SHA-256 must equal the saved artifact hash. Dataset and event UUIDs remain in
-the evidence. Unknown download owners/URLs or mismatched receipts fail without a
-scientific retry; independent SQLite/MAT readback still checks all exact members.
+the evidence. Unknown download owners/URLs are synchronously cancelled with the download
+event's preventDefault before reporting failure. Mismatched receipts also fail
+without a scientific retry; independent SQLite/MAT readback still checks all exact members.
