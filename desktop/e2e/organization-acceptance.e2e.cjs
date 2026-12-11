@@ -8,7 +8,7 @@ const os = require('node:os');
 const {createHash,randomUUID} = require('node:crypto');
 const {OwnedProcesses,within,run} = require('./organization-ownership.cjs');
 const {OwnedApplication,safeMessage} = require('./organization-owned-launcher.cjs');
-const {showProjectSidebar} = require('./renderer-target.cjs');
+const {showProjectSidebar,rendererId} = require('./renderer-target.cjs');
 const ROOT = path.resolve(__dirname,'../..');
 const SOURCE_FILES = ['desktop/e2e/organization-acceptance.e2e.cjs',
   'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs',
@@ -531,34 +531,56 @@ class Acceptance {
     await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
     return {...verified,operation_uuid:saved.value.operation_uuid,opaque_group_save_observed:true,actual_tree_editor:true};
   }
-  async saveDownload(filename,click) {
+  async saveDownload(filename,format,click) {
     assert.ok(within(this.downloads,filename));await assert.rejects(fs.lstat(filename),{code:'ENOENT'});
-    await this.app.evaluate(({session},filename)=>{
-      global.__organizationDownload=new Promise(resolve=>session.fromPartition('rieke-desktop').once('will-download',(_event,item)=>{
-        item.setSavePath(filename);item.once('done',(_e,state)=>resolve({state,path:item.getSavePath(),url:item.getURL()}));
+    const owner=await rendererId(this.app,this.page),origin=new URL(this.page.url()).origin;
+    assert.ok(Number.isInteger(owner)&&owner>0,'Download requires exact renderer identity');
+    // Arm the destination before the Save & export action: production starts the
+    // download immediately after its POST receipt, before a manual link exists.
+    await this.app.evaluate(({session},{filename,owner,origin})=>{
+      global.__organizationDownload=new Promise(resolve=>session.fromPartition('rieke-desktop').once('will-download',(_event,item,contents)=>{
+        let url;try{url=new URL(item.getURL());}catch {resolve({state:'unexpected-download'});return;}
+        if(contents?.id!==owner||url.origin!==origin||url.search||url.hash||!/^\/api\/exports\/[a-f0-9-]{36}\/download$/i.test(url.pathname)) {
+          resolve({state:'unexpected-download'});return;
+        }
+        item.setSavePath(filename);
+        item.once('done',(_e,state)=>resolve({state,path:item.getSavePath(),url:item.getURL(),renderer_id:contents.id}));
       }));
-    },filename);
-    await click();
-    const result=await Promise.race([this.app.evaluate(()=>global.__organizationDownload,undefined,{timeout:this.budget(90000)}),delay(this.budget(90000)).then(()=>{throw Error('Download timed out');})]);
-    assert.equal(result.state,'completed');assert.equal(result.path,filename);assert.equal(new URL(result.url).origin,new URL(this.page.url()).origin);
-    return {sha256:await fileSha(filename),size:(await fs.stat(filename)).size};
+    },{filename,owner,origin});
+    const receipt=await click();
+    assert.equal(receipt.format,format);assert.equal(receipt.epoch_count,63);
+    for(const key of ['dataset_uuid','event_uuid'])assert.match(receipt[key]||'',/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i);
+    assert.match(receipt.artifact_sha256||'',/^[a-f0-9]{64}$/);
+    assert.equal(receipt.download_url,`/api/exports/${receipt.dataset_uuid}/download`);
+    const result=await this.app.evaluate(()=>global.__organizationDownload,undefined,{timeout:this.budget(90000)});
+    assert.equal(result.state,'completed');assert.equal(result.path,filename);assert.equal(result.renderer_id,owner);
+    assert.equal(result.url,new URL(receipt.download_url,origin).href,'Download must belong to this POST receipt');
+    const actual=await fileSha(filename);assert.equal(actual,receipt.artifact_sha256,'Downloaded bytes differ from saved export receipt');
+    const stat=await fs.lstat(filename);assert.ok(stat.isFile()&&!stat.isSymbolicLink());
+    return {sha256:actual,size:stat.size,dataset_uuid:receipt.dataset_uuid,event_uuid:receipt.event_uuid,
+      epoch_count:receipt.epoch_count,automatic_download:true};
   }
   async exports() {
     const exports={};
-    for(const [format,radio,label,filename] of [
-      ['wheeler-sqlite',/Wheeler SQL database/,'Download SQLite database','recordings.sqlite'],
-      ['matlab-mat',/MATLAB data \(\.mat\)/,'Download MAT data','recordings.mat']]) {
+    for(const [format,radio,filename] of [
+      ['wheeler-sqlite',/Wheeler SQL database/,'recordings.sqlite'],
+      ['matlab-mat',/MATLAB data \(\.mat\)/,'recordings.mat']]) {
       await this.page.getByRole('button',{name:'Export',exact:true}).first().click();
       const dialog=this.page.getByRole('dialog',{name:'Export protocol',exact:true});
       await dialog.getByRole('radio',{name:radio}).check();await dialog.getByRole('button',{name:'All protocol recordings',exact:true}).click();
       await dialog.getByRole('combobox',{name:'Export membership policy',exact:true}).selectOption('include_unreviewed');
       await dialog.getByRole('textbox',{name:'Export name',exact:true}).fill('Synthetic organization '+format);
-      const responsePromise=this.page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname===`/api/protocols/${this.protocol}/exports`);
-      this.assertActive();
-      await dialog.getByRole('button',{name:'Save & export 63 epochs',exact:true}).click();
-      const response=await responsePromise;assert.equal(response.status(),200);
-      const posted=response.request().postDataJSON();assert.equal(posted.format,format);assert.deepEqual(posted.filters,{});assert.ok(posted.query_revision);
-      exports[format]=await this.saveDownload(path.join(this.downloads,filename),()=>dialog.getByRole('link',{name:label,exact:true}).click());
+      exports[format]=await this.saveDownload(path.join(this.downloads,filename),format,async()=>{
+        const responsePromise=this.page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname===`/api/protocols/${this.protocol}/exports`,
+          {timeout:this.budget(90000)});
+        void responsePromise.catch(()=>{}); // A failed click still leaves this bounded observer; never retry the mutation.
+        this.assertActive();
+        await dialog.getByRole('button',{name:'Save & export 63 epochs',exact:true}).click();
+        const response=await responsePromise;assert.equal(response.status(),201);
+        const posted=response.request().postDataJSON();assert.equal(posted.format,format);assert.deepEqual(posted.filters,{});
+        assert.equal(posted.review_policy,'include_unreviewed');assert.ok(posted.query_revision);
+        return response.json();
+      });
       await dialog.getByRole('button',{name:'Close protocol export',exact:true}).click();
     }
     this.exportHashes=exports;return {all_protocol_epochs:63,formats:exports};

@@ -27,9 +27,9 @@ test('owned launcher refuses hidden attachment and launcher health errors',async
 });
 function acceptance({filesystem}={}) {
   const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs'),moduleObject={exports:{}};
-  new vm.Script(fs.readFileSync(filename,'utf8')+'\nmodule.exports.TestAcceptance=Acceptance;',{filename}).runInNewContext({
+  new vm.Script(fs.readFileSync(filename,'utf8')+'\nmodule.exports.TestAcceptance=Acceptance;module.exports.TestJSON=JSON;',{filename}).runInNewContext({
     require:name=>name==='node:fs/promises'&&filesystem?filesystem:createRequire(filename)(name),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,setTimeout,clearTimeout});
-  const value=new moduleObject.exports.TestAcceptance({});value.budget=cap=>cap;
+  const value=new moduleObject.exports.TestAcceptance({});value.budget=cap=>cap;value.fixtureJSON=moduleObject.exports.TestJSON;
   return value;
 }
 function observedPage() {const page=new EventEmitter();page.setDefaultTimeout=()=>{};return page;}
@@ -221,4 +221,67 @@ test('inspection and group-tag selectors remain bound to current product control
   assert.match(read('workspace-app/src/epoch-browser/ui/EpochBrowserChrome.jsx'),/aria-label="View tree"/);
   assert.match(read('workspace-app/src/tree-browser/ui/ColumnTree.jsx'),/className="tp-group-tag-wrap"/);
   assert.match(read('workspace-app/src/annotations/ui/TreeGroupTags.jsx'),/label='Tag this group'/);
+});
+
+async function downloadFixture(t,{wrongOwner=false,wrongURL=false,wrongHash=false,wrongCount=false,wrongDataset=false,completion='completed'}={}) {
+  const fsp=require('node:fs/promises'),os=require('node:os'),{createHash}=require('node:crypto');
+  const a=acceptance(),session=new EventEmitter(),origin='http://127.0.0.1:1234',events=[];
+  a.downloads=await fsp.mkdtemp(path.join(os.tmpdir(),'disco-owned-download-test-'));t.after(()=>fsp.rm(a.downloads,{recursive:true,force:true}));
+  const main=vm.createContext({global:{},URL,electron:{webContents:{fromDevToolsTargetId:target=>{assert.equal(target,'owned-target');return {id:3};}},
+    session:{fromPartition:partition=>{assert.equal(partition,'rieke-desktop');return session;}}}});
+  a.app={evaluate:async(fn,arg)=>{main.argument=arg;return vm.runInContext('('+fn.toString()+')(electron,argument)',main);}};
+  a.page={url:()=>origin+'/',context:()=>({newCDPSession:async()=>({send:async()=>({targetInfo:{targetId:'owned-target'}}),detach:async()=>{}})})};
+  let sequence=0;
+  function receipt(format) {
+    const uuid='11111111-2222-3333-4444-'+String(++sequence).padStart(12,'0');
+    const bytes=Buffer.from('owned export '+format);
+    return {format,dataset_uuid:uuid,event_uuid:'aaaaaaaa-bbbb-cccc-dddd-'+String(sequence).padStart(12,'0'),epoch_count:wrongCount?62:63,
+      artifact_sha256:wrongHash?'0'.repeat(64):createHash('sha256').update(bytes).digest('hex'),download_url:'/api/exports/'+uuid+'/download',bytes};
+  }
+  async function download(value) {
+    assert.equal(session.listenerCount('will-download'),1,'Destination must be registered before the automatic download');events.push('automatic-download');
+    const item=new EventEmitter();let savedPath;
+    item.getURL=()=>wrongURL?'https://foreign.invalid/file':origin+(wrongDataset?'/api/exports/99999999-8888-7777-6666-555555555555/download':value.download_url);
+    item.setSavePath=filename=>{savedPath=filename;events.push('set-owned-destination');};item.getSavePath=()=>savedPath;
+    session.emit('will-download',{},item,{id:wrongOwner?4:3});
+    if(savedPath){await fsp.writeFile(savedPath,value.bytes);item.emit('done',{},completion);}
+  }
+  return {a,receipt,download,events};
+}
+test('first automatic export download is armed before the action and bound to its receipt',async t=>{
+  const {a,receipt,download,events}=await downloadFixture(t);let clicks=0;const saved=receipt('wheeler-sqlite');
+  const result=await a.saveDownload(path.join(a.downloads,'recordings.sqlite'),'wheeler-sqlite',async()=>{clicks++;await download(saved);return saved;});
+  assert.equal(clicks,1);assert.deepEqual(events,['automatic-download','set-owned-destination']);
+  assert.equal(result.dataset_uuid,saved.dataset_uuid);assert.equal(result.event_uuid,saved.event_uuid);assert.equal(result.sha256,saved.artifact_sha256);assert.equal(result.epoch_count,63);assert.equal(result.automatic_download,true);
+});
+for(const option of ['wrongOwner','wrongURL','wrongHash','wrongCount','wrongDataset','cancelled'])test('automatic download refuses '+option+' evidence',async t=>{
+  const {a,receipt,download}=await downloadFixture(t,option==='cancelled'?{completion:'cancelled'}:{[option]:true});const saved=receipt('wheeler-sqlite');
+  await assert.rejects(a.saveDownload(path.join(a.downloads,'recordings.sqlite'),'wheeler-sqlite',async()=>{await download(saved);return saved;}));
+});
+for(const status of [201,200])test(`protocol exports require status ${status===201?'201 and one automatic download per format':'201 rather than an unexpected 200'}`,async t=>{
+  const {a,receipt,download,events}=await downloadFixture(t);a.protocol='protocol';a.assertActive=()=>{};
+  let format,responseMatch,responseResolve,clicks=0,closed=0,policy;
+  const dialog={getByRole:(role,{name})=>{
+    assert.notEqual(role,'link','Do not issue a second manual download');
+    if(role==='radio')return {check:async()=>{format=name.test('Wheeler SQL database')?'wheeler-sqlite':'matlab-mat';}};
+    if(role==='combobox')return {selectOption:async value=>{policy=value;}};
+    if(role==='textbox')return {fill:async()=>{}};
+    return {click:async()=>{
+      if(name==='Save & export 63 epochs'){
+        clicks++;const saved=receipt(format),posted=a.fixtureJSON.parse(JSON.stringify({format,filters:{},review_policy:policy,query_revision:'query-revision'}));
+        const response={url:()=>`http://127.0.0.1:1234/api/protocols/${a.protocol}/exports`,status:()=>status,request:()=>({method:()=> 'POST',postDataJSON:()=>posted}),json:async()=>saved};
+        assert.equal(responseMatch(response),true);responseResolve(response);await download(saved);
+      }else if(name==='Close protocol export')closed++;else assert.equal(name,'All protocol recordings');
+    }};
+  }};
+  a.page.getByRole=(role,{name})=>{if(role==='dialog'){assert.equal(name,'Export protocol');return dialog;}assert.equal(role,'button');assert.equal(name,'Export');return {first:()=>({click:async()=>{}})};};
+  a.page.waitForResponse=(predicate)=>{responseMatch=predicate;return new Promise(resolve=>{responseResolve=resolve;});};
+  if(status===201){const result=await a.exports();assert.equal(clicks,2);assert.equal(closed,2);assert.equal(result.all_protocol_epochs,63);assert.equal(Object.keys(result.formats).length,2);assert.equal(events.filter(value=>value==='automatic-download').length,2);}
+  else{await assert.rejects(a.exports());assert.equal(clicks,1);assert.equal(closed,0);}
+});
+test('automatic-download and response checks match current product export source',()=>{
+  const root=path.resolve(__dirname,'../..');
+  assert.match(fs.readFileSync(path.join(root,'workspace-app/src/App.jsx'),'utf8'),/setResult\(r\);downloadExport\(r\);/);
+  assert.match(fs.readFileSync(path.join(root,'python/workspace_api.py'),'utf8'),/return jsonify\(saved\), 201/);
+  assert.match(fs.readFileSync(path.join(root,'python/disco/decisions/curation.py'),'utf8'),/"artifact_sha256": artifact_sha256/);
 });

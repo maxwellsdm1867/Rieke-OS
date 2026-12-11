@@ -445,3 +445,12 @@ editor's cell-B branch and exact two-epoch Tag control. The browse-only split tr
 does not provide group-tag controls. One fresh group preview and one group-save
 response from this session are required, followed by exact UUID/profile readback.
 The controller returns through Back to split tree before opening export controls.
+
+The export controller arms the owned destination before the actual Save & export
+action, then captures that action's first automatic download. It never follows a
+second manual download link. The POST must return the source-defined 201 receipt
+for the requested format, empty export filters, include-unreviewed policy and 63
+epochs. The file must originate from the exact renderer and receipt dataset URL;
+its SHA-256 must equal the saved artifact hash. Dataset and event UUIDs remain in
+the evidence. Unknown download owners/URLs or mismatched receipts fail without a
+scientific retry; independent SQLite/MAT readback still checks all exact members.
