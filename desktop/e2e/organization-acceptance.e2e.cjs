@@ -10,7 +10,8 @@ const {OwnedProcesses,within,run} = require('./organization-ownership.cjs');
 const {OwnedApplication,safeMessage} = require('./organization-owned-launcher.cjs');
 const ROOT = path.resolve(__dirname,'../..');
 const SOURCE_FILES = ['desktop/e2e/organization-acceptance.e2e.cjs',
-  'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs','tools/organization_e2e_fixture.py',
+  'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs',
+  'desktop/e2e/renderer-target.cjs','tools/organization_e2e_fixture.py',
   'tools/organization_e2e_readback.py','desktop/e2e/ORGANIZATION-ACCEPTANCE.md'];
 const RUNTIME_FILES=['desktop/runtime-generations.cjs','desktop/runtime-store.py',
   'desktop/bootstrap.cjs','desktop/updater-validation.cjs','desktop/physical-fs.cjs'];
@@ -118,7 +119,7 @@ class Acceptance {
   constructor(args) {
     this.args=args; this.page=null; this.app=null; this.process=null; this.owner=null;
     this.abort=false; this.responses=[]; this.pending=[]; this.quitRequested=false;
-    this.controllerReads=new Set();this.requestSequence=0;
+    this.controllerReads=new Set();this.requestSequence=0;this.observedPages=new WeakSet();
     this.receipt={format:'disco-organization-acceptance',version:1,status:'unrun',
       started_at:new Date().toISOString(),checks:STEPS.map(name=>({name,status:'unrun'})),
       failures:[],limits:['Synthetic correctness only; no performance or release qualification.',
@@ -312,13 +313,25 @@ class Acceptance {
       return {sandbox:value.sandbox,contextIsolation:value.contextIsolation,nodeIntegration:value.nodeIntegration,webSecurity:value.webSecurity};
     });
     assert.deepEqual(preferences,{sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true});
-    this.page.on('pageerror',error=>this.receipt.failures.push({kind:'pageerror',message:error.message}));
-    this.page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
-    this.page.on('request',request=>{
+    this.observePage(this.page);
+    if(!this.firstSession)await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
+    assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
+    const service=JSON.parse(await fs.readFile(path.join(this.userData,'desktop-service.json'),'utf8'));
+    assert.ok(within(this.bundle,service.executable)); assert.ok(service.session_id);
+    this.session=service.session_id;
+    await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
+    return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true,...await this.verifyAdmission()};
+  }
+  observePage(page) {
+    if(this.observedPages.has(page))return;
+    this.observedPages.add(page);
+    page.on('pageerror',error=>this.receipt.failures.push({kind:'pageerror',message:error.message}));
+    page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
+    page.on('request',request=>{
       const url=new URL(request.url());
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
     });
-    this.page.on('response',response=>{
+    page.on('response',response=>{
       const url=new URL(response.url());
       if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
         const provenance={path:url.pathname,url:response.url(),session_id:this.session,request_id:++this.requestSequence,
@@ -328,13 +341,11 @@ class Acceptance {
         this.pending.push(pending);
       }
     });
-    await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
-    assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
-    const service=JSON.parse(await fs.readFile(path.join(this.userData,'desktop-service.json'),'utf8'));
-    assert.ok(within(this.bundle,service.executable)); assert.ok(service.session_id);
-    this.session=service.session_id;
-    await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
-    return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true,...await this.verifyAdmission()};
+  }
+  async bindRenderer(projectName) {
+    this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
+    this.page.setDefaultTimeout(this.budget(20000));this.observePage(this.page);
+    return this.page;
   }
   async selectAuthor() {
     const profiles=await this.api('/api/annotation-profiles');
@@ -363,6 +374,7 @@ class Acceptance {
     assert.equal(await form.locator('#new-project-directory').inputValue(),this.projectPath);
     this.assertActive();
     await form.getByRole('button',{name:'Create & open',exact:true}).click();
+    await this.bindRenderer(this.projectName);
     await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
     this.project=(await this.api('/api/projects')).current_project_uuid; assert.ok(this.project);
     this.firstSession=this.session;await this.selectAuthor();await this.projectOwnership();
@@ -603,7 +615,19 @@ class Acceptance {
   }
   async reopen() {
     await this.launch();assert.notEqual(this.session,this.firstSession);
-    await this.page.getByRole('button',{name:new RegExp('^Open '+this.projectName+',')}).click();
+    // Normal startup can restore the project directly or show the launcher.
+    // Rebind before inspecting either state; a retained hidden launcher cannot
+    // qualify a click. Both routes still require the visible project identity.
+    await this.poll(async()=>{
+      await this.bindRenderer();
+      if(await this.page.getByRole('button',{name:`${this.projectName}, current project`,exact:true}).isVisible())return true;
+      if(await this.page.getByRole('heading',{name:'Your projects',exact:true}).isVisible()) {
+        await this.page.getByRole('button',{name:`Open ${this.projectName}, ${this.projectPath}`,exact:true}).click();
+        return true;
+      }
+      return false;
+    },{timeout:90000});
+    await this.bindRenderer(this.projectName);
     await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
     assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
     const profiles=await this.api('/api/annotation-profiles');assert.equal(profiles.selected_profile_uuid,this.profile);

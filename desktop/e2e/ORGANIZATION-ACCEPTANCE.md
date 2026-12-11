@@ -81,6 +81,7 @@ external JSON execution gate names both commits explicitly:
     "desktop/e2e/organization-acceptance.e2e.cjs": "SHA256",
     "desktop/e2e/organization-ownership.cjs": "SHA256",
     "desktop/e2e/organization-owned-launcher.cjs": "SHA256",
+    "desktop/e2e/renderer-target.cjs": "SHA256",
     "tools/organization_e2e_fixture.py": "SHA256",
     "tools/organization_e2e_readback.py": "SHA256",
     "desktop/e2e/ORGANIZATION-ACCEPTANCE.md": "SHA256",
@@ -359,3 +360,18 @@ No helper/app/native execution was performed during implementation.
 Pin both reviewed Playwright-core source hashes in the external gate, and bind
 the new helper alongside all existing harness source files. Any changed runtime
 or dependency pin needs deliberate review, never automatic hash replacement.
+
+## Visible renderer binding
+
+The owned launcher reuses the hash-bound `renderer-target.cjs` qualification
+helper. It selects the one visible main-owned attached WebContentsView (or legacy
+scientific BrowserWindow), maps its exact CDP target to WebContents ID, checks DOM
+visibility, and rechecks attachment after asynchronous reads. The helper is a
+harness dependency, not a packaged runtime dependency. Discovery diagnostics are
+disabled here so failures remain in the external receipt; no source-tree dump or
+raw debugger endpoint is written. Hidden retained documents never qualify.
+
+After project creation and cold reopening, the controller rebinds and attaches
+request/error observers once per actual page. Cold reopening accepts ordinary
+startup restoration or a visible launcher followed by the actual Open button;
+both require the same visible project name and existing UUID/path checks.

@@ -5,6 +5,7 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {createHash}=require('node:crypto');
+const {waitForRenderer}=require('./renderer-target.cjs');
 const MAX_MESSAGE=16*1024*1024;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -220,31 +221,13 @@ class OwnedApplication {
     assert.ok(this.inspector,'Main quit/evaluation channel unavailable; normal recovery required');
     return this.inspector.evaluate(fn,arg,options.timeout??this.budget(20000));
   }
-  async firstWindow({timeout}) {
-    const end=Date.now()+timeout;
-    while(Date.now()<end) {
-      this.assertHealthy();
-      const windows=await this.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().filter(w=>!w.isDestroyed()).map(w=>({
-        rendererProcessId:w.webContents.getProcessId(),url:w.webContents.getURL(),id:w.id}))); // supplementary process identity only
-      const expected=windows.filter(w=>/^http:\/\/127\.0\.0\.1:\d+(?:\/|$)/.test(w.url));
-      if(expected.length===1) {
-        const pages=this.browser.contexts().flatMap(context=>context.pages()).filter(page=>page.url()===expected[0].url);
-        if(pages.length===1) {
-          const session=await pages[0].context().newCDPSession(pages[0]);
-          try {
-            const {targetInfo}=await session.send('Target.getTargetInfo');
-            const mapping=await this.evaluate(({webContents,BrowserWindow},id)=>{
-              const contents=webContents.fromDevToolsTargetId(id);const window=contents&&BrowserWindow.fromWebContents(contents);
-              return window?{windowId:window.id,url:contents.getURL()}:null;
-            },targetInfo.targetId);
-            assert.equal(mapping?.windowId,expected[0].id);assert.equal(mapping.url,expected[0].url);
-          }finally{await session.detach();}
-          return pages[0];
-        }
-      }
-      await delay(50);
-    }
-    throw Error('Exact owned renderer unavailable; normal recovery required');
+  async firstWindow({timeout,projectName}={}) {
+    this.assertHealthy();
+    // The scientific document may be an attached WebContentsView. Bind its
+    // exact CDP identity and visible attachment, never a URL or page ordering.
+    const page=await waitForRenderer(this,{timeout,projectName,diagnostics:false,
+      pagesContext:{pages:()=>this.browser.contexts().flatMap(context=>context.pages())}});
+    this.assertHealthy();return page;
   }
   markQuitDelivered() {this.quitDelivered=true;this.nodeTransport?.close();}
   async disconnect() {

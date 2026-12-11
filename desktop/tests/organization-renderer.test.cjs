@@ -1,0 +1,57 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const {createRequire}=require('node:module'),{EventEmitter}=require('node:events'),{test}=require('node:test');
+const {OwnedApplication}=require('../e2e/organization-owned-launcher.cjs');
+function fixture() {
+  const app=new OwnedApplication({}),contents=new Map(),pages=[];
+  const page=(id,visible=true)=>{
+    contents.set('target-'+id,{id});
+    const value={isClosed:()=>false,evaluate:async()=>visible,
+      context:()=>({newCDPSession:async()=>({send:async()=>({targetInfo:{targetId:'target-'+id}}),detach:async()=>{}})})};
+    pages.push(value);return value;
+  };
+  const shell=page(1),hidden=page(2,false),active=page(3),url='http://127.0.0.1:1234/';
+  const child={webContents:{id:3,getURL:()=>url,isDestroyed:()=>false},getBounds:()=>({width:100,height:100}),getVisible:()=>true};
+  const window={id:9,isDestroyed:()=>false,isVisible:()=>true,webContents:{id:1,getURL:()=> 'file:///owned/shell.html'},contentView:{children:[child]}};
+  app.browser={contexts:()=>[{pages:()=>[shell,hidden]},{pages:()=>[active]}]};
+  app.evaluate=async(fn,arg)=>fn({BrowserWindow:{getAllWindows:()=>[window]},webContents:{fromDevToolsTargetId:id=>contents.get(id)}},arg);
+  return {app,active,child};
+}
+test('owned launcher adapts all CDP contexts to exact visible attached identity',async()=>{
+  const f=fixture();assert.equal(await f.app.firstWindow({timeout:50}),f.active);
+});
+test('owned launcher refuses hidden attachment and launcher health errors',async()=>{
+  const f=fixture();f.child.getVisible=()=>false;
+  await assert.rejects(f.app.firstWindow({timeout:5}),/did not become ready/);
+  f.app.fail('observation failed');await assert.rejects(f.app.firstWindow({timeout:5}),/observation incomplete/);
+});
+function acceptance() {
+  const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs'),moduleObject={exports:{}};
+  new vm.Script(fs.readFileSync(filename,'utf8')+'\nmodule.exports.TestAcceptance=Acceptance;',{filename}).runInNewContext({
+    require:createRequire(filename),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,setTimeout,clearTimeout});
+  const value=new moduleObject.exports.TestAcceptance({});value.budget=cap=>cap;
+  return value;
+}
+function observedPage() {const page=new EventEmitter();page.setDefaultTimeout=()=>{};return page;}
+test('rebinding observes replacement pages exactly once and preserves trace session evidence',async()=>{
+  const a=acceptance(),launcher=observedPage(),project=observedPage(),replacement=observedPage(),pages=[launcher,project,project,replacement];
+  a.session='owned-session';a.app={firstWindow:async()=>pages.shift()};
+  for(let i=0;i<4;i++)await a.bindRenderer(i?'Current':undefined);
+  assert.equal(a.page,replacement);assert.equal(project.listenerCount('response'),1);
+  project.emit('pageerror',Error('project error'));replacement.emit('crash');
+  replacement.emit('request',{url:()=> 'http://127.0.0.1:1234/api/annotation-profiles',method:()=> 'POST'});
+  replacement.emit('response',{url:()=> 'http://127.0.0.1:1234/api/epochs/owned/trace',status:()=>200,json:async()=>({samples:[1]})});
+  await Promise.all(a.pending);
+  assert.deepEqual(Array.from(a.receipt.failures,row=>row.kind),['pageerror','renderer-crash','forbidden-profile-create']);
+  assert.equal(a.responses.length,1);assert.equal(a.responses[0].session_id,'owned-session');assert.equal(a.responses[0].controller_read,false);
+});
+for(const restored of [false,true])test(`cold reopen follows ${restored?'restored project':'visible launcher Open action'} before project rebind`,async()=>{
+  const a=acceptance(),calls=[],page=observedPage();a.projectName='Owned';a.projectPath='/owned/project';a.project='project-id';a.profile='profile-id';a.firstSession='first';
+  page.getByRole=(role,{name})=>({isVisible:async()=>role==='heading'?!restored:restored,
+    click:async()=>{assert.equal(name,'Open Owned, /owned/project');calls.push('open');},waitFor:async()=>{}});
+  page.locator=()=>({count:async()=>1});a.page=page;a.app={firstWindow:async({projectName})=>{calls.push(projectName||'visible');return page;}};
+  a.launch=async()=>{a.session='second';};a.poll=async fn=>assert.equal(await fn(),true);
+  a.api=async endpoint=>endpoint==='/api/projects'?{current_project_uuid:'project-id'}:endpoint==='/api/annotation-profiles'?{selected_profile_uuid:'profile-id'}:{exports:[{},{}]};
+  a.verifyTags=async()=>{};a.openInspection=async()=>{};a.trace=async()=>{};a.projectOwnership=async()=>{};a.oracle={selection_ids:['a','b']};
+  await a.reopen();assert.deepEqual(calls,restored?['visible','Owned']:['visible','open','Owned']);
+});

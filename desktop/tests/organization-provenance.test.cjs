@@ -11,7 +11,7 @@ const vm = require('node:vm');
 const {createRequire} = require('node:module');
 const {verifySourceBindings,verifyCandidateManifest} = require('../e2e/organization-acceptance.e2e.cjs');
 const files = ['desktop/e2e/organization-acceptance.e2e.cjs',
-  'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs',
+  'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs','desktop/e2e/renderer-target.cjs',
   'tools/organization_e2e_fixture.py','tools/organization_e2e_readback.py',
   'desktop/e2e/ORGANIZATION-ACCEPTANCE.md','desktop/runtime-generations.cjs',
   'desktop/runtime-store.py','desktop/bootstrap.cjs','desktop/updater-validation.cjs','desktop/physical-fs.cjs'];
