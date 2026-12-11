@@ -188,7 +188,8 @@ async function checkScience(importFixture) {
       // Snapshot the failed job before ordinary Quit can change worker progress.
       try {
         receipt.import_failure=await captureImportFailure({fixtureRoot:fixture.root,
-          projectPath:project.path,jobUuid:job.job_uuid,observed:found});
+          projectPath:project.path,jobUuid:job.job_uuid,observed:found,
+          python:path.join(generation,'Contents/Resources/runtime/python/bin/python3.11')});
       } catch {
         receipt.import_failure={status:'unavailable',reason:'diagnostic-capture-failed'};
       }

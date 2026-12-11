@@ -84,6 +84,7 @@ test('refuses an unrelated project, malformed identity or mismatched observation
 async function harness(f){
   const filename=path.join(__dirname,'startup-quit.e2e.cjs'),realRequire=createRequire(filename);
   function localRequire(name){
+    if(name==='./startup-quit-import-diagnostics.cjs')return {captureImportFailure:args=>captureImportFailure({...args,python:process.env.DISCO_TEST_PYTHON||'/usr/bin/python3'})};
     if(name==='./helpers.cjs')return {ownedControl(){throw Error('No native control in source tests');}};
     if(name==='node:os')return {...os,tmpdir:()=>f.root};
     return realRequire(name);
@@ -97,7 +98,7 @@ module.exports={
   main,
   configureScience(value){
     fixture={root:value.root,seed:{recording:'/synthetic.h5',epoch:{},epochs:63}};
-    project={path:value.project};
+    project={path:value.project};generation=value.root+'/owned-bundle/Disco.app';
     projectClient=async()=>({query:async route=>route==='/api/imports'?{job_uuid:value.id}:{jobs:[{job_uuid:value.id,status:value.status}]},row:{}});
     poll=async(_label,_timeout,observe)=>observe();
   },

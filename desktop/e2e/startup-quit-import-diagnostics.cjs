@@ -3,7 +3,7 @@
 // text is hashed and classified, never copied into the public CI artifact.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const {constants} = require('node:fs');
+const {execFile} = require('node:child_process');
 const path = require('node:path');
 const {createHash} = require('node:crypto');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -79,27 +79,26 @@ async function ownedDirectory(directory) {
   const stat=await fs.lstat(directory);
   assert.ok(stat.isDirectory() && stat.uid===process.getuid());
 }
-async function readSnapshot(project, relative, {tail=false, json=false}={}) {
-  const filename=path.join(project,relative),limit=tail?16384:65536;
-  let handle;
+async function readSnapshot(project, relative, {fixtureRoot,python,tail=false,json=false}={}) {
   try {
-    assert.ok(inside(project,filename));
-    assert.equal(await fs.realpath(filename),filename);
-    const stat=await fs.lstat(filename);
-    assert.ok(stat.isFile() && stat.uid===process.getuid() && stat.nlink===1);
-    handle=await fs.open(filename,constants.O_RDONLY|constants.O_NOFOLLOW);
-    const opened=await handle.stat();
-    assert.ok(opened.dev===stat.dev && opened.ino===stat.ino);
-    const length=Math.min(opened.size,limit),start=tail?Math.max(0,opened.size-limit):0;
-    const bytes=Buffer.alloc(length);
-    const {bytesRead}=await handle.read(bytes,0,length,start);
-    const captured=bytes.subarray(0,bytesRead),after=await handle.stat();
-    const changed=after.size!==opened.size || after.mtimeMs!==opened.mtimeMs;
-    const result={status:'captured',relative_path:relative,source_bytes:opened.size,
-      captured_bytes:bytesRead,captured_sha256:digest(captured),sample:tail?'tail':'whole',
-      truncated:opened.size>limit,changed_during_read:changed};
+    // Node does not expose openat. The stdlib-only reader holds each directory
+    // descriptor and refuses symlinks before reading any leaf bytes.
+    const encoded=await new Promise((resolve,reject)=>{
+      const child=execFile(python,['-I','-B',path.join(__dirname,'startup-quit-import-read.py')],
+        {timeout:5000,maxBuffer:131072,encoding:'utf8',
+          env:{HOME:path.join(fixtureRoot,'home'),TMPDIR:fixtureRoot,PATH:'/usr/bin:/bin',LANG:'en_US.UTF-8'}},
+        (error,stdout)=>error?reject(error):resolve(stdout));
+      child.stdin.on('error',reject);
+      child.stdin.end(JSON.stringify({fixture_root:fixtureRoot,project_path:project,relative_path:relative,tail}));
+    });
+    const result=JSON.parse(encoded);
+    if(result.status!=='captured')return {...result,relative_path:relative};
+    const captured=Buffer.from(result.content_base64,'base64');
+    delete result.content_base64;
+    assert.equal(captured.length,result.captured_bytes);
+    assert.equal(digest(captured),result.captured_sha256);
     if(json){
-      if(result.truncated || changed)return {...result,status:'incomplete',content_withheld:true};
+      if(result.truncated || result.changed_during_read)return {...result,status:'incomplete',content_withheld:true};
       try {result.summary=relative.includes('/progress/')?progressSummary(JSON.parse(captured)):jobSummary(JSON.parse(captured));}
       catch {return {...result,status:'unreadable-json',content_withheld:true};}
     } else {
@@ -112,12 +111,11 @@ async function readSnapshot(project, relative, {tail=false, json=false}={}) {
       }).slice(-12);
     }
     return result;
-  } catch(error) {
-    return {status:error.code==='ENOENT'?'missing':'refused',relative_path:relative,
-      reason:error.code==='ENOENT'?'owned-file-absent':'owned-regular-file-check-failed'};
-  } finally {await handle?.close();}
+  } catch {
+    return {status:'refused',relative_path:relative,reason:'owned-descriptor-read-failed'};
+  }
 }
-async function captureImportFailure({fixtureRoot,projectPath,jobUuid,observed}) {
+async function captureImportFailure({fixtureRoot,projectPath,jobUuid,observed,python='/usr/bin/python3'}) {
   const result={format:'disco-startup-import-diagnostics',version:1,status:'captured',
     text_policy:'Free-form text withheld; only known categories, states, exception classes and source-frame locations are retained.'};
   try {
@@ -132,11 +130,11 @@ async function captureImportFailure({fixtureRoot,projectPath,jobUuid,observed}) 
   }
   result.job_uuid=jobUuid;
   result.observed=jobSummary(observed);
-  const base='logs/app-jobs/';
+  const base='logs/app-jobs/',reader={fixtureRoot,python};
   result.files={
-    job:await readSnapshot(projectPath,base+jobUuid+'.json',{json:true}),
-    progress:await readSnapshot(projectPath,base+'progress/'+jobUuid+'.json',{json:true}),
-    worker_log:await readSnapshot(projectPath,base+jobUuid+'.log',{tail:true}),
+    job:await readSnapshot(projectPath,base+jobUuid+'.json',{...reader,json:true}),
+    progress:await readSnapshot(projectPath,base+'progress/'+jobUuid+'.json',{...reader,json:true}),
+    worker_log:await readSnapshot(projectPath,base+jobUuid+'.log',{...reader,tail:true}),
   };
   return result;
 }
