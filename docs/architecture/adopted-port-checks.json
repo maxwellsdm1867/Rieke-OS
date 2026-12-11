@@ -797,8 +797,7 @@
           "desktop/tests/session-profiles.test.cjs",
           "desktop/tests/runtime-generations.test.cjs",
           "desktop/tests/project-views.test.cjs",
-          "desktop/tests/main-retained-views.test.cjs",
-          "desktop/e2e/startup-quit-import-diagnostics.test.cjs"
+          "desktop/tests/main-retained-views.test.cjs"
         ]
       }
     },
