@@ -56,7 +56,7 @@ def process(pid):
     return processes[pid]
 psutil.Process=process; psutil.process_iter=lambda fields:list(processes.values())
 sys.modules['psutil']=psutil
-sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy'])]
+sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state')]
 `;
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+f.probe],{input,encoding:'utf8',timeout:10000});
   assert.ifError(result.error);

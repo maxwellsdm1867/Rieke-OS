@@ -386,3 +386,19 @@ Every initial/project/reopen binding checks sandbox, context isolation, disabled
 Node integration and web security on that exact scientific WebContents ID, with
 visible attachment rechecked around the read. Shell preferences cannot qualify
 a different attached document.
+
+## Chromium singleton socket observation
+
+The observer can admit Chromium's exact live `SingletonSocket` outside isolated
+TMPDIR only after proving all of these facts in the anchored root observation:
+PID/creation time, UID and executable are stable; HOME/preferences remain owned;
+the canonical owned userData has a same-UID `SingletonSocket` symlink; its target
+is the root's actual UNIX socket; and its non-symlink `scoped_dir` parent is mode
+0700, same UID and directly inside the OS-reported per-user temporary directory.
+The target itself must be a same-UID socket. Link, directory and socket identities
+are rechecked along with process identity and socket ownership while alive.
+
+Only the observed spelling and proven canonical socket path are admitted. Other
+external sockets still fail cleanup unless covered by the existing independent
+native MySQL proof. Both singleton spellings must disappear after normal Quit;
+absence without the earlier ownership proof does not count as cleanup success.
