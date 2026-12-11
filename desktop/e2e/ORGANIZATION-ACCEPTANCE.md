@@ -206,6 +206,40 @@ missing controls or contract changes fail and require reviewed source adjustment
 not silent alternate actions or fallback mocking. Actual macOS chooser UI is
 not qualified by the owned return-path substitution.
 
+## Managed-runtime maintenance observation
+
+The version 2 observer admits only these read-only system helpers used by the
+unchanged production maintenance path. This is not a general system-executable
+allowlist; other helpers and argument forms fail closed.
+
+| Canonical executable | Exact arguments after executable | Required parent |
+| --- | --- | --- |
+| `/usr/libexec/PlistBuddy` | `-c`, `Print :DiscoRuntimeGenerationProtocol`, exact owned front-door `Contents/Info.plist` | Anchored generation Electron PID/creation time |
+| `/usr/bin/defaults` | `export`, `com.apple.dock`, `-` | Owned bundled Python running the exact reviewed runtime-store script, directly under the anchored root |
+| `/bin/ps` | `-axww`, `-o`, `pid=,command=` | Same runtime-store Python parent |
+
+The script SHA comes from the hash-bound runtime-store source, which must match
+`candidate_source_root` during preflight and source rechecks. It is never learned
+from a running process. Parent Python argv must be exactly its owned executable,
+`-I`, `-B`, `-c`, and script bytes matching that SHA. Before and after transient
+argv observation, the probe checks the helper, parent and root PID/creation time,
+UID, executable and lineage. Each must retain the fixture HOME and preferences.
+The front-door plist must be a canonical regular file in the owned home.
+
+Raw argv, script contents and arbitrary environment values are never returned or
+logged. Receipts retain only the named operation and existing process/isolation
+facts. Helpers participate in exit checks; rejection never yields a partial green
+inventory. Unknown executables, different commands/paths/parents, PID reuse or
+changed script bytes remain failures. Maintenance is neither disabled nor
+replaced. Supervisor process probes and installer/update helpers are outside this
+policy. Version 1 retains the strict bundle-only observer.
+
+The regression suite exercises the actual Python observation policy against
+controlled process facts, including every admitted operation and negative
+controls. It does not execute those system helpers or qualify their native use.
+The original failed launch remains failed; this compatibility change requires a
+new independently reviewed gate and fresh native run.
+
 ## Teardown and failures
 
 Ten-minute cooperative work budget and eleven-minute controller cap. Deadline
@@ -252,7 +286,7 @@ a failed workflow into passed.
 ```sh
 node --check desktop/e2e/organization-acceptance.e2e.cjs
 node --check desktop/e2e/organization-ownership.cjs
-node --test desktop/tests/organization-acceptance-gate.test.cjs desktop/tests/organization-provenance.test.cjs desktop/tests/organization-runtime-admission.test.cjs
+node --test desktop/tests/organization-acceptance-gate.test.cjs desktop/tests/organization-provenance.test.cjs desktop/tests/organization-runtime-admission.test.cjs desktop/tests/organization-maintenance-policy.test.cjs
 python3 -B - <<'PY'
 import ast
 from pathlib import Path

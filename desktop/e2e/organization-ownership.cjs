@@ -38,10 +38,75 @@ assert os.path.realpath(p.exe()) == os.path.realpath(executable)
 print(json.dumps({'pid':p.pid,'created':p.create_time()}))
 `;
 const PROBE = String.raw`
-import json, os, sys, psutil
-bundle, home, preferences, root_pid, root_created = sys.argv[1:]
+import hashlib, json, os, stat, sys, psutil
+bundle, home, preferences, root_pid, root_created, policy_json = sys.argv[1:]
 root_pid, root_created = int(root_pid), float(root_created)
 bundle = os.path.realpath(bundle)
+policy = json.loads(policy_json)
+if policy is not None:
+    assert set(policy) == {'runtime_store_sha256'}
+    digest = policy['runtime_store_sha256']
+    assert isinstance(digest, str) and len(digest) == 64 and all(c in '0123456789abcdef' for c in digest)
+
+def stable(process, item, executable):
+    assert process.create_time() == item['create_time'], 'Process PID identity changed'
+    assert process.ppid() == item['ppid'], 'Process parent changed'
+    assert process.uids().real == os.getuid(), 'Process user changed'
+    assert os.path.realpath(process.exe()) == executable, 'Process executable changed'
+
+def isolated(process):
+    env = process.environ()
+    result = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
+    assert result['HOME'] == home, 'Owned helper HOME differs'
+    effective = result['RIEKE_PREFERENCES_DIR']
+    if effective is None:
+        effective = os.path.join(result['HOME'], '.rieke-os')
+    assert effective == preferences, 'Owned helper preferences differ'
+    return result
+
+def maintenance_helper(process, item, executable, owned):
+    # Read exact argv only after PID/UID/executable lineage checks. Never return
+    # argv, the runtime script, or environment values beyond isolation paths.
+    if policy is None or item['ppid'] not in owned:
+        return None
+    parent, parent_item, parent_executable, _ = owned[item['ppid']]
+    root = psutil.Process(root_pid)
+    root_item = {'create_time': root_created, 'ppid': root.ppid()}
+    root_executable = os.path.realpath(os.path.join(bundle, 'Contents/MacOS/Disco'))
+    stable(root, root_item, root_executable)
+    stable(parent, parent_item, parent_executable)
+    stable(process, item, executable)
+    parent_is_root = parent.pid == root_pid and parent_item['create_time'] == root_created
+    python_executable = os.path.realpath(os.path.join(bundle, 'Contents/Resources/runtime/python/bin/python3.11'))
+    parent_is_store = parent_executable == python_executable and parent_item['ppid'] == root_pid
+    if not parent_is_root and not parent_is_store:
+        return None
+    operation = None
+    args = process.cmdline()
+    if parent_is_root and executable == os.path.realpath('/usr/libexec/PlistBuddy'):
+        plist = os.path.join(home, 'Applications/Disco.app/Contents/Info.plist')
+        if args == ['/usr/libexec/PlistBuddy', '-c', 'Print :DiscoRuntimeGenerationProtocol', plist]:
+            assert os.path.realpath(plist) == plist and stat.S_ISREG(os.lstat(plist).st_mode), 'Front-door plist is not canonical'
+            operation = 'front-door-generation-protocol'
+    elif parent_is_store:
+        parent_args = parent.cmdline()
+        assert (len(parent_args) == 5 and os.path.realpath(parent_args[0]) == python_executable
+                and parent_args[1:4] == ['-I', '-B', '-c']
+                and hashlib.sha256(parent_args[4].encode('utf-8')).hexdigest() == policy['runtime_store_sha256']), 'Unreviewed runtime-store parent'
+        if executable == os.path.realpath('/usr/bin/defaults') and args == ['/usr/bin/defaults', 'export', 'com.apple.dock', '-']:
+            operation = 'read-dock-references'
+        elif executable == os.path.realpath('/bin/ps') and args == ['/bin/ps', '-axww', '-o', 'pid=,command=']:
+            operation = 'read-generation-processes'
+    if operation is None:
+        return None
+    isolated(root)
+    isolated(parent)
+    isolated(process)
+    stable(root, root_item, root_executable)
+    stable(parent, parent_item, parent_executable)
+    stable(process, item, executable)
+    return operation
+
 if root_pid:
     try:
         root = psutil.Process(root_pid)
@@ -55,10 +120,10 @@ for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
         item = process.info
         exe = os.path.realpath(item['exe'] or '')
         if item['pid'] != os.getpid() and exe.startswith(bundle + os.sep):
-            rows.append((process, item, exe))
+            rows.append((process, item, exe, None))
     except psutil.NoSuchProcess:
         pass
-owned = {item['pid'] for _, item, _ in rows}
+owned = {item['pid']: (process, item, exe, operation) for process, item, exe, operation in rows}
 # Discover children without exporting unrelated process metadata.
 changed = True
 while changed:
@@ -68,18 +133,19 @@ while changed:
             item = process.info
             if item['pid'] != os.getpid() and item['ppid'] in owned and item['pid'] not in owned:
                 exe = os.path.realpath(item['exe'] or '')
-                assert exe.startswith(bundle + os.sep), 'Unexpected descendant executable; environment not read'
-                rows.append((process, item, exe))
-                owned.add(item['pid']); changed = True
+                operation = None
+                if not exe.startswith(bundle + os.sep):
+                    operation = maintenance_helper(process, item, exe, owned)
+                    assert operation is not None, 'Unexpected descendant executable or operation; environment not retained'
+                row = (process, item, exe, operation)
+                rows.append(row); owned[item['pid']] = row; changed = True
         except psutil.NoSuchProcess:
             pass
 result = []
-for process, item, exe in rows:
+for process, item, exe, operation in rows:
     try:
-        assert process.create_time() == item['create_time'], 'PID reused before environment observation'
-        assert process.uids().real == os.getuid() and os.path.realpath(process.exe()) == exe
+        stable(process, item, exe)
         env = process.environ()
-        # Return only explicit isolation paths, never credentials or command lines.
         isolation = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
         ports, sockets, listeners = [], [], []
         for connection in process.net_connections(kind='all'):
@@ -90,12 +156,19 @@ for process, item, exe in rows:
                     listeners.append({'host':connection.laddr.ip,'port':connection.laddr.port})
             elif isinstance(connection.laddr, str) and connection.laddr:
                 sockets.append(connection.laddr)
-        result.append(dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'],
-            executable=exe, isolation=isolation, ports=sorted(set(ports)), listeners=listeners, sockets=sorted(set(sockets))))
+        if operation:
+            assert maintenance_helper(process, item, exe, owned) == operation, 'Helper provenance changed during observation'
+        stable(process, item, exe)
+        row = dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'],
+            executable=exe, isolation=isolation, ports=sorted(set(ports)), listeners=listeners, sockets=sorted(set(sockets)))
+        if operation:
+            row['maintenance_operation'] = operation
+        result.append(row)
     except psutil.NoSuchProcess:
         pass
 print(json.dumps(result))
 `;
+
 const DEBUG_LISTENERS = String.raw`
 import json, os, sys, psutil
 pid, created, executable, encoded = sys.argv[1:]
@@ -134,8 +207,12 @@ function within(root, candidate) {
 }
 
 class OwnedProcesses {
-  constructor({python, bundle, home, preferences, env}) {
-    Object.assign(this, {python, bundle, home, preferences, env});
+  constructor({python, bundle, home, preferences, env, maintenance=null}) {
+    Object.assign(this, {python, bundle, home, preferences, env, maintenance});
+    if(maintenance!==null) {
+      assert.deepEqual(Object.keys(maintenance),['runtime_store_sha256']);
+      assert.match(maintenance.runtime_store_sha256,/^[a-f0-9]{64}$/);
+    }
     this.records = new Map(); this.ports = new Set(); this.listeners=new Map(); this.sockets = new Set();
     this.verifiedExternalSockets = new Set();
     this.rootPid = 0; this.rootCreated=0; this.errors = []; this.timer = null; this.pending = null;
@@ -147,11 +224,16 @@ class OwnedProcesses {
   }
   async captureOnce() {
     const {stdout} = await run(this.python, ['-I', '-B', '-c', PROBE, this.bundle, this.home,
-      this.preferences, String(this.rootPid),String(this.rootCreated)], {env:this.env, timeout:10000, maxBuffer:4*1024*1024});
+      this.preferences, String(this.rootPid),String(this.rootCreated),JSON.stringify(this.maintenance)], {env:this.env, timeout:10000, maxBuffer:4*1024*1024});
     const rows = JSON.parse(stdout);
     for (const row of rows) {
       assert.ok(row.created > 0 && Number.isInteger(row.pid));
-      assert.ok(within(this.bundle, row.executable), 'Owned descendant executable escaped bundle');
+      const helperExecutables={'front-door-generation-protocol':'/usr/libexec/PlistBuddy',
+        'read-dock-references':'/usr/bin/defaults','read-generation-processes':'/bin/ps'};
+      if(row.maintenance_operation) {
+        assert.ok(this.maintenance&&Object.hasOwn(helperExecutables,row.maintenance_operation),'Unreviewed external helper operation');
+        assert.equal(row.executable,await fs.realpath(helperExecutables[row.maintenance_operation]),'External helper executable differs');
+      } else assert.ok(within(this.bundle, row.executable), 'Owned descendant executable escaped bundle');
       assert.equal(row.isolation.HOME, this.home, 'Actual owned child HOME escaped fixture');
       const effective=row.isolation.RIEKE_PREFERENCES_DIR??path.join(row.isolation.HOME,'.rieke-os');
       assert.equal(effective,this.preferences,'Actual effective child preferences escaped fixture');
