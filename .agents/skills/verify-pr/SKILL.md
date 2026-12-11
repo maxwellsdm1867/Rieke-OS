@@ -16,7 +16,9 @@ python3 -B tools/verify.py run --base "$BASE" --head HEAD --profile pr --output 
 ```
 
 Inspect the plan before execution. The command orchestrates existing source
-checks and isolates their preferences. It does not launch the native app or run
+checks and isolates their preferences. A blocked check preserves its non-passing
+result while later independent source checks run; an actual failure stops subsequent
+checks. It does not launch the native app or run
 million-row benchmarks. `doctor` checks availability, not dependency-lock fidelity.
 A clean, committed checkout is required; do not discard unrelated work to obtain it.
 

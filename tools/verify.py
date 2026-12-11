@@ -141,6 +141,15 @@ def doctor(root):
     missing = [name for name in ('node', 'npm') if not env[name]['version']]
     missing += [name for name in ('workspace-app/node_modules',) if not (root / name).is_dir()]
     missing += [name for name, version in env['packages'].items() if version is None]
+    parser = root / '.rieke-runtime/retinanalysis/src/retinanalysis'
+    parser_inputs = {
+        'checkout-local parser settings': parser / 'config/settings.py',
+        'checkout-local parser initializer': parser / '__init__.py',
+        'selected parser source': (Path(os.environ.get('RETINANALYSIS_DIR') or
+                                      root / '.rieke-runtime/retinanalysis') /
+                                   'src/retinanalysis/utils/parse_data.py'),
+    }
+    missing += [name for name, path in parser_inputs.items() if not path.is_file()]
     if 'RIEKE_TEST_DOM_MODULE' in os.environ:
         missing.append('RIEKE_TEST_DOM_MODULE must be unset')
     if 'NODE_OPTIONS' in os.environ:
@@ -373,8 +382,8 @@ def run(root, base, head, profile, output):
     try:
         for name, command, cwd, test_kind in command_steps(root, selected):
             current = name
-            if results and results[-1]['status'] != 'passed':
-                results.append({'id': name, 'status': 'not-run', 'reason': 'Earlier source check did not pass'})
+            if any(row['status'] == 'failed' for row in results):
+                results.append({'id': name, 'status': 'not-run', 'reason': 'Earlier source check failed'})
                 continue
             results.append(execute(name, command, cwd, output, test_kind=test_kind))
     except BaseException as error:

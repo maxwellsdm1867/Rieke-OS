@@ -176,6 +176,47 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(value['pending_requirements'][0]['status'], 'blocked')
         self.assertEqual(value['qualification'], 'none')
 
+    def test_blocked_test_summary_keeps_later_checks_but_never_qualifies(self):
+        output = self.temp / 'incomplete-source'
+        skipped = 'import unittest\n@unittest.skip("native prerequisite")\nclass T(unittest.TestCase):\n def test_case(self): pass\nunittest.main()'
+        commands = [
+            ('native-unavailable', [sys.executable, '-B', '-c', skipped], self.root, 'python'),
+            ('independent-check', [sys.executable, '-B', '-c', 'print("later check executed")'], self.root, None),
+        ]
+        with patch.object(verify, 'ROOT', self.root), patch.object(verify, 'command_steps', return_value=commands):
+            value = verify.run(self.root, self.base, 'HEAD', 'source', output)
+        self.assertEqual([row['status'] for row in value['checks']], ['blocked', 'passed'])
+        self.assertEqual(value['status'], 'blocked')
+        self.assertEqual(value['qualification'], 'none')
+        self.assertIn('later check executed', (output / 'independent-check.log').read_text())
+        self.assertEqual(value['checks'][0]['test_summary']['counts']['skipped'], 1)
+
+    def test_failed_check_still_stops_remaining_execution(self):
+        output = self.temp / 'failed-source'
+        commands = [
+            ('broken', [sys.executable, '-B', '-c', 'raise SystemExit(7)'], self.root, None),
+            ('second', [sys.executable, '-B', '-c', 'print("must not execute")'], self.root, None),
+            ('third', [sys.executable, '-B', '-c', 'print("must not execute")'], self.root, None),
+        ]
+        with patch.object(verify, 'ROOT', self.root), patch.object(verify, 'command_steps', return_value=commands):
+            value = verify.run(self.root, self.base, 'HEAD', 'source', output)
+        self.assertEqual([row['status'] for row in value['checks']], ['failed', 'not-run', 'not-run'])
+        self.assertEqual(value['status'], 'failed')
+        self.assertFalse((output / 'second.log').exists())
+        self.assertFalse((output / 'third.log').exists())
+
+    def test_doctor_reports_local_and_selected_parser_prerequisites(self):
+        value = self.cli('doctor', code=2)
+        expected = {'checkout-local parser settings', 'checkout-local parser initializer', 'selected parser source'}
+        self.assertTrue(expected <= set(value['missing_prerequisites']))
+        for name in ('config/settings.py', '__init__.py', 'utils/parse_data.py'):
+            self.write('.rieke-runtime/retinanalysis/src/retinanalysis/' + name, '# availability fixture\n')
+        value = self.cli('doctor', code=2)  # Other dependencies remain unavailable.
+        self.assertFalse(expected & set(value['missing_prerequisites']))
+        with patch.dict(os.environ, {'RETINANALYSIS_DIR': str(self.temp / 'missing-parser')}):
+            value = self.cli('doctor', code=2)
+        self.assertIn('selected parser source', value['missing_prerequisites'])
+
     def test_existing_or_in_checkout_outputs_are_never_overwritten(self):
         output = self.temp / 'existing'
         output.mkdir()
