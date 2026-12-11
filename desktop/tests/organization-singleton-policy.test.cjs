@@ -9,6 +9,7 @@ function probe(failure='none') {
   const mock=String.raw`
 import json, os, stat, sys, types
 failure=sys.argv[1]
+sys.platform='linux' if failure=='non-darwin' else 'darwin'
 home='/owned/home'; profile=home+'/state'; bundle=home+'/Disco.app'; exe=bundle+'/Contents/MacOS/Disco'
 base='/private/var/folders/owned/T'; directory=base+'/scoped_dirABC123'; target=directory+'/SingletonSocket'
 observed=target.replace('/private/var/','/var/'); link=profile+'/SingletonSocket'; uid=os.getuid()
@@ -33,7 +34,10 @@ class Proc:
 p=Proc();psutil=types.ModuleType('psutil');psutil.NoSuchProcess=Gone;psutil.CONN_LISTEN='LISTEN'
 psutil.Process=lambda pid:p;psutil.process_iter=lambda fields:[p];sys.modules['psutil']=psutil
 os.path.realpath=lambda value:os.path.normpath(value).replace('/var/folders/','/private/var/folders/') if not value.startswith('/private/') else os.path.normpath(value)
-os.confstr=lambda name:base
+def confstr(name):
+    assert name == 65537, 'Use the Darwin numeric selector even without a symbolic name'
+    return base
+os.confstr=confstr
 facts={profile:(stat.S_IFDIR|0o700,uid,1),link:(stat.S_IFLNK|0o777,uid,2),directory:(stat.S_IFDIR|0o700,uid,3),target:(stat.S_IFSOCK|0o600,uid,4)}
 if failure=='public-directory':facts[directory]=(stat.S_IFDIR|0o755,uid,3)
 if failure=='foreign-directory':facts[directory]=(stat.S_IFDIR|0o700,uid+1,3)
@@ -66,7 +70,7 @@ test('live root proof binds profile link, private OS temp directory and exact so
   const rows=JSON.parse(result.stdout);assert.equal(rows.length,1);
   assert.deepEqual(rows[0].chromium_singleton_sockets,[{socket:'/var/folders/owned/T/scoped_dirABC123/SingletonSocket',canonical_socket:'/private/var/folders/owned/T/scoped_dirABC123/SingletonSocket',profile_link:'/owned/home/state/SingletonSocket'}]);
 });
-for(const failure of ['outside-temp','wrong-directory-name','other-link','pid-reuse','foreign-process','wrong-home','lost-socket','public-directory','foreign-directory','symlink-directory','not-socket','foreign-socket','not-link','foreign-link','foreign-profile','changed-socket','changed-link','wrong-profile'])test('singleton proof refuses '+failure,()=>{
+for(const failure of ['non-darwin','outside-temp','wrong-directory-name','other-link','pid-reuse','foreign-process','wrong-home','lost-socket','public-directory','foreign-directory','symlink-directory','not-socket','foreign-socket','not-link','foreign-link','foreign-profile','changed-socket','changed-link','wrong-profile'])test('singleton proof refuses '+failure,()=>{
   const result=probe(failure);assert.notEqual(result.status,0);assert.match(result.stderr,/AssertionError/);assert.equal(result.stdout,'');
 });
 function exitFixture({verified,exists=false}) {
@@ -90,4 +94,34 @@ test('external socket absence cannot substitute for earlier live ownership proof
 test('verified external socket must still disappear after normal quit',async()=>{
   const absent=exitFixture({verified:true});assert.equal((await absent.owner.assertExited()).sockets_removed,1);
   const present=exitFixture({verified:true,exists:true});await assert.rejects(present.owner.assertExited(),/Missing expected rejection/);
+});
+
+test('real interpreter resolves Darwin temp root even when CPython omits its symbolic confstr name',()=>{
+  // Extract and execute the actual helper with unmodified platform/os modules.
+  // No psutil import, process scan, application, filesystem mutation or socket.
+  const script=String.raw`
+import ast, json, os, sys
+source=ast.parse(sys.stdin.read())
+node=next(node for node in source.body if isinstance(node,ast.FunctionDef) and node.name=='darwin_user_temp_root')
+exec(compile(ast.Module(body=[node],type_ignores=[]),'owned-observer-helper','exec'))
+if sys.platform != 'darwin':
+    try:darwin_user_temp_root()
+    except AssertionError:print(json.dumps({'non_darwin_refused':True}))
+    else:raise AssertionError('Non-Darwin must remain refused')
+else:
+    missing='CS_DARWIN_USER_TEMP_DIR' not in os.confstr_names
+    if missing:
+        try:os.confstr('CS_DARWIN_USER_TEMP_DIR')
+        except ValueError:pass
+        else:raise AssertionError('Expected the actual missing-name failure')
+    value=darwin_user_temp_root()
+    assert value == os.confstr(65537) and os.path.isdir(value)
+    assert os.stat(value).st_uid == os.getuid()
+    print(json.dumps({'numeric_selector':65537,'symbolic_name_missing':missing,'root':value}))
+`;
+  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',script],{input:exported.exports.TestProbe,encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
+  const value=JSON.parse(result.stdout);
+  if(process.platform==='darwin'){assert.equal(value.numeric_selector,65537);assert.ok(path.isAbsolute(value.root));}
+  else assert.equal(value.non_darwin_refused,true);
 });

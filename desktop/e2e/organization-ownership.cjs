@@ -64,6 +64,14 @@ def isolated(process):
     assert effective == preferences, 'Owned helper preferences differ'
     return result
 
+def darwin_user_temp_root():
+    assert sys.platform == 'darwin', 'Chromium external singleton proof requires Darwin'
+    # Darwin unistd.h defines _CS_DARWIN_USER_TEMP_DIR as 65537. CPython 3.11
+    # accepts its numeric selector but does not expose the symbolic name.
+    value = os.confstr(65537)
+    assert value and os.path.isabs(value), 'OS per-user temp root is unavailable'
+    return value
+
 def chromium_singleton(process, item, executable, observed):
     # Chromium uses the OS per-user temporary root rather than TMPDIR on macOS.
     # Prove this one live socket from the owned profile and anchored root; this
@@ -85,7 +93,7 @@ def chromium_singleton(process, item, executable, observed):
     assert os.path.isabs(observed) and os.path.realpath(observed) == canonical, 'Root socket differs from profile link'
     directory = os.path.dirname(target)
     assert re.fullmatch(r'scoped_dir[A-Za-z0-9]+', os.path.basename(directory)), 'Unexpected singleton temporary directory'
-    temp_root = os.confstr('CS_DARWIN_USER_TEMP_DIR')
+    temp_root = darwin_user_temp_root()
     assert temp_root and os.path.realpath(os.path.dirname(directory)) == os.path.realpath(temp_root), 'Singleton directory is outside OS per-user temp root'
     directory_stat, socket_stat = os.lstat(directory), os.lstat(target)
     assert stat.S_ISDIR(directory_stat.st_mode) and directory_stat.st_uid == os.getuid() and stat.S_IMODE(directory_stat.st_mode) == 0o700, 'Singleton directory is not private and owned'

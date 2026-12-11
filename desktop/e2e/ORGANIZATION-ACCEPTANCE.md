@@ -402,3 +402,9 @@ Only the observed spelling and proven canonical socket path are admitted. Other
 external sockets still fail cleanup unless covered by the existing independent
 native MySQL proof. Both singleton spellings must disappear after normal Quit;
 absence without the earlier ownership proof does not count as cleanup success.
+
+The per-user temporary root lookup is explicitly Darwin-only and uses numeric
+`confstr(65537)`, the `_CS_DARWIN_USER_TEMP_DIR` selector in Darwin `unistd.h`.
+CPython 3.11 may omit its symbolic name despite supporting the numeric selector.
+A focused real-interpreter check executes that exact lookup without process scans
+or app launch; other platforms remain refused for this external-socket proof.
