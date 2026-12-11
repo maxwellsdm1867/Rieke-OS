@@ -375,3 +375,9 @@ After project creation and cold reopening, the controller rebinds and attaches
 request/error observers once per actual page. Cold reopening accepts ordinary
 startup restoration or a visible launcher followed by the actual Open button;
 both require the same visible project name and existing UUID/path checks.
+
+The controller records whether it requested each instrumentation socket close.
+Errors delivered after that request do not retroactively fail an orderly client
+disconnect. Errors before the request remain failures. This does not waive the
+close event/deadline, actual application exit code, process/socket/port checks or
+admission retirement; a disconnected debugger never proves application exit.

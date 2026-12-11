@@ -33,7 +33,7 @@ function parseEndpoint(text,kind) {
 // child process and cannot signal one. Public ConnectOverCDPTransport interface.
 class SocketTransport {
   constructor(endpoint,onFailure) {
-    this.endpoint=endpoint;this.onFailure=onFailure;this.socket=null;this.closed=false;
+    this.endpoint=endpoint;this.onFailure=onFailure;this.socket=null;this.closed=false;this.closeRequested=false;
     this.queue=[];this.queuedBytes=0;this._onmessage=null;this._onclose=null;this.closeNotified=false;
     this.protocolFailure=null;
   }
@@ -63,7 +63,12 @@ class SocketTransport {
       }catch(_error){this.fail('Owned protocol message rejected');}
     });
     this.socket.addEventListener('close',()=>{this.closed=true;this.notifyClose();});
-    this.socket.addEventListener('error',()=>this.fail('Owned socket transport failed'));
+    this.socket.addEventListener('error',()=>{
+      // A deliberate client handshake can report an error as the app exits.
+      // Only errors after our close request are teardown noise; earlier errors
+      // remain permanent failures, including connection failures.
+      if(!this.closeRequested)this.fail('Owned socket transport failed');
+    });
     try {await bounded(ready,timeout,'Owned socket connection deadline');}
     catch(_error){this.close();throw Error('Owned socket connection failed or timed out');}
   }
@@ -79,6 +84,7 @@ class SocketTransport {
     this.socket.send(data);
   }
   close() {
+    this.closeRequested=true;
     if(this.closed)return;
     this.closed=true;
     // Native WebSocket.close is a client socket handshake, never an app command.
