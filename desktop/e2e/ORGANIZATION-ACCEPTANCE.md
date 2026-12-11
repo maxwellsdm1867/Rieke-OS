@@ -56,18 +56,21 @@ derive from its new namespace. The expected raw parser experiment UUID is the
 animal UUID; native import must emit exactly `experiment_identity_restored` with
 the oracle's distinct animal/root UUIDs. Unknown parser/native warnings fail.
 
-Then parent binds final clean source and packaging checks to the exact final
-candidate and prepares an external JSON execution gate:
+Then parent binds the exact clean packaged source and a separately reviewed clean
+harness checkout, retaining packaging checks for the candidate. A version 2
+external JSON execution gate names both commits explicitly:
 
 ```json
 {
   "format": "disco-organization-execution-gate",
-  "version": 1,
+  "version": 2,
   "status": "passed",
   "parent_review": "approved",
   "quiet_window_reference": "concrete reviewed window reference",
   "valid_until": "actual future ISO UTC deadline",
-  "candidate_commit": "final clean source commit",
+  "candidate_commit": "exact 40-character packaged source commit",
+  "candidate_source_root": "/canonical/clean/packaged-source-checkout",
+  "harness_commit": "exact 40-character harness checkout commit",
   "candidate_bundle": "/canonical/owned/build/Disco.app",
   "bundle_inventory_sha256": "inventory(root).sha256",
   "packaged_parser_relative": "actual relative parser source path within bundle",
@@ -115,9 +118,23 @@ node desktop/e2e/organization-acceptance.e2e.cjs \
   --output /canonical/owned/new-evidence-directory
 ```
 
-Output must be outside the checkout and candidate bundle; it must not exist.
-The source checkout must be clean at the same commit as the candidate. The
-assembled bundle must include the exact parser source and bundled Python at
+Output must be outside both source checkouts and the candidate bundle; it must
+not exist. Version 2 requires canonical, nonsymlink Git checkout roots: the harness
+root is this script's repository, and `candidate_source_root` is a clean checkout
+at `candidate_commit`. The harness root must be clean at `harness_commit`. All
+listed harness files must be regular files within that root, with exact reviewed
+hashes; the gate and prerequisite receipt files must also be canonical regular
+files. The receipt records both commits and roots. Package manifest
+`source_commit` and `source_dirty: false` always describe the candidate, never the
+harness. This permits repaired verification code to test unchanged released app
+bytes without relabeling those bytes or manufacturing prerequisite passes.
+
+Version 1 remains supported with its original single-source contract: the
+harness checkout must be clean at `candidate_commit`. Unknown versions fail.
+Both source identities and cleanliness are rechecked before each work step;
+source drift blocks new work but never prevents ordinary Quit or failure cleanup.
+The existing gate/fixture/launcher rechecks and final bundle inventories remain.
+The assembled bundle must include the exact parser source and bundled Python at
 `Contents/Resources/runtime/python/bin/python3.11`. Node Playwright is pinned to
 1.63.0; expected Electron is 44.9.2. Pin changes need reviewed rebinding.
 
@@ -208,6 +225,7 @@ a failed workflow into passed.
 ```sh
 node --check desktop/e2e/organization-acceptance.e2e.cjs
 node --check desktop/e2e/organization-ownership.cjs
+node --test desktop/tests/organization-acceptance-gate.test.cjs desktop/tests/organization-provenance.test.cjs
 python3 -B - <<'PY'
 import ast
 from pathlib import Path
@@ -215,6 +233,10 @@ for name in ('tools/organization_e2e_fixture.py', 'tools/organization_e2e_readba
     ast.parse(Path(name).read_text(), filename=name)
 PY
 ```
+
+The provenance tests create only temporary Git repositories and validate real
+source identities, dirty-state refusal, regular paths, hashes and package manifest
+binding. They do not launch the app, Playwright or native dependencies.
 
 These checks do not establish parser compatibility, SQL population, GUI selectors,
 native import compatibility, process ownership observability or orderly shutdown.
@@ -265,8 +287,9 @@ Transport guards refuse app-close/crash/target-create and certificate-relaxation
 commands. Ordinary quit may close the inspector socket to release debugger exit
 waiting; socket disconnection alone never qualifies app shutdown.
 
-The source freeze removes the unconditional stop so the harness commit can match
-the assembled manifest. Execution still requires the explicit parent-approved,
+The source freeze removes the unconditional stop. Version 1 binds a shared
+harness/package commit; version 2 binds independently reviewed harness and
+packaged-source commits. Execution still requires the explicit parent-approved,
 unexpired gate, exact source and package identities, passed prerequisite receipts,
 and qualified synthetic fixture. Source review does not authorize execution.
 Missing, unapproved, expired or mismatched gates fail before application launch;

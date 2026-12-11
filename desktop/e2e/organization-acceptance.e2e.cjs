@@ -22,6 +22,58 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fileSha = async name => sha(await fs.readFile(name));
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 
+function gateVersion(gate) {
+  assert.equal(gate.format,'disco-organization-execution-gate');
+  assert.ok(gate.version===1||gate.version===2,'Unsupported organization execution gate version');
+}
+async function canonicalDirectory(root,label) {
+  assert.ok(typeof root==='string'&&path.isAbsolute(root)&&path.resolve(root)===root,`${label} must be an absolute canonical path`);
+  assert.ok((await fs.lstat(root)).isDirectory(),`${label} must be a regular directory`);
+  assert.equal(await fs.realpath(root),root,`${label} must not traverse symbolic links`);
+  return root;
+}
+async function regularFile(filename,root) {
+  assert.ok(path.isAbsolute(filename)&&path.resolve(filename)===filename,'Regular file requires an absolute canonical path');
+  assert.ok((await fs.lstat(filename)).isFile(),'Expected a regular file');
+  assert.equal(await fs.realpath(filename),filename,'File must not traverse symbolic links');
+  if(root)assert.ok(within(root,filename),'File must remain inside its source root');
+  return filename;
+}
+async function cleanSource(root,commit,label,timeout) {
+  assert.match(commit||'',/^[0-9a-f]{40}$/,`${label} requires an exact commit SHA`);
+  await canonicalDirectory(root,label);
+  const options={cwd:root,timeout};
+  assert.equal((await run('git',['rev-parse','--show-toplevel'],options)).stdout.trim(),root,`${label} must be the Git checkout root`);
+  assert.equal((await run('git',['rev-parse','HEAD'],options)).stdout.trim(),commit,`${label} commit differs`);
+  assert.equal((await run('git',['status','--porcelain'],options)).stdout.trim(),'',`${label} must be committed and clean`);
+}
+async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
+  gateVersion(gate);
+  if(gate.version===1) {
+    const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
+    const {stdout:dirty}=await run('git',['status','--porcelain'],{cwd:harnessRoot,timeout});
+    assert.equal(dirty.trim(),'','Harness source must be committed and clean');
+    assert.equal(head.trim(),gate.candidate_commit);
+  } else {
+    await cleanSource(harnessRoot,gate.harness_commit,'Harness source',timeout);
+    await cleanSource(gate.candidate_source_root,gate.candidate_commit,'Candidate source',timeout);
+    assert.deepEqual(Object.keys(gate.harness_files||{}).sort(),[...SOURCE_FILES].sort(),'Complete reviewed harness file set required');
+  }
+  for(const relative of SOURCE_FILES) {
+    const filename=path.join(harnessRoot,relative);
+    if(gate.version===2)await regularFile(filename,harnessRoot);
+    assert.equal(await fileSha(filename),gate.harness_files[relative],gate.version===2?`Harness hash differs: ${relative}`:undefined);
+  }
+  return {harness_commit:gate.version===2?gate.harness_commit:gate.candidate_commit,
+    candidate_commit:gate.candidate_commit,harness_source_root:harnessRoot,
+    candidate_source_root:gate.version===2?gate.candidate_source_root:harnessRoot};
+}
+function verifyCandidateManifest(gate,manifest) {
+  gateVersion(gate);
+  assert.equal(manifest.source_commit,gate.candidate_commit,'Packaged candidate source differs');
+  assert.equal(manifest.source_dirty,false,'Packaged candidate source must be clean');
+}
+
 async function inventory(root) {
   root = await fs.realpath(root);
   const entries = [];
@@ -93,13 +145,19 @@ class Acceptance {
     assert.equal(await fileSha(this.args.gate),this.receipt.gate_sha256);
     assert.equal(await fileSha(path.join(this.args['fixture-directory'],'fixture-receipt.json')),this.receipt.fixture_receipt_sha256);
     assert.equal(await fileSha(this.oraclePath),this.fixtureReceipt.oracle_sha256);
-    for(const relative of SOURCE_FILES)assert.equal(await fileSha(path.join(ROOT,relative)),this.gate.harness_files[relative]);
-    assert.equal((await run('git',['rev-parse','HEAD'],{cwd:ROOT,timeout:this.budget(10000)})).stdout.trim(),this.gate.candidate_commit);
-    assert.equal((await run('git',['status','--porcelain'],{cwd:ROOT,timeout:this.budget(10000)})).stdout.trim(),'');
+    await this.recheckSources();
+    const manifest=JSON.parse(await fs.readFile(path.join(this.gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
+    verifyCandidateManifest(this.gate,manifest);
+  }
+  async recheckSources() {
+    return verifySourceBindings(this.gate,ROOT,{timeout:this.budget(10000)});
   }
   async step(name,fn) {
     this.assertActive(); const item=this.receipt.checks.find(row=>row.name===name); item.status='running'; await this.write();
-    try {item.evidence=await fn(); this.assertActive(); item.status='passed';}
+    try {
+      // Changed source blocks new work, but never prevents orderly teardown.
+      if(this.gate&&name!=='first-quit'&&name!=='final-quit')await this.recheckSources();
+      item.evidence=await fn(); this.assertActive(); item.status='passed';}
     catch(error) {item.status='failed'; item.message=error.message; throw error;}
     finally {await this.write();}
   }
@@ -124,22 +182,21 @@ class Acceptance {
   async preflight() {
     // Execution requires the exact parent-approved package/runtime/fixture gate below.
     const gate=JSON.parse(await fs.readFile(this.args.gate,'utf8')); this.gate=gate;
-    assert.equal(gate.format,'disco-organization-execution-gate'); assert.equal(gate.version,1);
+    gateVersion(gate);
+    if(gate.version===2)await regularFile(this.args.gate);
     await this.verifyLauncherDependencies();
     assert.equal(gate.parent_review,'approved'); assert.equal(gate.status,'passed');
     assert.ok(gate.quiet_window_reference&&Date.parse(gate.valid_until)>Date.now(),'Current reviewed quiet window required');
     assert.equal(gate.candidate_bundle,await fs.realpath(this.args['candidate-bundle']));
-    const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:ROOT});
-    const {stdout:dirty}=await run('git',['status','--porcelain'],{cwd:ROOT});
-    assert.equal(dirty.trim(),'','Harness source must be committed and clean'); assert.equal(head.trim(),gate.candidate_commit);
-    for(const relative of SOURCE_FILES) assert.equal(await fileSha(path.join(ROOT,relative)),gate.harness_files[relative]);
+    const sources=await verifySourceBindings(gate);
     for(const name of ['mapped_checks','source_closure','assembled_closure','native_audit','relocated_imports']) {
       const evidence=gate.evidence[name]; assert.equal(evidence.status,'passed'); assert.equal(evidence.candidate_commit,gate.candidate_commit);
+      if(gate.version===2)await regularFile(evidence.path);
       assert.equal(await fileSha(evidence.path),evidence.sha256,`Evidence changed: ${name}`);
     }
     this.initial=await inventory(gate.candidate_bundle); assert.equal(this.initial.sha256,gate.bundle_inventory_sha256);
     this.manifest=JSON.parse(await fs.readFile(path.join(gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
-    assert.equal(this.manifest.source_commit,gate.candidate_commit); assert.equal(this.manifest.source_dirty,false);
+    verifyCandidateManifest(gate,this.manifest);
     assert.equal(this.manifest.parser_commit,'5dc9018ff754e1a01f60d929ceaf4e7f40815e70');
     const parserPath=path.join(gate.candidate_bundle,gate.packaged_parser_relative);
     assert.ok(within(gate.candidate_bundle,await fs.realpath(parserPath)));
@@ -156,7 +213,8 @@ class Acceptance {
     assert.equal(this.oracle.format,'disco-organization-oracle'); assert.equal(this.oracle.epochs.length,63);
     assert.equal(gate.local_author,'select-existing-default');
     assert.deepEqual(gate.extra_environment_keys,[],'No inherited app credentials or custom environment');
-    this.receipt.candidate_commit=gate.candidate_commit; this.receipt.gate_sha256=await fileSha(this.args.gate);
+    Object.assign(this.receipt,sources); this.receipt.execution_gate_version=gate.version;
+    this.receipt.gate_sha256=await fileSha(this.args.gate);
     this.receipt.bundle_inventory_sha256=this.initial.sha256; this.receipt.fixture_receipt_sha256=gate.fixture_receipt_sha256;
     return {source_clean:true,source_package_fixture_bound:true,prerequisite_evidence_verified:true};
   }
@@ -519,6 +577,12 @@ class Acceptance {
   async main() {
     assert.equal(await fs.realpath(path.dirname(this.args.output)),path.dirname(this.args.output),'Canonical output parent required');
     assert.ok(!within(ROOT,this.args.output)&&!within(this.args['candidate-bundle'],this.args.output),'Evidence must remain outside source and package');
+    let initialGate;
+    try {initialGate=JSON.parse(await fs.readFile(this.args.gate,'utf8'));}catch {} // Preflight records a missing or invalid gate.
+    if(initialGate?.version===2) {
+      await canonicalDirectory(initialGate.candidate_source_root,'Candidate source');
+      assert.ok(!within(initialGate.candidate_source_root,this.args.output),'Evidence must remain outside candidate source');
+    }
     await fs.mkdir(this.args.output,{mode:0o700}); // exclusive; never overwrite a prior run
     this.deadline=Date.now()+600000;this.receipt.status='running';await this.write();
     // Cooperative expiry: never initiate quit concurrently with an unfinished UI
@@ -572,4 +636,4 @@ class Acceptance {
 }
 
 if(require.main===module)new Acceptance(argumentsFrom(process.argv.slice(2))).main().catch(error=>{console.error(safeMessage(error));process.exitCode=1;});
-module.exports={inventory,argumentsFrom};
+module.exports={inventory,argumentsFrom,verifySourceBindings,verifyCandidateManifest};
