@@ -21,7 +21,7 @@ class VerificationTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='disco-verification-test-')
         self.addCleanup(temporary.cleanup)
-        self.temp = Path(temporary.name)
+        self.temp = Path(temporary.name).resolve()
         self.root = self.temp / 'source with spaces'
         self.root.mkdir()
         self.git('init', '-q')
