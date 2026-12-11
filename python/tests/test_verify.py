@@ -1,0 +1,489 @@
+"""Exercise verification through real Git histories and subprocess outcomes."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+_imports = sys.path[:]
+try:
+    sys.path.insert(0, str(ROOT / 'tools'))
+    import verify
+finally:
+    sys.path[:] = _imports
+
+
+class VerificationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='disco-verification-test-')
+        self.addCleanup(temporary.cleanup)
+        self.temp = Path(temporary.name).resolve()
+        self.root = self.temp / 'source with spaces'
+        self.root.mkdir()
+        self.git('init', '-q')
+        self.git('config', 'user.name', 'Verification fixture')
+        self.git('config', 'user.email', 'fixture@example.invalid')
+        for name in verify.INPUTS:
+            original = ROOT / name
+            self.write(name, original.read_text() if name.startswith('tools/') else '{}\n')
+        self.write('tools/benchmark.py', (ROOT / 'tools/benchmark.py').read_text())
+        self.write('AGENTS.md', '[Architecture](ARCHITECTURE.md)\n')
+        self.write('ARCHITECTURE.md', '[Contract](docs/contract.md)\n')
+        self.write('docs/contract.md', '# Contract\n\n## Public behavior\n')
+        self.write('python/policy.py', 'def result(): return 3\n')
+        self.write('python/tests/test_policy.py', 'import unittest\nclass Behavior(unittest.TestCase):\n def test_result(self): self.assertEqual(3, 3)\n')
+        self.write('docs/architecture/adopted-port-checks.json', json.dumps({
+            'format': 'disco-adopted-port-checks', 'version': 1,
+            'discovery': [{'from': 'AGENTS.md', 'to': 'ARCHITECTURE.md'},
+                          {'from': 'ARCHITECTURE.md', 'to': 'docs/contract.md'}],
+            'shared_paths': ['AGENTS.md', 'ARCHITECTURE.md'],
+            'contracts': [{'id': 'public-behavior',
+                'contract': {'path': 'docs/contract.md', 'heading': 'Public behavior'},
+                'affected_paths': ['python/**'],
+                'rules': [{'language': 'python', 'file': 'python/policy.py', 'allow': []}],
+                'tests': {'python': ['python/tests/test_policy.py'], 'javascript': []}}],
+        }))
+        self.base = self.commit()
+        self.write('docs/change.md', 'A documentation-only change.\n')
+        self.head = self.commit()
+
+    def git(self, *args):
+        return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', *args],
+                                       cwd=self.root, text=True, stderr=subprocess.DEVNULL).strip()
+
+    def write(self, name, contents):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
+
+    def commit(self):
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'Owned verification fixture')
+        return self.git('rev-parse', 'HEAD')
+
+    def cli(self, *args, code=0):
+        result = subprocess.run([sys.executable, '-B', str(self.root / 'tools/verify.py'), *args],
+                                cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_documentation_plan_keeps_all_three_existing_selectors_visible(self):
+        value = self.cli('plan', '--base', self.base)
+        self.assertEqual(value['source']['head'], self.head)
+        self.assertEqual(value['base'], self.base)
+        self.assertTrue(value['architecture']['documentation_only'])
+        self.assertEqual(value['integration'], {'native': False, 'install': False, 'pages': False})
+        self.assertFalse(value['desktop_release']['build_required'])
+        self.assertEqual([row['id'] for row in value['checks']], ['architecture-metadata'])
+        self.assertIn('independent-current-head-review', value['pending_requirements'])
+
+    def test_unknown_executable_change_keeps_full_regression_and_qualification(self):
+        self.write('new-tool.py', 'print("unknown executable")\n')
+        self.commit()
+        value = self.cli('plan', '--base', self.base)
+        ids = {row['id'] for row in value['checks']}
+        self.assertTrue({'python-central', 'python-owners', 'frontend-tests', 'frontend-build'} <= ids)
+        self.assertTrue(value['desktop_release']['packaging'])
+        self.assertIn('matched-million-comparison', value['pending_requirements'])
+        self.assertIn('native-scientific-baseline', value['pending_requirements'])
+
+    def test_install_change_selects_existing_install_and_native_rules(self):
+        self.write('python/workspace-runtime.lock', 'changed\n')
+        self.commit()
+        value = self.cli('plan', '--base', self.base)
+        self.assertTrue(value['integration']['install'])
+        self.assertTrue(value['integration']['native'])
+        self.assertIn('integration-install', value['pending_requirements'])
+
+    def test_unknown_zero_nonancestor_and_wrong_head_are_rejected(self):
+        for base in ('missing-ref', '0' * 40):
+            with self.subTest(base=base):
+                self.assertEqual(self.cli('plan', '--base', base, code=1)['status'], 'failed')
+        self.cli('plan', '--base', self.base, '--head', self.base, code=1)
+        self.git('checkout', '-qb', 'other', self.base)
+        self.write('other.txt', 'other')
+        other = self.commit()
+        self.git('checkout', '-q', self.head)
+        self.cli('plan', '--base', other, code=1)
+
+    def test_dirty_or_tampered_inputs_refuse_even_diagnostic_planning(self):
+        self.write('untracked.py', 'changed')
+        self.cli('plan', '--base', self.base, '--profile', 'diagnostic', code=1)
+        (self.root / 'untracked.py').unlink()
+        self.write('tools/integration_scope.py', '# changed after commit\n')
+        self.cli('plan', '--base', self.base, code=1)
+
+    def test_another_checkout_cannot_silently_supply_the_selection_policy(self):
+        value = self.cli('--root', str(ROOT), 'plan', '--base', self.base, code=1)
+        self.assertIn('--root must match', value['error'])
+
+    def test_git_environment_cannot_redirect_dirty_source_to_a_clean_decoy(self):
+        decoy = self.temp / 'decoy'
+        decoy.mkdir()
+        commands = [('init', '-q'), ('config', 'user.name', 'Decoy fixture'),
+                    ('config', 'user.email', 'fixture@example.invalid'),
+                    ('commit', '--allow-empty', '-qm', 'Clean decoy')]
+        for command in commands:
+            subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *command], cwd=decoy,
+                           check=True, capture_output=True)
+        self.write('python/policy.py', 'def result(): return "dirty source"\n')
+        with patch.dict(os.environ, {'GIT_DIR': str(decoy / '.git'), 'GIT_WORK_TREE': str(decoy)}):
+            value = self.cli('plan', '--base', self.base, code=1)
+            self.assertIn('GIT_* environment', value['error'])
+            self.assertNotIn(str(decoy), value['error'])
+        for name in ('GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS'):
+            with self.subTest(name=name), patch.dict(os.environ, {name: 'redirection-must-not-be-used'}):
+                value = self.cli('plan', '--base', self.base, code=1)
+                self.assertIn('GIT_* environment', value['error'])
+                self.assertNotIn('redirection-must-not-be-used', value['error'])
+
+    def test_git_index_flags_cannot_hide_modified_tracked_source(self):
+        for flag in ('assume-unchanged', 'skip-worktree'):
+            with self.subTest(flag=flag):
+                self.git('update-index', '--' + flag, 'python/policy.py')
+                self.write('python/policy.py', 'def result(): return "hidden mutation"\n')
+                self.assertEqual(self.git('status', '--porcelain'), '')
+                value = self.cli('plan', '--base', self.base, code=1)
+                self.assertIn('index flags', value['error'])
+                self.git('update-index', '--no-' + flag, 'python/policy.py')
+                self.git('checkout', '--', 'python/policy.py')
+
+    def test_diagnostic_and_source_results_never_claim_pr_qualification(self):
+        for profile, qualification in (('diagnostic', 'none'), ('source', 'source-only')):
+            with self.subTest(profile=profile):
+                output = self.temp / profile
+                value = self.cli('run', '--base', self.base, '--profile', profile, '--output', str(output))
+                self.assertEqual(value['status'], 'passed')
+                self.assertEqual(value['qualification'], qualification)
+                self.assertEqual(value['independent_review'], 'not-performed')
+                self.assertEqual(value['source'], value['source_after'])
+                self.assertEqual(value['plan_sha256'], hashlib.sha256((output / 'plan.json').read_bytes()).hexdigest())
+                row = value['checks'][0]
+                self.assertEqual(row['log_sha256'], hashlib.sha256((output / row['log']).read_bytes()).hexdigest())
+                self.assertEqual(json.loads((output / 'receipt.json').read_text()), value)
+
+    def test_pr_profile_stays_blocked_after_all_executed_checks_pass(self):
+        value = self.cli('run', '--base', self.base, '--profile', 'pr',
+                         '--output', str(self.temp / 'pr'), code=2)
+        self.assertEqual(value['status'], 'blocked')
+        self.assertTrue(all(row['status'] == 'passed' for row in value['checks']))
+        self.assertEqual(value['pending_requirements'][0]['status'], 'blocked')
+        self.assertEqual(value['qualification'], 'none')
+
+    def test_blocked_test_summary_keeps_later_checks_but_never_qualifies(self):
+        output = self.temp / 'incomplete-source'
+        skipped = 'import unittest\n@unittest.skip("native prerequisite")\nclass T(unittest.TestCase):\n def test_case(self): pass\nunittest.main()'
+        commands = [
+            ('native-unavailable', [sys.executable, '-B', '-c', skipped], self.root, 'python'),
+            ('independent-check', [sys.executable, '-B', '-c', 'print("later check executed")'], self.root, None),
+        ]
+        with patch.object(verify, 'ROOT', self.root), patch.object(verify, 'command_steps', return_value=commands):
+            value = verify.run(self.root, self.base, 'HEAD', 'source', output)
+        self.assertEqual([row['status'] for row in value['checks']], ['blocked', 'passed'])
+        self.assertEqual(value['status'], 'blocked')
+        self.assertEqual(value['qualification'], 'none')
+        self.assertIn('later check executed', (output / 'independent-check.log').read_text())
+        self.assertEqual(value['checks'][0]['test_summary']['counts']['skipped'], 1)
+
+    def test_failed_check_still_stops_remaining_execution(self):
+        output = self.temp / 'failed-source'
+        commands = [
+            ('broken', [sys.executable, '-B', '-c', 'raise SystemExit(7)'], self.root, None),
+            ('second', [sys.executable, '-B', '-c', 'print("must not execute")'], self.root, None),
+            ('third', [sys.executable, '-B', '-c', 'print("must not execute")'], self.root, None),
+        ]
+        with patch.object(verify, 'ROOT', self.root), patch.object(verify, 'command_steps', return_value=commands):
+            value = verify.run(self.root, self.base, 'HEAD', 'source', output)
+        self.assertEqual([row['status'] for row in value['checks']], ['failed', 'not-run', 'not-run'])
+        self.assertEqual(value['status'], 'failed')
+        self.assertFalse((output / 'second.log').exists())
+        self.assertFalse((output / 'third.log').exists())
+
+    def test_doctor_reports_local_and_selected_parser_prerequisites(self):
+        value = self.cli('doctor', code=2)
+        expected = {'checkout-local parser settings', 'checkout-local parser initializer', 'checkout-local parser source', 'selected parser source'}
+        self.assertTrue(expected <= set(value['missing_prerequisites']))
+        for name in ('config/settings.py', '__init__.py', 'utils/parse_data.py'):
+            self.write('.rieke-runtime/retinanalysis/src/retinanalysis/' + name, '# availability fixture\n')
+        value = self.cli('doctor', code=2)  # Other dependencies remain unavailable.
+        self.assertFalse(expected & set(value['missing_prerequisites']))
+        with patch.dict(os.environ, {'RETINANALYSIS_DIR': str(self.temp / 'missing-parser')}):
+            value = self.cli('doctor', code=2)
+        self.assertIn('selected parser source', value['missing_prerequisites'])
+
+    def test_external_parser_does_not_hide_required_local_algorithm_source(self):
+        for name in ('config/settings.py', '__init__.py'):
+            self.write('.rieke-runtime/retinanalysis/src/retinanalysis/' + name, '# fixture\n')
+        self.write('external/src/retinanalysis/utils/parse_data.py', '# external fixture\n')
+        with patch.dict(os.environ, {'RETINANALYSIS_DIR': str(self.root / 'external')}):
+            value = self.cli('doctor', code=2)
+        self.assertIn('checkout-local parser source', value['missing_prerequisites'])
+        self.assertNotIn('selected parser source', value['missing_prerequisites'])
+
+    def test_doctor_resolves_relative_parser_from_source_step_directory(self):
+        relative = 'parser/src/retinanalysis/utils/parse_data.py'
+        self.write(relative, '# source-relative fixture\n')
+        command = [sys.executable, '-B', str(self.root / 'tools/verify.py'), 'doctor']
+        with patch.dict(os.environ, {'RETINANALYSIS_DIR': 'parser'}):
+            value = json.loads(subprocess.run(command, cwd=self.temp, capture_output=True,
+                                              text=True, check=False).stdout)
+            self.assertNotIn('selected parser source', value['missing_prerequisites'])
+            (self.root / relative).unlink()
+            caller_file = self.temp / relative
+            caller_file.parent.mkdir(parents=True)
+            caller_file.write_text('# caller-relative decoy\n')
+            value = json.loads(subprocess.run(command, cwd=self.temp, capture_output=True,
+                                              text=True, check=False).stdout)
+        self.assertIn('selected parser source', value['missing_prerequisites'])
+
+    def test_existing_or_in_checkout_outputs_are_never_overwritten(self):
+        output = self.temp / 'existing'
+        output.mkdir()
+        marker = output / 'keep.txt'
+        marker.write_text('retain')
+        self.cli('run', '--base', self.base, '--output', str(output), code=1)
+        self.assertEqual(marker.read_text(), 'retain')
+        self.cli('run', '--base', self.base, '--output', str(self.root / 'output'), code=1)
+        self.assertFalse((self.root / 'output').exists())
+
+    def test_real_command_failure_keeps_exit_code_and_raw_log(self):
+        output = self.temp / 'failed-command'
+        output.mkdir()
+        row = verify.execute('failed', [sys.executable, '-B', '-c', 'print("observable failure"); raise SystemExit(7)'], self.root, output)
+        self.assertEqual(row['status'], 'failed')
+        self.assertEqual(row['exit_code'], 7)
+        self.assertIn('observable failure', (output / row['log']).read_text())
+
+    def test_unexpected_execution_failure_never_leaves_a_green_receipt(self):
+        for error in (PermissionError('cannot open log'), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                output = self.temp / type(error).__name__
+                with patch.object(verify, 'ROOT', self.root), patch.object(verify, 'execute', side_effect=error):
+                    with self.assertRaises(type(error)):
+                        verify.run(self.root, self.base, 'HEAD', 'source', output)
+                value = json.loads((output / 'receipt.json').read_text())
+                self.assertEqual(value['status'], 'failed')
+                self.assertEqual(value['qualification'], 'none')
+                self.assertEqual(value['checks'][0]['status'], 'failed')
+                self.assertEqual(value['checks'][0]['cleanup'], 'unconfirmed')
+
+    def test_real_skipped_and_zero_test_runs_are_not_passes(self):
+        for name, text in [('skipped', 'import unittest\n@unittest.skip("unavailable")\nclass T(unittest.TestCase):\n def test_case(self): pass\nunittest.main()'),
+                           ('zero', 'import unittest\nunittest.main()')]:
+            with self.subTest(name=name):
+                output = self.temp / name
+                output.mkdir()
+                row = verify.execute(name, [sys.executable, '-B', '-c', text], self.root, output, test_kind='python')
+                self.assertEqual(row['exit_code'], 0)
+                self.assertEqual(row['status'], 'blocked')
+
+    def test_unittest_expected_failure_and_missing_summary_are_not_successes(self):
+        scripts = {
+            'expected': 'import unittest\nclass T(unittest.TestCase):\n @unittest.expectedFailure\n def test_case(self): self.assertEqual(1, 2)\nunittest.main()',
+            'missing': 'print("OK")',
+            'passing': 'import unittest\nclass T(unittest.TestCase):\n def test_case(self): self.assertEqual(1, 1)\nunittest.main()',
+        }
+        for name, script in scripts.items():
+            with self.subTest(name=name):
+                output = self.temp / name
+                output.mkdir()
+                row = verify.execute(name, [sys.executable, '-B', '-c', script], self.root, output, test_kind='python')
+                self.assertEqual(row['exit_code'], 0)
+                self.assertEqual(row['status'], 'passed' if name == 'passing' else 'blocked')
+                if name == 'expected':
+                    self.assertEqual(row['test_summary']['counts']['expected failures'], 1)
+
+    def test_real_node_todo_skip_failure_and_cancelled_cases_are_not_successes(self):
+        prefix = "import test from 'node:test'; import assert from 'node:assert/strict'; "
+        scripts = {
+            'todo': "test('todo', {todo:true}, () => assert.equal(1,2));",
+            'skipped': "test('skip', {skip:true}, () => assert.fail());",
+            'failed': "test('fail', () => assert.equal(1,2));",
+            'cancelled': "const controller=new AbortController(); controller.abort(); test('cancel', {signal:controller.signal}, () => {});",
+            'passing': "test('pass', () => assert.equal(1,1));",
+            'missing': "console.log('done');",
+        }
+        for name, script in scripts.items():
+            with self.subTest(name=name):
+                output = self.temp / ('node-' + name)
+                output.mkdir()
+                row = verify.execute(name, ['node', '--test-reporter=tap', '--input-type=module',
+                    '--eval', prefix + script], self.root, output, test_kind='node', timeout=5)
+                if name == 'passing':
+                    self.assertEqual(row['status'], 'passed')
+                    self.assertEqual(row['test_summary']['counts']['pass'], 1)
+                else:
+                    self.assertNotEqual(row['status'], 'passed')
+                if name == 'todo':
+                    self.assertEqual(row['exit_code'], 0)
+                    self.assertEqual(row['test_summary']['counts']['todo'], 1)
+
+    def test_hidden_node_reporter_is_rejected_and_not_treated_as_a_complete_test_run(self):
+        script = "import test from 'node:test'; test('skip', {skip:true}, () => {});"
+        output = self.temp / 'dot'
+        output.mkdir()
+        row = verify.execute('dot', ['node', '--test-reporter=dot', '--input-type=module', '--eval', script],
+                             self.root, output, test_kind='node')
+        self.assertEqual(row['exit_code'], 0)
+        self.assertEqual(row['status'], 'blocked')
+        inherited = self.temp / 'inherited'
+        inherited.mkdir()
+        with patch.dict(os.environ, {'NODE_OPTIONS': '--test-reporter=dot'}):
+            with self.assertRaisesRegex(ValueError, 'NODE_OPTIONS'):
+                verify.execute('inherited', ['node', '--input-type=module', '--eval', script],
+                               self.root, inherited, test_kind='node')
+            value = self.cli('run', '--base', self.base, '--profile', 'source',
+                             '--output', str(self.temp / 'inherited-run'), code=1)
+        self.assertEqual(value['status'], 'failed')
+        receipt = json.loads((self.temp / 'inherited-run/receipt.json').read_text())
+        self.assertEqual(receipt['status'], 'failed')
+        self.assertEqual(receipt['qualification'], 'none')
+
+    def test_guard_wrapped_expected_failure_is_not_hidden_by_guard_success(self):
+        self.write('python/tests/test_policy.py', 'import unittest\nclass T(unittest.TestCase):\n @unittest.expectedFailure\n def test_case(self): self.assertEqual(1, 2)\n')
+        self.commit()
+        output = self.temp / 'guard-tests'
+        output.mkdir()
+        row = verify.execute('python-contracts', [sys.executable, '-B', 'tools/architecture_guard.py',
+            'test', '--base', self.base, '--language', 'python'], self.root, output, test_kind='guard-python')
+        self.assertEqual(row['exit_code'], 0)
+        self.assertEqual(row['status'], 'blocked')
+        self.assertEqual(row['test_summary']['counts']['expected failures'], 1)
+
+    def test_each_child_uses_fresh_preferences_instead_of_ambient_author_state(self):
+        ambient = self.temp / 'ambient'
+        ambient.mkdir()
+        original = ambient / 'annotation-author.json'
+        original.write_text('ambient preference must not be read or written')
+        script = ('from disco.decisions.author_preferences import selected_author, preference_path; '
+                  'assert selected_author() is None; preference_path().write_text("owned test state")')
+        output = self.temp / 'isolated-preferences'
+        output.mkdir()
+        rows = []
+        with patch.dict(os.environ, {'RIEKE_PREFERENCES_DIR': str(ambient)}):
+            for name in ('first', 'second'):
+                row = verify.execute(name, [sys.executable, '-B', '-c', script], ROOT, output)
+                self.assertEqual(row['status'], 'passed')
+                rows.append(row)
+        self.assertEqual(original.read_text(), 'ambient preference must not be read or written')
+        self.assertNotEqual(rows[0]['preferences_directory'], rows[1]['preferences_directory'])
+        for row in rows:
+            self.assertTrue(Path(row['preferences_directory']).is_relative_to(output))
+
+    def test_group_exit_between_probe_and_signal_is_reaped_and_confirmed(self):
+        child = subprocess.Popen([sys.executable, '-B', '-c', 'pass'], start_new_session=True)
+        self.assertEqual(child.wait(timeout=5), 0)
+        original = verify.group_alive
+        observations = iter([True])
+        def stale_first_probe(group):
+            try:
+                return next(observations)
+            except StopIteration:
+                return original(group)
+        with patch.object(verify, 'group_alive', side_effect=stale_first_probe):
+            self.assertTrue(verify.stop_source_group(child))
+        self.assertFalse(original(child.pid))
+
+    def test_real_timeout_cannot_erase_partial_output_or_claim_cleanup(self):
+        output = self.temp / 'timeout'
+        output.mkdir()
+        row = verify.execute('timeout', [sys.executable, '-B', '-u', '-c',
+            'import time; print("started"); time.sleep(5)'], self.root, output, timeout=.1)
+        self.assertEqual(row['status'], 'failed')
+        self.assertEqual(row['cleanup'], 'process-group-exited')
+        self.assertIn('started', (output / row['log']).read_text())
+
+    def test_timeout_stops_owned_descendant_before_sealing_a_log(self):
+        output = self.temp / 'descendant-timeout'
+        output.mkdir()
+        delayed = 'import time; time.sleep(.4); print("LATE CHILD OUTPUT", flush=True)'
+        parent = ('import subprocess,sys,time; subprocess.Popen([sys.executable,"-B","-c",'
+                  + repr(delayed) + ']); print("parent started",flush=True); time.sleep(5)')
+        row = verify.execute('descendant', [sys.executable, '-B', '-u', '-c', parent],
+                             self.root, output, timeout=.15)
+        captured = (output / row['log']).read_bytes()
+        time.sleep(.5)
+        self.assertEqual((output / row['log']).read_bytes(), captured)
+        self.assertNotIn(b'LATE CHILD OUTPUT', captured)
+        self.assertEqual(row['status'], 'failed')
+        if row['cleanup'] == 'unconfirmed':
+            self.assertNotIn('log_sha256', row)
+        else:
+            self.assertEqual(row['log_sha256'], hashlib.sha256(captured).hexdigest())
+
+    def test_zero_exit_with_a_live_descendant_is_failed_before_log_sealing(self):
+        output = self.temp / 'descendant-normal-exit'
+        output.mkdir()
+        delayed = 'import time; time.sleep(.4); print("LATE CHILD OUTPUT", flush=True)'
+        parent = ('import subprocess,sys; subprocess.Popen([sys.executable,"-B","-c",'
+                  + repr(delayed) + ']); print("parent finished",flush=True)')
+        row = verify.execute('descendant', [sys.executable, '-B', '-u', '-c', parent], self.root, output)
+        captured = (output / row['log']).read_bytes()
+        time.sleep(.5)
+        self.assertEqual(row['exit_code'], 0)
+        self.assertEqual(row['status'], 'failed')
+        self.assertEqual((output / row['log']).read_bytes(), captured)
+        self.assertNotIn(b'LATE CHILD OUTPUT', captured)
+        if 'log_sha256' in row:
+            self.assertEqual(row['log_sha256'], hashlib.sha256(captured).hexdigest())
+
+    def test_unconfirmed_group_exit_does_not_seal_even_a_zero_exit_log(self):
+        output = self.temp / 'unconfirmed-exit'
+        output.mkdir()
+        with patch.object(verify, 'group_alive', return_value=True), patch.object(verify, 'stop_source_group', return_value=False):
+            row = verify.execute('unconfirmed', [sys.executable, '-B', '-c', 'print("partial")'], self.root, output)
+        self.assertEqual(row['status'], 'failed')
+        self.assertEqual(row['cleanup'], 'unconfirmed')
+        self.assertNotIn('log_sha256', row)
+        self.assertTrue(row['log_unsealed'])
+
+    def test_existing_core_comparator_rejects_a_forged_pass_receipt(self):
+        baseline, candidate = self.temp / 'baseline.json', self.temp / 'candidate.json'
+        baseline.write_text(json.dumps({'format': 'rieke-core-benchmark', 'status': 'passed'}))
+        candidate.write_bytes(baseline.read_bytes())
+        output = self.temp / 'comparison'
+        result = self.cli('compare', '--kind', 'core', '--baseline', str(baseline),
+                          '--candidate', str(candidate), '--output', str(output), code=1)
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['qualification'], 'none')
+        self.assertFalse(json.loads((output / 'comparison.json').read_text())['comparable'])
+
+    def test_interrupted_comparison_keeps_failed_receipt_provenance_and_partial_logs(self):
+        baseline, candidate = self.temp / 'baseline.json', self.temp / 'candidate.json'
+        baseline.write_text('{}')
+        candidate.write_text('{}')
+        for error in (PermissionError('cannot finish comparison'), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                output = self.temp / ('comparison-' + type(error).__name__)
+                def interrupted(*args, **kwargs):
+                    (output / 'compare-core.log').write_text('partial comparison output\n')
+                    raise error
+                with patch.object(verify, 'ROOT', self.root), patch.object(verify, 'execute', side_effect=interrupted):
+                    with self.assertRaises(type(error)):
+                        verify.compare(self.root, 'core', baseline, candidate, output)
+                receipt = json.loads((output / 'receipt.json').read_text())
+                self.assertEqual(receipt['status'], 'failed')
+                self.assertEqual(receipt['qualification'], 'none')
+                self.assertEqual(receipt['source']['head'], self.head)
+                self.assertEqual(receipt['input_sha256']['baseline'], hashlib.sha256(baseline.read_bytes()).hexdigest())
+                self.assertEqual(receipt['check']['cleanup'], 'unconfirmed')
+                self.assertEqual((output / 'compare-core.log').read_text(), 'partial comparison output\n')
+                self.assertIn('compare-core.log', receipt['unsealed_artifacts'])
+                self.assertNotIn('compare-core.log', receipt['artifacts'])
+
+    def test_doctor_does_not_modify_checkout_or_claim_environment_qualification(self):
+        before = self.git('status', '--porcelain')
+        value = self.cli('doctor', code=2)
+        self.assertEqual(value['qualification'], 'none')
+        self.assertIn('workspace-app/node_modules', value['missing_prerequisites'])
+        self.assertEqual(self.git('status', '--porcelain'), before)
+
+
+if __name__ == '__main__':
+    unittest.main()
