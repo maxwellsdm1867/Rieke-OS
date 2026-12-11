@@ -59,7 +59,11 @@ different parser bytes and parser warnings fail before the app opens.
 On import failure, the driver snapshots the matched API job plus that UUID's
 owned `logs/app-jobs/<uuid>.json`, progress sidecar and worker-log tail before
 ordinary Quit. Only canonical regular files with one hard link, owned by the current user and
-inside the synthetic project, are read. JSON is capped at 64 KiB and the log tail at 16 KiB.
+inside the synthetic project, are read. A stdlib-only helper uses descriptor-relative
+`os.open(..., dir_fd=...)` with `O_NOFOLLOW` for every directory and leaf on
+Darwin/Linux. Replacing an ancestor cannot redirect the read outside the owned
+directory descriptors. Unsupported platforms refuse the snapshot. JSON is capped
+at 64 KiB and the log tail at 16 KiB.
 The receipt preserves known states, commit uncertainty, counters, error classes,
 diagnostic categories, selected source-frame locations and content hashes.
 Free-form messages, traceback source lines, environment, credentials and arbitrary
