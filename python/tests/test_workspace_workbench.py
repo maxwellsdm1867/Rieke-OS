@@ -54,6 +54,26 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_json())
         return response.get_json()
 
+    def test_note_choices_are_frozen_scoped_and_refuse_stale_authority(self):
+        service = self.case.service
+        added = service.rows[self.added]
+        for source in service.sources:
+            source['recorded_notes'] = {'cell': {
+                row['cell_uuid']: ['incoming note' if identity == self.added else 'main-only note']
+                for identity, row in service.rows.items() if row['source_sha256'] == source['source_sha256']}}
+        context = self.get_context()
+        query = dict(field='notes/cell', candidate_scope_revision=context['candidate_scope_revision'])
+        response = self.case.client.get(self.root + '/field-values', query_string=query)
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.get_json()['values'], [{'type': 'string', 'value_json': '"incoming note"'}])
+        self.assertEqual(response.get_json()['expected_binding_version'], context['expected_binding_version'])
+        empty = self.case.client.get(self.root + '/field-values', query_string={**query, 'cell_uuid': service.cell_ids[0]})
+        self.assertEqual(empty.status_code, 200, empty.get_json())
+        self.assertEqual(empty.get_json()['values'], [])
+        for changes, status in [({'candidate_scope_revision': 'stale'}, 409), ({'field': 'parameters/example'}, 400), ({'limit': 61}, 400)]:
+            response = self.case.client.get(self.root + '/field-values', query_string={**query, **changes})
+            self.assertEqual(response.status_code, status, response.get_json())
+
     def save(self, context, decisions=(), **extra):
         return self.case.client.patch(self.root + '/draft', json=dict(
             expected_version=context['draft']['draft_version'], expected_candidate_scope_revision=context['candidate_scope_revision'],

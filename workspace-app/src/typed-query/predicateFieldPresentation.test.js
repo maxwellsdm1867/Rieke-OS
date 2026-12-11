@@ -16,3 +16,20 @@ test('legacy labels expose exact metadata fields and do not invent unrecorded fi
  assert.equal(predicateFieldGroup({id:'parameters/frequencyCutoff',category:'Parameters'}),'Protocol settings');
  assert.equal(predicateFieldLabel({id:'curation/abc/tags',label:'Tags · Noise'}),'Tags · Noise');
 });
+
+test('custom note search discovers qualified recorded note fields',()=>{
+ const field={id:'notes/cell',label:'Cell notes',category:'Recorded notes',path:'notes/cell',types:['array']};
+ assert.equal(predicateFieldGroup(field),'Recorded notes');
+ for(const token of ['custom','note','cell'])assert.ok(predicateFieldSearch(field).includes(token));
+ assert.deepEqual(compilePredicate({...newCondition(),field:field.id,operator:'contains',valueText:'damaged edge'},[field]),{field:field.id,operator:'contains',value:'damaged edge'});
+});
+
+test('custom note discovery also exposes actual arbitrary recorded property names',()=>{
+ for(const [id,label] of [['h5/preparation/properties/@cone%20density','cone density'],['h5/preparation/properties/@cone~1filed','cone/filed'],['metadata/cell/properties/observation','Observation']]){
+  const field={id,label,category:'Conditions',path:id};
+  assert.equal(predicateFieldGroup(field),'Custom fields');
+  assert.ok(['custom','note'].every(token=>predicateFieldSearch(field).includes(token)));
+  assert.equal(predicateFieldLabel(field),label);
+ }
+ assert.notEqual(predicateFieldGroup({id:'parameters/coneDensity',category:'Parameters'}),'Custom fields');
+});
