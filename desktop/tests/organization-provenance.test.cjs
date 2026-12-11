@@ -7,6 +7,8 @@ const os = require('node:os');
 const {execFileSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const {test} = require('node:test');
+const vm = require('node:vm');
+const {createRequire} = require('node:module');
 const {verifySourceBindings,verifyCandidateManifest} = require('../e2e/organization-acceptance.e2e.cjs');
 const files = ['desktop/e2e/organization-acceptance.e2e.cjs',
   'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs',
@@ -123,4 +125,62 @@ test('candidate manifests cannot substitute the harness SHA or claim dirty sourc
   const gate={format:'disco-organization-execution-gate',version:2,candidate_commit:'1'.repeat(40),harness_commit:'2'.repeat(40)};
   assert.throws(()=>verifyCandidateManifest(gate,{source_commit:gate.harness_commit,source_dirty:false}),/Packaged candidate source differs/);
   for(const source_dirty of [true,undefined,'false'])assert.throws(()=>verifyCandidateManifest(gate,{source_commit:gate.candidate_commit,source_dirty}),/must be clean/);
+});
+
+
+test('Git status configuration cannot hide untracked files from either gate version',async t=>{
+  const f=await fixture(t);
+  for(const [checkout,label] of [[f.harness,'Harness'],[f.candidate,'Candidate']]) {
+    git(checkout,'config','status.showUntrackedFiles','no');
+    const extra=path.join(checkout,'untracked.py');await fs.writeFile(extra,'unexpected source\n');
+    assert.equal(git(checkout,'status','--porcelain'),'','Reproduce the configured blind spot');
+    await assert.rejects(verifySourceBindings(f.gate,f.harness),new RegExp(label+' source must be committed and clean'));
+    if(checkout===f.harness)await assert.rejects(verifySourceBindings({...f.gate,version:1,candidate_commit:f.gate.harness_commit},f.harness),/committed and clean/);
+    await fs.unlink(extra);
+  }
+  await verifySourceBindings(f.gate,f.harness);
+});
+
+async function mainFixture(f,t,sourceRoot,output=path.join(f.root,'evidence')) {
+  const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs');
+  const source=await fs.readFile(filename,'utf8'),moduleObject={exports:{}};
+  // Execute the actual main/preflight/failure path with real filesystem and Git.
+  // Only launcher-dependency admission is inert; no launcher may be reached.
+  const processState={on(){},exit(){throw Error('Unexpected controller exit');},argv:[],exitCode:0};
+  const timers=[];
+  const context=vm.createContext({require:createRequire(filename),module:moduleObject,Buffer,
+    __dirname:path.join(f.harness,'desktop/e2e'),process:processState,
+    setTimeout:(...args)=>{const timer=setTimeout(...args);timers.push(timer);return timer;},clearTimeout});
+  t.after(()=>{for(const timer of timers)clearTimeout(timer);});
+  new vm.Script(source+'\nmodule.exports.TestAcceptance=Acceptance;',{filename}).runInContext(context);
+  const candidateBundle=path.join(f.root,'Disco.app');await fs.mkdir(candidateBundle);
+  const gate={...f.gate,candidate_source_root:sourceRoot,candidate_bundle:candidateBundle,
+    parent_review:'approved',status:'passed',quiet_window_reference:'inert-main-test',
+    valid_until:new Date(Date.now()+60000).toISOString()};
+  const gatePath=path.join(f.root,'gate.json');await fs.writeFile(gatePath,JSON.stringify(gate));
+  const instance=new moduleObject.exports.TestAcceptance({gate:gatePath,'candidate-bundle':candidateBundle,
+    'fixture-directory':path.join(f.root,'fixture'),output});
+  instance.verifyLauncherDependencies=async()=>{};
+  let launches=0;instance.clone=async()=>{launches++;throw Error('Unexpected clone or launch');};
+  return {instance,output,processState,launches:()=>launches};
+}
+
+for(const missing of [true,false])test(`main records ${missing?'missing':'symlink'} candidate-root refusal before launch`,async t=>{
+  const f=await fixture(t),sourceRoot=path.join(f.root,missing?'missing-candidate':'candidate-alias');
+  if(!missing)await fs.symlink(f.candidate,sourceRoot);
+  const sample=await mainFixture(f,t,sourceRoot);await sample.instance.main();
+  const receipt=JSON.parse(await fs.readFile(path.join(sample.output,'receipt.json'),'utf8'));
+  assert.equal(sample.processState.exitCode,1);assert.equal(sample.launches(),0);
+  assert.equal(receipt.status,'failed');assert.equal(receipt.checks[0].name,'preflight');
+  assert.equal(receipt.checks[0].status,'failed');
+  assert.match(receipt.checks[0].message,missing?/ENOENT/:/regular directory/);
+  assert(receipt.checks.slice(1).every(row=>row.status==='unrun'));
+  assert.equal(receipt.failures.length,1);assert.equal(receipt.failures[0].kind,'workflow');
+});
+
+test('main never writes failure evidence inside the resolved candidate source',async t=>{
+  const f=await fixture(t),alias=path.join(f.root,'candidate-alias');await fs.symlink(f.candidate,alias);
+  const output=path.join(f.candidate,'forbidden-evidence'),sample=await mainFixture(f,t,alias,output);
+  await assert.rejects(sample.instance.main(),/outside source and package/);
+  await assert.rejects(fs.stat(output),{code:'ENOENT'});assert.equal(sample.launches(),0);
 });

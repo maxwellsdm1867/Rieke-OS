@@ -45,13 +45,13 @@ async function cleanSource(root,commit,label,timeout) {
   const options={cwd:root,timeout};
   assert.equal((await run('git',['rev-parse','--show-toplevel'],options)).stdout.trim(),root,`${label} must be the Git checkout root`);
   assert.equal((await run('git',['rev-parse','HEAD'],options)).stdout.trim(),commit,`${label} commit differs`);
-  assert.equal((await run('git',['status','--porcelain'],options)).stdout.trim(),'',`${label} must be committed and clean`);
+  assert.equal((await run('git',['status','--porcelain','--untracked-files=all'],options)).stdout.trim(),'',`${label} must be committed and clean`);
 }
 async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   gateVersion(gate);
   if(gate.version===1) {
     const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
-    const {stdout:dirty}=await run('git',['status','--porcelain'],{cwd:harnessRoot,timeout});
+    const {stdout:dirty}=await run('git',['status','--porcelain','--untracked-files=all'],{cwd:harnessRoot,timeout});
     assert.equal(dirty.trim(),'','Harness source must be committed and clean');
     assert.equal(head.trim(),gate.candidate_commit);
   } else {
@@ -576,12 +576,16 @@ class Acceptance {
   }
   async main() {
     assert.equal(await fs.realpath(path.dirname(this.args.output)),path.dirname(this.args.output),'Canonical output parent required');
-    assert.ok(!within(ROOT,this.args.output)&&!within(this.args['candidate-bundle'],this.args.output),'Evidence must remain outside source and package');
     let initialGate;
     try {initialGate=JSON.parse(await fs.readFile(this.args.gate,'utf8'));}catch {} // Preflight records a missing or invalid gate.
-    if(initialGate?.version===2) {
-      await canonicalDirectory(initialGate.candidate_source_root,'Candidate source');
-      assert.ok(!within(initialGate.candidate_source_root,this.args.output),'Evidence must remain outside candidate source');
+    const protectedRoots=[ROOT,this.args['candidate-bundle']];
+    if(initialGate?.version===2&&typeof initialGate.candidate_source_root==='string'&&path.isAbsolute(initialGate.candidate_source_root))
+      protectedRoots.push(initialGate.candidate_source_root);
+    for(const root of protectedRoots) {
+      const lexical=path.resolve(root);let physical;
+      try {physical=await fs.realpath(lexical);}catch {} // Root validity belongs to recorded preflight.
+      assert.ok(!within(lexical,this.args.output)&&(!physical||!within(physical,this.args.output)),
+        'Evidence must remain outside source and package');
     }
     await fs.mkdir(this.args.output,{mode:0o700}); // exclusive; never overwrite a prior run
     this.deadline=Date.now()+600000;this.receipt.status='running';await this.write();

@@ -131,6 +131,10 @@ bytes without relabeling those bytes or manufacturing prerequisite passes.
 
 Version 1 remains supported with its original single-source contract: the
 harness checkout must be clean at `candidate_commit`. Unknown versions fail.
+Git status explicitly includes untracked files, independent of local status
+configuration. Invalid candidate roots produce a failed preflight receipt when
+the output location is safe; evidence paths inside either source checkout or the
+package are refused before writing, including resolved aliases.
 Both source identities and cleanliness are rechecked before each work step;
 source drift blocks new work but never prevents ordinary Quit or failure cleanup.
 The existing gate/fixture/launcher rechecks and final bundle inventories remain.
