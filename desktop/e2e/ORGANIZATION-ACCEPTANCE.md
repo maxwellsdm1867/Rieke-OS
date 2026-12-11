@@ -415,3 +415,18 @@ ownership before waiting on navigation controls. It then uses the visible Show
 sidebar control when needed and retains the Project overview visibility assertion.
 A name/path match alone never grants native socket ownership. A later navigation
 failure therefore retains the already established ownership evidence for Quit.
+
+## Failure diagnostics before Quit
+
+On workflow failure, a separate five-second diagnostic budget attempts a viewport
+screenshot and bounded visible DOM summary before ordinary Quit. Only the already
+bound page from the owned CDP browser is eligible: exact visible attachment and
+WebContents identity are checked before/after reads and screenshot. No hidden-page
+fallback, navigation, scientific write or source-tree dump occurs. Capture failure
+is recorded and never prevents the normal quit attempt.
+
+The external exclusive run output retains `failure-visible-page.json` and, when
+available, `failure-visible-page.png`, with SHA-256 references in the failed
+receipt. DOM text excludes input values, limits rendered text/control counts, and
+redacts URLs. A visible WebSocket endpoint suppresses the screenshot as well.
+Diagnostics neither clear the original failure nor establish cleanup or success.

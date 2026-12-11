@@ -248,6 +248,39 @@ class OwnedApplication {
     assert.equal(rendererOwner(await rendererSnapshot(this))?.id,id,'Scientific renderer attachment changed');
     this.assertHealthy();return preferences;
   }
+  async captureFailurePage(page,{timeout=5000}={}) {
+    const end=Date.now()+timeout;
+    const remaining=()=>{assert.ok(Date.now()<end,'Failure diagnostic deadline');return Math.max(1,end-Date.now());};
+    const within=promise=>bounded(promise,remaining(),'Failure diagnostic deadline');
+    assert.ok(page&&!page.isClosed()&&this.browser?.contexts().some(context=>context.pages().includes(page)),
+      'Failure diagnostics require the bound owned page');
+    // Explicit diagnostic deadline works after work-budget expiry. No navigation,
+    // page discovery fallback, arbitrary main expression or scientific write.
+    const application={evaluate:(fn,arg)=>this.evaluate(fn,arg,{timeout:remaining()})};
+    await waitForRenderer(application,{timeout:remaining(),diagnostics:false,pagesContext:{pages:()=>[page]}});
+    const id=await within(rendererId(application,page));
+    const attached=async()=>assert.equal(rendererOwner(await within(rendererSnapshot(application)))?.id,id,
+      'Failure diagnostic renderer attachment changed');
+    await attached();
+    const dom=await within(page.evaluate(()=>{
+      if(document.visibilityState!=='visible')throw Error('Failure diagnostic page is hidden');
+      const raw=document.body?.innerText||'';
+      const clean=(value,limit)=>String(value||'').replace(/\b(?:wss?|https?):\/\/\S+/gi,'[URL withheld]').slice(0,limit);
+      const controls=[...document.querySelectorAll('button,[role="button"],input,select,textarea,[role="dialog"],h1,h2')]
+        .filter(element=>{const bounds=element.getBoundingClientRect(),style=getComputedStyle(element);
+          return bounds.width>0&&bounds.height>0&&style.visibility!=='hidden'&&style.display!=='none';})
+        .slice(0,100).map(element=>({tag:clean(element.tagName,100),role:clean(element.getAttribute('role'),100),
+          label:clean(element.getAttribute('aria-label'),300),text:clean(element.innerText,300),
+          disabled:element.disabled===true,current:clean(element.getAttribute('aria-current'),100)}));
+      return {title:clean(document.title,300),visibility:document.visibilityState,text:clean(raw,16000),controls,
+        debug_endpoint_visible:/\bwss?:\/\//i.test(raw+' '+document.title)};
+    }));
+    await attached();
+    // Never persist endpoint text as pixels if the visible document contains it.
+    const screenshot=dom.debug_endpoint_visible?null:await within(page.screenshot({type:'png',fullPage:false,timeout:remaining()}));
+    await attached();
+    return {renderer_id:id,dom,screenshot,screenshot_withheld:dom.debug_endpoint_visible};
+  }
   markQuitDelivered() {this.quitDelivered=true;this.nodeTransport?.close();}
   async disconnect() {
     const closed=await Promise.all([this.nodeTransport,this.rendererTransport].filter(Boolean).map(transport=>transport.settleClose()));

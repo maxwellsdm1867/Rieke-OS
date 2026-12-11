@@ -699,11 +699,27 @@ class Acceptance {
       catch(error){this.receipt.status='failed';this.receipt.failures.push({kind:'observer-stop',message:error.message});await this.write();process.exitCode=1;}
     }
   }
+  async captureFailureDiagnostics() {
+    if(!this.app||!this.page)return {status:'unavailable',reason:'No bound owned page'};
+    const captured=await this.app.captureFailurePage(this.page,{timeout:5000});
+    const dom=Buffer.from(JSON.stringify(captured.dom,null,2)+'\n');
+    const domName='failure-visible-page.json';
+    await fs.writeFile(path.join(this.args.output,domName),dom,{flag:'wx',mode:0o600});
+    const result={status:'captured',renderer_id:captured.renderer_id,dom:{path:domName,sha256:sha(dom)}};
+    if(captured.screenshot) {
+      const imageName='failure-visible-page.png';
+      await fs.writeFile(path.join(this.args.output,imageName),captured.screenshot,{flag:'wx',mode:0o600});
+      result.screenshot={path:imageName,sha256:sha(captured.screenshot)};
+    }else result.screenshot_withheld=captured.screenshot_withheld;
+    return result;
+  }
   async finishFailure(error) {
     if(this.finishing)return this.finishing;
     this.abort=true;
     this.finishing=(async()=>{
       this.receipt.status='failed';this.receipt.failures.push({kind:'workflow',message:error.message});await this.write();
+      try {this.receipt.failure_diagnostics=await this.captureFailureDiagnostics();}
+      catch(diagnostic) {this.receipt.failure_diagnostics={status:'unavailable',message:safeMessage(diagnostic)};}
       if(this.app) {
         try {this.receipt.failure_cleanup={status:'passed',evidence:await this.quit()};}
         catch(cleanup) {this.receipt.failure_cleanup={status:'failed',message:safeMessage(cleanup),fixture_retained:this.root};}

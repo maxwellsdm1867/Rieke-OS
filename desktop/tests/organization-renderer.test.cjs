@@ -92,3 +92,59 @@ for(const failure of ['none','navigation','missing-uuid','ownership'])test(`proj
   if(failure==='none')expected.push('author');
   assert.deepEqual(calls,expected);
 });
+
+function diagnosticPage(f,{text='Project overview',visibility='visible'}={}) {
+  const element={tagName:'BUTTON',innerText:'Show sidebar',disabled:false,getAttribute:name=>name==='aria-label'?'Show sidebar':null,
+    getBoundingClientRect:()=>({width:100,height:20})};
+  const document={visibilityState:visibility,title:'Owned project',body:{innerText:text},querySelectorAll:()=>[element]};
+  f.active.evaluate=async fn=>{
+    if(fn.toString().includes('debug_endpoint_visible'))return vm.runInNewContext('('+fn.toString()+')()',{document,getComputedStyle:()=>({visibility:'visible',display:'block'})});
+    return visibility==='visible';
+  };
+  f.active.screenshot=async()=>Buffer.from('inert image bytes');
+}
+test('failure diagnostics capture only the already bound visible owned page',async()=>{
+  const f=fixture();diagnosticPage(f);const result=await f.app.captureFailurePage(f.active,{timeout:100});
+  assert.equal(result.renderer_id,3);assert.equal(result.dom.text,'Project overview');assert.equal(result.dom.controls[0].label,'Show sidebar');
+  assert.equal(result.screenshot.toString(),'inert image bytes');
+});
+test('failure DOM redacts endpoint text and withholds its screenshot',async()=>{
+  const f=fixture();diagnosticPage(f,{text:'Failure ws://127.0.0.1:1234/secret and https://example.invalid/private'});
+  f.active.screenshot=async()=>{throw Error('Must not capture endpoint pixels');};
+  const result=await f.app.captureFailurePage(f.active,{timeout:100});
+  assert.equal(result.dom.text,'Failure [URL withheld] and [URL withheld]');assert.equal(result.screenshot,null);assert.equal(result.screenshot_withheld,true);
+});
+test('failure capture refuses hidden, foreign or switched-away pages',async()=>{
+  const hidden=fixture();diagnosticPage(hidden,{visibility:'hidden'});await assert.rejects(hidden.app.captureFailurePage(hidden.active,{timeout:10}));
+  const foreign=fixture();await assert.rejects(foreign.app.captureFailurePage({isClosed:()=>false},{timeout:10}),/bound owned page/);
+  const switched=fixture();diagnosticPage(switched);
+  switched.active.screenshot=async()=>{switched.child.webContents.id=4;return Buffer.from('untrusted result');};
+  await assert.rejects(switched.app.captureFailurePage(switched.active,{timeout:100}),/attachment changed/);
+});
+test('stalled diagnostic DOM read is bounded independently of failed work budget',async()=>{
+  const f=fixture();diagnosticPage(f);const original=f.active.evaluate;
+  f.app.budget=()=>{throw Error('Expired work budget must not run');};
+  f.active.evaluate=fn=>fn.toString().includes('debug_endpoint_visible')?new Promise(()=>{}):original(fn);
+  const started=Date.now();await assert.rejects(f.app.captureFailurePage(f.active,{timeout:15}),/diagnostic deadline/);
+  assert.ok(Date.now()-started<500);
+});
+for(const fails of [false,true])test(`failure diagnostics ${fails?'failure cannot prevent':'precede'} normal Quit`,async()=>{
+  const a=acceptance(),calls=[];a.app={};a.write=async()=>{};
+  a.captureFailureDiagnostics=async()=>{calls.push('diagnostics');if(fails)throw Error('capture unavailable');return {status:'captured'};};
+  a.quit=async()=>{calls.push('quit');a.app=null;return {exit_code:0};};
+  await a.finishFailure(Error('original workflow failure'));
+  assert.deepEqual(calls,['diagnostics','quit']);assert.equal(a.receipt.status,'failed');
+  assert.equal(a.receipt.failures[0].message,'original workflow failure');assert.equal(a.receipt.failure_cleanup.status,'passed');
+  assert.equal(a.receipt.failure_diagnostics.status,fails?'unavailable':'captured');
+});
+test('failure artifacts are exclusively written to external output and hash-bound',async t=>{
+  const fsp=require('node:fs/promises'),os=require('node:os'),{createHash}=require('node:crypto');
+  const output=await fsp.mkdtemp(path.join(os.tmpdir(),'disco-failure-diagnostic-test-'));t.after(()=>fsp.rm(output,{recursive:true,force:true}));
+  const a=acceptance();a.args.output=output;a.page={};a.app={captureFailurePage:async page=>{assert.equal(page,a.page);return {renderer_id:3,dom:{text:'owned visible page'},screenshot:Buffer.from('inert image bytes')};}};
+  const result=await a.captureFailureDiagnostics();assert.equal(result.status,'captured');
+  for(const field of ['dom','screenshot']) {
+    const file=path.join(output,result[field].path),data=await fsp.readFile(file);
+    assert.equal(createHash('sha256').update(data).digest('hex'),result[field].sha256);assert.equal((await fsp.stat(file)).mode&0o777,0o600);
+  }
+  await assert.rejects(a.captureFailureDiagnostics(),{code:'EEXIST'});
+});
