@@ -300,20 +300,14 @@ class Acceptance {
     this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap),preparedRuntime,generation:this.generation?.id});
     this.quitRequested=false;
     try {await this.app.start();}finally{this.process=this.app.process();}
-    this.page=await this.app.firstWindow({timeout:this.budget(45000)});this.page.setDefaultTimeout(this.budget(20000));
+    await this.bindRenderer();
     await this.owner.capture();
-    const actual=await this.app.evaluate(({app,BrowserWindow})=>({packaged:app.isPackaged,name:app.getName(),version:app.getVersion(),
+    const actual=await this.app.evaluate(({app})=>({packaged:app.isPackaged,name:app.getName(),version:app.getVersion(),
       appPath:app.getAppPath(),home:process.env.HOME,userData:app.getPath('userData'),preferences:process.env.RIEKE_PREFERENCES_DIR,
-      electron:process.versions.electron,window:BrowserWindow.getAllWindows()[0]?.webContents.getLastWebPreferences()}));
+      electron:process.versions.electron}));
     assert.equal(actual.packaged,true); assert.equal(actual.name,'DISCO'); assert.equal(actual.version,this.manifest.application_version);
     assert.equal(actual.home,this.home); assert.equal(actual.userData,this.userData); assert.equal(actual.preferences,this.preferences);
     assert.ok(within(this.bundle,actual.appPath)); assert.equal(actual.electron,'44.9.2');
-    const preferences=await this.app.evaluate(({BrowserWindow})=>{
-      const value=BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
-      return {sandbox:value.sandbox,contextIsolation:value.contextIsolation,nodeIntegration:value.nodeIntegration,webSecurity:value.webSecurity};
-    });
-    assert.deepEqual(preferences,{sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true});
-    this.observePage(this.page);
     if(!this.firstSession)await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
     assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
     const service=JSON.parse(await fs.readFile(path.join(this.userData,'desktop-service.json'),'utf8'));
@@ -345,6 +339,7 @@ class Acceptance {
   async bindRenderer(projectName) {
     this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
     this.page.setDefaultTimeout(this.budget(20000));this.observePage(this.page);
+    await this.app.verifyRendererSecurity(this.page);
     return this.page;
   }
   async selectAuthor() {

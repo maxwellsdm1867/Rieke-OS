@@ -5,7 +5,7 @@ const assert=require('node:assert/strict');
 const path=require('node:path');
 const {spawn}=require('node:child_process');
 const {createHash}=require('node:crypto');
-const {waitForRenderer}=require('./renderer-target.cjs');
+const {waitForRenderer,rendererId,rendererOwner,rendererSnapshot}=require('./renderer-target.cjs');
 const MAX_MESSAGE=16*1024*1024;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -234,6 +234,19 @@ class OwnedApplication {
     const page=await waitForRenderer(this,{timeout,projectName,diagnostics:false,
       pagesContext:{pages:()=>this.browser.contexts().flatMap(context=>context.pages())}});
     this.assertHealthy();return page;
+  }
+  async verifyRendererSecurity(page) {
+    const id=await rendererId(this,page);
+    assert.equal(rendererOwner(await rendererSnapshot(this))?.id,id,'Scientific renderer attachment changed');
+    const preferences=await this.evaluate(({webContents},id)=>{
+      const contents=webContents.fromId(id);
+      if(!contents||contents.isDestroyed())return null;
+      const value=contents.getLastWebPreferences();
+      return {sandbox:value.sandbox,contextIsolation:value.contextIsolation,nodeIntegration:value.nodeIntegration,webSecurity:value.webSecurity};
+    },id);
+    assert.deepEqual(preferences,{sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true});
+    assert.equal(rendererOwner(await rendererSnapshot(this))?.id,id,'Scientific renderer attachment changed');
+    this.assertHealthy();return preferences;
   }
   markQuitDelivered() {this.quitDelivered=true;this.nodeTransport?.close();}
   async disconnect() {

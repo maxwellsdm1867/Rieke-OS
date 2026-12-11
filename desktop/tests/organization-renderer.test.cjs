@@ -5,7 +5,7 @@ const {OwnedApplication}=require('../e2e/organization-owned-launcher.cjs');
 function fixture() {
   const app=new OwnedApplication({}),contents=new Map(),pages=[];
   const page=(id,visible=true)=>{
-    contents.set('target-'+id,{id});
+    contents.set('target-'+id,{id,isDestroyed:()=>false,getLastWebPreferences:()=>({sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true})});
     const value={isClosed:()=>false,evaluate:async()=>visible,
       context:()=>({newCDPSession:async()=>({send:async()=>({targetInfo:{targetId:'target-'+id}}),detach:async()=>{}})})};
     pages.push(value);return value;
@@ -14,8 +14,8 @@ function fixture() {
   const child={webContents:{id:3,getURL:()=>url,isDestroyed:()=>false},getBounds:()=>({width:100,height:100}),getVisible:()=>true};
   const window={id:9,isDestroyed:()=>false,isVisible:()=>true,webContents:{id:1,getURL:()=> 'file:///owned/shell.html'},contentView:{children:[child]}};
   app.browser={contexts:()=>[{pages:()=>[shell,hidden]},{pages:()=>[active]}]};
-  app.evaluate=async(fn,arg)=>fn({BrowserWindow:{getAllWindows:()=>[window]},webContents:{fromDevToolsTargetId:id=>contents.get(id)}},arg);
-  return {app,active,child};
+  app.evaluate=async(fn,arg)=>fn({BrowserWindow:{getAllWindows:()=>[window]},webContents:{fromDevToolsTargetId:id=>contents.get(id),fromId:id=>contents.get('target-'+id)}},arg);
+  return {app,active,child,contents};
 }
 test('owned launcher adapts all CDP contexts to exact visible attached identity',async()=>{
   const f=fixture();assert.equal(await f.app.firstWindow({timeout:50}),f.active);
@@ -35,7 +35,7 @@ function acceptance() {
 function observedPage() {const page=new EventEmitter();page.setDefaultTimeout=()=>{};return page;}
 test('rebinding observes replacement pages exactly once and preserves trace session evidence',async()=>{
   const a=acceptance(),launcher=observedPage(),project=observedPage(),replacement=observedPage(),pages=[launcher,project,project,replacement];
-  a.session='owned-session';a.app={firstWindow:async()=>pages.shift()};
+  a.session='owned-session';a.app={firstWindow:async()=>pages.shift(),verifyRendererSecurity:async()=>{}};
   for(let i=0;i<4;i++)await a.bindRenderer(i?'Current':undefined);
   assert.equal(a.page,replacement);assert.equal(project.listenerCount('response'),1);
   project.emit('pageerror',Error('project error'));replacement.emit('crash');
@@ -49,9 +49,22 @@ for(const restored of [false,true])test(`cold reopen follows ${restored?'restore
   const a=acceptance(),calls=[],page=observedPage();a.projectName='Owned';a.projectPath='/owned/project';a.project='project-id';a.profile='profile-id';a.firstSession='first';
   page.getByRole=(role,{name})=>({isVisible:async()=>role==='heading'?!restored:restored,
     click:async()=>{assert.equal(name,'Open Owned, /owned/project');calls.push('open');},waitFor:async()=>{}});
-  page.locator=()=>({count:async()=>1});a.page=page;a.app={firstWindow:async({projectName})=>{calls.push(projectName||'visible');return page;}};
+  page.locator=()=>({count:async()=>1});a.page=page;a.app={firstWindow:async({projectName})=>{calls.push(projectName||'visible');return page;},verifyRendererSecurity:async()=>{}};
   a.launch=async()=>{a.session='second';};a.poll=async fn=>assert.equal(await fn(),true);
   a.api=async endpoint=>endpoint==='/api/projects'?{current_project_uuid:'project-id'}:endpoint==='/api/annotation-profiles'?{selected_profile_uuid:'profile-id'}:{exports:[{},{}]};
   a.verifyTags=async()=>{};a.openInspection=async()=>{};a.trace=async()=>{};a.projectOwnership=async()=>{};a.oracle={selection_ids:['a','b']};
   await a.reopen();assert.deepEqual(calls,restored?['visible','Owned']:['visible','open','Owned']);
+});
+
+test('security preferences belong to the bound scientific WebContents, not shell',async()=>{
+  const f=fixture();f.contents.get('target-1').getLastWebPreferences=()=>({sandbox:false});
+  await f.app.verifyRendererSecurity(await f.app.firstWindow({timeout:50}));
+  f.contents.get('target-3').getLastWebPreferences=()=>({sandbox:false,contextIsolation:true,nodeIntegration:false,webSecurity:true});
+  await assert.rejects(f.app.verifyRendererSecurity(f.active));
+});
+test('a renderer replacement during the security read is refused',async()=>{
+  const f=fixture();f.contents.get('target-3').getLastWebPreferences=()=>{
+    f.child.webContents.id=4;return {sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true};
+  };
+  await assert.rejects(f.app.verifyRendererSecurity(f.active),/attachment changed/);
 });

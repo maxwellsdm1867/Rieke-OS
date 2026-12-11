@@ -381,3 +381,8 @@ Errors delivered after that request do not retroactively fail an orderly client
 disconnect. Errors before the request remain failures. This does not waive the
 close event/deadline, actual application exit code, process/socket/port checks or
 admission retirement; a disconnected debugger never proves application exit.
+
+Every initial/project/reopen binding checks sandbox, context isolation, disabled
+Node integration and web security on that exact scientific WebContents ID, with
+visible attachment rechecked around the read. Shell preferences cannot qualify
+a different attached document.
