@@ -58,12 +58,18 @@ different parser bytes and parser warnings fail before the app opens.
 
 On import failure, the driver snapshots the matched API job plus that UUID's
 owned `logs/app-jobs/<uuid>.json`, progress sidecar and worker-log tail before
-ordinary Quit. Only canonical regular files with one hard link, owned by the current user and
+ordinary Quit. A failed progress sidecar can also identify one worker UUID under
+`logs/imports/`: the collector requires its exact job/traceback paths, a matching
+API/worker source, and consistent error, stage and commit facts before capturing
+that worker's traceback tail. This covers the ordinary worker catch/write/SystemExit
+path, whose standard log contains only a one-line failure. Referenced absolute
+paths and raw source identities are never copied into the receipt.
+Only canonical regular files with one hard link, owned by the current user and
 inside the synthetic project, are read. A stdlib-only helper uses descriptor-relative
 `os.open(..., dir_fd=...)` with `O_NOFOLLOW` for every directory and leaf on
 Darwin/Linux. Replacing an ancestor cannot redirect the read outside the owned
 directory descriptors. Unsupported platforms refuse the snapshot. JSON is capped
-at 64 KiB and the log tail at 16 KiB.
+at 64 KiB and each log/traceback tail at 16 KiB.
 The receipt preserves known states, commit uncertainty, counters, error classes,
 diagnostic categories, selected source-frame locations and content hashes.
 Free-form messages, traceback source lines, environment, credentials and arbitrary
