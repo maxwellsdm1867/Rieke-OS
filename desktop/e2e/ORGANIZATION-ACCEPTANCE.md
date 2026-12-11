@@ -180,7 +180,7 @@ fails, not a presumed pass. No full environment/command dump is emitted.
 Create one real native project; select existing default local Tag author via UI;
 no profile-creation request. This writes only disposable local attribution and
 isolated preferences, not an external account. Import via actual file input,
-verify managed copy and the one expected restoration warning, visit pages and
+verify the managed library copy and the one expected restoration warning, visit pages and
 actual split tree, select epochs 60/61 across the 60-row page boundary, inspect
 trace and compare response values against the analytic oracle. Require a fresh
 renderer request in each session and cursor sample 17 with actual chart readouts
@@ -206,6 +206,20 @@ and final normal quit are mandatory. UI selectors are source-bound but unrun;
 missing controls or contract changes fail and require reviewed source adjustment,
 not silent alternate actions or fallback mocking. Actual macOS chooser UI is
 not qualified by the owned return-path substitution.
+
+The fresh project's recording is exactly the sibling
+`<owned-projects-root>/recordings/<sealed-sha256>/synthetic.h5`. Both the harness
+and the independent readback oracle require canonical nonsymlink project/library
+paths, the exact project manifest UUID, a valid `.disco-library.json` UUID, and
+the version 2 `.disco-recordings.json` entry matching that library UUID, relative
+path and sole project consumer (UUID plus directory name). The harness also
+checks the `managed_library` receipt's library path and checksum. Each verifier
+hashes the actual source; the oracle accepts export pointers only to that exact
+file, including MAT experiment and epoch pointers. Neither a legacy file inside
+the project nor arbitrary sibling/parent containment substitutes for this proof.
+The oracle receives explicit `--projects-root` and `--project-uuid` bindings;
+it imports no application storage code. Existing identity, sample, tag and
+membership expectations remain unchanged.
 
 ## Managed-runtime maintenance observation
 

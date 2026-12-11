@@ -43,6 +43,44 @@ async function regularFile(filename,root) {
   if(root)assert.ok(within(root,filename),'File must remain inside its source root');
   return filename;
 }
+async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,sourceSha256,storage}) {
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  assert.match(projectUuid||'',uuid,'Exact project UUID required');
+  assert.match(sourceSha256||'',/^[0-9a-f]{64}$/,'Exact source hash required');
+  await canonicalDirectory(projectsRoot,'Owned projects root');
+  await canonicalDirectory(projectPath,'Owned project');
+  assert.equal(path.dirname(projectPath),projectsRoot,'Project must be an immediate owned child');
+  const library=path.join(projectsRoot,'recordings'),directory=path.join(library,sourceSha256);
+  const source=path.join(directory,'synthetic.h5');
+  assert.equal(storage?.kind,'managed_library');assert.equal(storage.verified,true);
+  assert.equal(storage.path,source,'Managed source must be the exact synthetic library file');
+  assert.equal(storage.library_path,library);assert.equal(storage.sha256,sourceSha256);
+  await canonicalDirectory(library,'Owned recording library');
+  await canonicalDirectory(directory,'Owned checksum directory');
+  const read=async filename=>{
+    await regularFile(filename,projectsRoot);
+    const stat=await fs.stat(filename);assert.ok(stat.size<=1024*1024,'Bounded library metadata required');
+    return JSON.parse(await fs.readFile(filename,'utf8'));
+  };
+  const project=await read(path.join(projectPath,'project.json'));
+  assert.equal(project.format,'recording-project');assert.equal(project.version,1);
+  assert.equal(project.project_uuid,projectUuid,'Project manifest identity differs');
+  const marker=await read(path.join(library,'.disco-library.json'));
+  assert.equal(marker.format,'disco-recording-library');assert.equal(marker.version,1);
+  assert.match(marker.library_uuid||'',uuid,'Library marker requires a UUID');
+  const registry=await read(path.join(projectsRoot,'.disco-recordings.json'));
+  assert.equal(registry.format,'disco-managed-recordings');assert.equal(registry.version,2);
+  assert.deepEqual(Object.keys(registry.recordings||{}),[sourceSha256],'Only the synthetic recording may be registered');
+  const entry=registry.recordings[sourceSha256];
+  assert.equal(entry.path,`recordings/${sourceSha256}/synthetic.h5`);
+  assert.equal(entry.owner_kind,'library');assert.equal(entry.owner_library_uuid,marker.library_uuid);
+  assert.deepEqual(entry.consumers,[{project_uuid:projectUuid,project_directory:path.basename(projectPath)}],
+    'Library consumer must identify exactly the owned project');
+  await regularFile(source,library);
+  assert.equal((await fs.stat(source)).nlink,1,'Synthetic source must not be hard-linked');
+  assert.equal(await fileSha(source),sourceSha256,'Managed source differs from sealed input');
+  return {path:source,library_uuid:marker.library_uuid,project_uuid:projectUuid,sha256:sourceSha256};
+}
 async function cleanSource(root,commit,label,timeout) {
   assert.match(commit||'',/^[0-9a-f]{40}$/,`${label} requires an exact commit SHA`);
   await canonicalDirectory(root,label);
@@ -392,9 +430,9 @@ class Acceptance {
     },{timeout:120000});
     assert.equal(job.requires_reconciliation||false,false); assert.deepEqual(job.warnings||[],[]);
     assert.equal(job.source_sha256,this.fixtureReceipt.h5_sha256);
-    assert.equal(job.recording_storage?.verified,true); assert.ok(within(this.projectPath,await fs.realpath(job.recording_storage.path)));
-    assert.equal(await fileSha(job.recording_storage.path),this.fixtureReceipt.h5_sha256);
-    this.managedSource=job.recording_storage.path;
+    const managed=await verifyManagedLibrary({projectsRoot:this.projects,projectPath:this.projectPath,
+      projectUuid:this.project,sourceSha256:this.fixtureReceipt.h5_sha256,storage:job.recording_storage});
+    this.managedSource=managed.path;
     const overview=await this.api('/api/overview'); assert.equal(overview.sources.length,1);
     assert.equal(overview.counts.epochs,63); assert.equal(overview.counts.cells,2); assert.equal(overview.protocols.length,1);
     this.protocol=overview.protocols[0].protocol_uuid;
@@ -410,7 +448,8 @@ class Acceptance {
     if(!await review.isVisible())await this.page.getByRole('button',{name:/^Review import —/}).click();
     await review.waitFor();await this.screenshot('import-complete');
     await review.getByRole('button',{name:'Done reviewing',exact:true}).click();
-    return {source_sha256:job.source_sha256,epochs:63,cells:2,protocols:1,expected_restoration_warning:detail.parser.warnings};
+    return {source_sha256:job.source_sha256,epochs:63,cells:2,protocols:1,
+      managed_library_uuid:managed.library_uuid,expected_restoration_warning:detail.parser.warnings};
   }
   async pages() {
     for(const [name,heading] of [['Project overview',this.projectName],['Data stores','Data stores'],['Logs','Activity']]) {
@@ -591,6 +630,7 @@ class Acceptance {
     await run(this.python,['-I','-B',path.join(ROOT,'tools/organization_e2e_readback.py'),
       '--oracle',this.oraclePath,'--sqlite',path.join(this.downloads,'recordings.sqlite'),
       '--mat',path.join(this.downloads,'recordings.mat'),'--project-root',this.projectPath,
+      '--projects-root',this.projects,'--project-uuid',this.project,
       '--source-sha256',this.fixtureReceipt.h5_sha256,'--tag',this.tag,'--profile-uuid',this.profile,'--output',output],
       {env:this.env,timeout:this.budget(60000),maxBuffer:1024*1024});
     const result=JSON.parse(await fs.readFile(output,'utf8'));assert.equal(result.status,'passed');return result;
@@ -782,4 +822,4 @@ class Acceptance {
 }
 
 if(require.main===module)new Acceptance(argumentsFrom(process.argv.slice(2))).main().catch(error=>{console.error(safeMessage(error));process.exitCode=1;});
-module.exports={inventory,argumentsFrom,verifySourceBindings,verifyCandidateManifest};
+module.exports={inventory,argumentsFrom,verifySourceBindings,verifyCandidateManifest,verifyManagedLibrary};
