@@ -79,7 +79,7 @@ async function ownedDirectory(directory) {
   const stat=await fs.lstat(directory);
   assert.ok(stat.isDirectory() && stat.uid===process.getuid());
 }
-async function readSnapshot(project, relative, {fixtureRoot,python,tail=false,json=false}={}) {
+async function readSnapshot(project, relative, {fixtureRoot,python,tail=false,json=false,onJson}={}) {
   try {
     // Node does not expose openat. The stdlib-only reader holds each directory
     // descriptor and refuses symlinks before reading any leaf bytes.
@@ -99,7 +99,11 @@ async function readSnapshot(project, relative, {fixtureRoot,python,tail=false,js
     assert.equal(digest(captured),result.captured_sha256);
     if(json){
       if(result.truncated || result.changed_during_read)return {...result,status:'incomplete',content_withheld:true};
-      try {result.summary=relative.includes('/progress/')?progressSummary(JSON.parse(captured)):jobSummary(JSON.parse(captured));}
+      try {
+        const value=JSON.parse(captured);
+        result.summary=relative.includes('/progress/')?progressSummary(value):jobSummary(value);
+        if(onJson)onJson(value);
+      }
       catch {return {...result,status:'unreadable-json',content_withheld:true};}
     } else {
       const text=captured.toString('utf8');
@@ -114,6 +118,42 @@ async function readSnapshot(project, relative, {fixtureRoot,python,tail=false,js
   } catch {
     return {status:'refused',relative_path:relative,reason:'owned-descriptor-read-failed'};
   }
+}
+async function captureWorkerTraceback(project, records, reader) {
+  const unavailable={status:'unavailable',reason:'no-bound-worker-traceback'};
+  const refused={status:'refused',reason:'worker-traceback-binding-failed'};
+  const {job,progress}=records;
+  if(!progress || typeof progress!=='object' || Array.isArray(progress) ||
+      !('child_job_file' in progress) || !('traceback_path' in progress))
+    return {worker_traceback:unavailable};
+  if(!job || typeof job.source!=='string' || !job.source || progress.version!==1 ||
+      progress.stage!=='failed' || progress.outcome!=='failed' ||
+      typeof progress.child_job_file!=='string' || typeof progress.traceback_path!=='string')
+    return {worker_traceback:refused};
+  // These paths are references, not read targets. Admit one exact worker UUID
+  // and derive both paths under this synthetic project's fixed logs directory.
+  const workerUuid=path.basename(progress.child_job_file,'.json');
+  const relative='logs/imports/'+workerUuid;
+  if(!UUID.test(workerUuid) || progress.child_job_file!==path.join(project,relative+'.json') ||
+      progress.traceback_path!==path.join(project,relative+'.traceback.txt'))
+    return {worker_traceback:refused};
+  let worker;
+  const worker_job=await readSnapshot(project,relative+'.json',
+    {...reader,json:true,onJson:value=>{worker=value;}});
+  const committed=progress.catalog_committed;
+  const status=committed===true?'complete_with_warnings':committed===null?'interrupted':'failed';
+  const commitState=committed===true?'committed':committed===null?'unknown':'not_started';
+  // The API rethrows a known uncommitted child failure as ValueError, retaining
+  // its message, workflow stage and paths in the progress sidecar.
+  const errorTypeMatches=worker && (worker.error_type===progress.error_type ||
+    (committed===false && progress.error_type==='ValueError' && job.diagnostics?.error_type==='ValueError'));
+  if(!worker || worker.source!==job.source || ![true,false,null].includes(committed) ||
+      worker.catalog_committed!==committed || worker.status!==status || progress.commit_state!==commitState ||
+      typeof worker.error!=='string' || !worker.error || worker.error!==progress.error ||
+      typeof worker.error_type!=='string' || !worker.error_type || !errorTypeMatches ||
+      typeof worker.stage!=='string' || worker.stage!==progress.workflow_stage)
+    return {worker_job,worker_traceback:refused};
+  return {worker_job,worker_traceback:await readSnapshot(project,relative+'.traceback.txt',{...reader,tail:true})};
 }
 async function captureImportFailure({fixtureRoot,projectPath,jobUuid,observed,python='/usr/bin/python3'}) {
   const result={format:'disco-startup-import-diagnostics',version:1,status:'captured',
@@ -130,12 +170,13 @@ async function captureImportFailure({fixtureRoot,projectPath,jobUuid,observed,py
   }
   result.job_uuid=jobUuid;
   result.observed=jobSummary(observed);
-  const base='logs/app-jobs/',reader={fixtureRoot,python};
+  const base='logs/app-jobs/',reader={fixtureRoot,python},records={};
   result.files={
-    job:await readSnapshot(projectPath,base+jobUuid+'.json',{...reader,json:true}),
-    progress:await readSnapshot(projectPath,base+'progress/'+jobUuid+'.json',{...reader,json:true}),
+    job:await readSnapshot(projectPath,base+jobUuid+'.json',{...reader,json:true,onJson:value=>{records.job=value;}}),
+    progress:await readSnapshot(projectPath,base+'progress/'+jobUuid+'.json',{...reader,json:true,onJson:value=>{records.progress=value;}}),
     worker_log:await readSnapshot(projectPath,base+jobUuid+'.log',{...reader,tail:true}),
   };
+  Object.assign(result.files,await captureWorkerTraceback(projectPath,records,reader));
   return result;
 }
 module.exports={captureImportFailure};
