@@ -12,6 +12,8 @@ const ROOT = path.resolve(__dirname,'../..');
 const SOURCE_FILES = ['desktop/e2e/organization-acceptance.e2e.cjs',
   'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs','tools/organization_e2e_fixture.py',
   'tools/organization_e2e_readback.py','desktop/e2e/ORGANIZATION-ACCEPTANCE.md'];
+const RUNTIME_FILES=['desktop/runtime-generations.cjs','desktop/runtime-store.py',
+  'desktop/bootstrap.cjs','desktop/updater-validation.cjs','desktop/physical-fs.cjs'];
 const LAUNCHER_DEPENDENCIES={
   'lib/coreBundle.js':'549070af3acabb3efcc4f55bfe6210f9f7c2fcf633cf7eaa59bfe60719969171',
   'types/types.d.ts':'2806f6d7810fba0306066d500cd716a6d1128d90af2c3cf71723e3ea0a8904c4',
@@ -49,6 +51,7 @@ async function cleanSource(root,commit,label,timeout) {
 }
 async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   gateVersion(gate);
+  const reviewedFiles=gate.version===2?[...SOURCE_FILES,...RUNTIME_FILES]:SOURCE_FILES;
   if(gate.version===1) {
     const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
     const {stdout:dirty}=await run('git',['status','--porcelain','--untracked-files=all'],{cwd:harnessRoot,timeout});
@@ -57,12 +60,17 @@ async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   } else {
     await cleanSource(harnessRoot,gate.harness_commit,'Harness source',timeout);
     await cleanSource(gate.candidate_source_root,gate.candidate_commit,'Candidate source',timeout);
-    assert.deepEqual(Object.keys(gate.harness_files||{}).sort(),[...SOURCE_FILES].sort(),'Complete reviewed harness file set required');
+    assert.deepEqual(Object.keys(gate.harness_files||{}).sort(),[...reviewedFiles].sort(),'Complete reviewed harness file set required');
   }
-  for(const relative of SOURCE_FILES) {
+  for(const relative of reviewedFiles) {
     const filename=path.join(harnessRoot,relative);
     if(gate.version===2)await regularFile(filename,harnessRoot);
     assert.equal(await fileSha(filename),gate.harness_files[relative],gate.version===2?`Harness hash differs: ${relative}`:undefined);
+    if(gate.version===2&&RUNTIME_FILES.includes(relative)) {
+      const candidateFile=path.join(gate.candidate_source_root,relative);
+      await regularFile(candidateFile,gate.candidate_source_root);
+      assert.equal(await fileSha(candidateFile),gate.harness_files[relative],`Runtime preparation differs from packaged source: ${relative}`);
+    }
   }
   return {harness_commit:gate.version===2?gate.harness_commit:gate.candidate_commit,
     candidate_commit:gate.candidate_commit,harness_source_root:harnessRoot,
@@ -227,6 +235,8 @@ class Acceptance {
     for(const folder of [path.dirname(this.bundle),this.userData,this.preferences,this.projects,this.downloads])await fs.mkdir(folder,{recursive:true,mode:0o700});
     await run('/usr/bin/ditto',[this.gate.candidate_bundle,this.bundle],{timeout:this.budget(90000)});
     assert.equal((await inventory(this.bundle)).sha256,this.initial.sha256);
+    this.frontDoor=this.bundle;
+    if(this.gate.version===2)await this.prepareRuntime();
     this.python=path.join(this.bundle,'Contents/Resources/runtime/python/bin/python3.11');
     assert.ok(within(this.bundle,await fs.realpath(this.python)));
     // No process.env spread. USER/LOGNAME retain the current local identity only.
@@ -237,14 +247,55 @@ class Acceptance {
     this.tag='organization-'+randomUUID(); this.projectName='Organization acceptance '+randomUUID().slice(0,8);
     this.projectPath=path.join(this.projects,'synthetic-project');
     await fs.writeFile(path.join(this.args.output,'bundle-inventory.json'),JSON.stringify(this.initial,null,2));
-    return {fresh_owned_home:true,clone_inventory_equal:true};
+    return {fresh_owned_home:true,clone_inventory_equal:true,...(this.runtimeStore?{managed_generation_prepared:true}: {})};
+  }
+  async prepareRuntime() {
+    const {RuntimeGenerations,runtimeStore}=require('../runtime-generations.cjs');
+    const root=runtimeStore(this.home);assert.ok(within(this.home,root),'Runtime store must remain in the owned home');
+    this.runtimeStore=new RuntimeGenerations({root,python:path.join(this.frontDoor,'Contents/Resources/runtime/python/bin/python3.11')});
+    const staged=await this.runtimeStore.stage(this.frontDoor);
+    const selected=(await this.runtimeStore.activate(staged)).generation;
+    assert.match(selected.id,/^[a-f0-9]{64}$/);
+    const expected=path.join(root,'generations',selected.id,'Disco.app');
+    assert.equal(selected.bundle,expected);assert.equal(await fs.realpath(selected.bundle),expected);
+    verifyCandidateManifest(this.gate,selected.manifest);
+    assert.equal((await inventory(selected.bundle)).sha256,this.initial.sha256,'Managed runtime differs from the reviewed bundle');
+    this.generation=selected;this.bundle=selected.bundle;
+    this.receipt.runtime_generation={id:selected.id,bundle:selected.bundle,source_commit:selected.manifest.source_commit,inventory_sha256:this.initial.sha256};
+  }
+  async verifyAdmission(retired=false) {
+    if(!this.runtimeStore)return {};
+    assert.ok(this.admissionToken&&this.app?.child?.pid&&this.app.rootCreated,'Runtime admission identity unavailable');
+    const read=async directory=>{
+      const file=path.join(this.runtimeStore.root,directory,this.admissionToken+'.json');
+      await regularFile(file,this.runtimeStore.root);return JSON.parse(await fs.readFile(file,'utf8'));
+    };
+    let record;
+    try {record=await read('admissions');}
+    catch(error) {if(!retired||error.code!=='ENOENT')throw error;record=await read('outcomes');}
+    assert.ok(record.id===this.generation.id&&record.profile===this.userData&&record.selected_profile===this.userData&&
+      record.pid===this.app.child.pid&&record.created_at===this.app.rootCreated,'Runtime admission does not identify the owned session');
+    if(retired)assert.equal(record.retired,true,'Ordinary Quit did not retire the runtime admission');
+    else assert.notEqual(record.retired,true,'Runtime admission retired before scientific readiness');
+    return retired?{runtime_admission_retired:true}:{runtime_admission_verified:true};
+  }
+  async reserveRuntime() {
+    if(!this.runtimeStore)return undefined;
+    const prepared=await this.runtimeStore.prepareLaunch({profile:this.userData,generation:this.generation});
+    // Reserving consumes this preparation pin. Reopen requests a new admission.
+    this.generation={...this.generation,preparation:undefined};
+    const {preparedRuntimeArguments}=require('./organization-owned-launcher.cjs');
+    const args=preparedRuntimeArguments(prepared,{bundle:this.bundle,userData:this.userData,generation:this.generation.id});
+    this.admissionToken=args[1].slice('--disco-runtime-admission='.length);
+    return prepared;
   }
   async launch() {
     this.assertActive();await this.recheckBindings();
     this.responses=[];this.pending=[];
+    const preparedRuntime=await this.reserveRuntime();
     assert.equal(require('playwright/package.json').version,'1.63.0');
     this.owner=new OwnedProcesses({python:this.python,bundle:this.bundle,home:this.home,preferences:this.preferences,env:this.env});
-    this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap)});
+    this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap),preparedRuntime,generation:this.generation?.id});
     this.quitRequested=false;
     try {await this.app.start();}finally{this.process=this.app.process();}
     this.page=await this.app.firstWindow({timeout:this.budget(45000)});this.page.setDefaultTimeout(this.budget(20000));
@@ -282,7 +333,7 @@ class Acceptance {
     assert.ok(within(this.bundle,service.executable)); assert.ok(service.session_id);
     this.session=service.session_id;
     await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
-    return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true};
+    return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true,...await this.verifyAdmission()};
   }
   async selectAuthor() {
     const profiles=await this.api('/api/annotation-profiles');
@@ -534,6 +585,7 @@ class Acceptance {
     assert.equal(code,0);
     assert.ok(this.owner,'Ownership observation never established; quit occurred but cleanup unproven');
     const ownership=await this.owner.assertExited();
+    const admission=await this.verifyAdmission(true);
     await assert.rejects(fs.lstat(path.join(this.userData,'desktop-service.json')),{code:'ENOENT'});
     if(this.project) {
       const native=JSON.parse(await fs.readFile(path.join(this.projectPath,'database/native-owner.json'),'utf8'));
@@ -546,7 +598,7 @@ class Acceptance {
     }
     this.receipt.process_sessions||=[];this.receipt.process_sessions.push({session_id:this.session,records:this.owner.snapshot(),launcher:this.app.evidence(),exit_code:code});
     this.app=null;this.page=null;this.process=null;
-    return {...ownership,exit_code:0,root_service_record_removed:true};
+    return {...ownership,...admission,exit_code:0,root_service_record_removed:true};
   }
   async reopen() {
     await this.launch();assert.notEqual(this.session,this.firstSession);
@@ -607,6 +659,7 @@ class Acceptance {
         ['export',()=>this.exports()],['readback',()=>this.readback('readback')],['first-quit',()=>this.quit()],
         ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')],['final-quit',()=>this.quit()],
         ['immutability',async()=>{await this.recheckBindings();assert.equal((await inventory(this.bundle)).sha256,this.initial.sha256);
+          assert.equal((await inventory(this.frontDoor)).sha256,this.initial.sha256);
           assert.equal((await inventory(this.gate.candidate_bundle)).sha256,this.initial.sha256);
           assert.equal(await fileSha(this.input),this.fixtureReceipt.h5_sha256);assert.equal(await fileSha(this.managedSource),this.fixtureReceipt.h5_sha256);
           assert.deepEqual(this.receipt.failures,[]);return {bundle_and_sources_unchanged:true};}]])await this.step(name,fn);

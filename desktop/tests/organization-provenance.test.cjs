@@ -13,7 +13,8 @@ const {verifySourceBindings,verifyCandidateManifest} = require('../e2e/organizat
 const files = ['desktop/e2e/organization-acceptance.e2e.cjs',
   'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs',
   'tools/organization_e2e_fixture.py','tools/organization_e2e_readback.py',
-  'desktop/e2e/ORGANIZATION-ACCEPTANCE.md'];
+  'desktop/e2e/ORGANIZATION-ACCEPTANCE.md','desktop/runtime-generations.cjs',
+  'desktop/runtime-store.py','desktop/bootstrap.cjs','desktop/updater-validation.cjs','desktop/physical-fs.cjs'];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 function git(root,...args) {
   return execFileSync('git',['-c','core.hooksPath=/dev/null','-c','user.name=Fixture',
@@ -39,6 +40,9 @@ async function fixture(t) {
   for(const name of files) {
     const filename=path.join(harness,name),bytes=Buffer.from('inert fixture: '+name+'\n');
     await fs.mkdir(path.dirname(filename),{recursive:true});await fs.writeFile(filename,bytes);hashes[name]=hash(bytes);
+    if(name.startsWith('desktop/')&&!name.startsWith('desktop/e2e/')) {
+      const candidateFile=path.join(candidate,name);await fs.mkdir(path.dirname(candidateFile),{recursive:true});await fs.writeFile(candidateFile,bytes);
+    }
   }
   for(const checkout of [harness,candidate]) {git(checkout,'add','.');git(checkout,'commit','--quiet','-m','Source fixture');}
   const gate={format:'disco-organization-execution-gate',version:2,
@@ -183,4 +187,12 @@ test('main never writes failure evidence inside the resolved candidate source',a
   const output=path.join(f.candidate,'forbidden-evidence'),sample=await mainFixture(f,t,alias,output);
   await assert.rejects(sample.instance.main(),/outside source and package/);
   await assert.rejects(fs.stat(output),{code:'ENOENT'});assert.equal(sample.launches(),0);
+});
+
+
+test('runtime preparation dependencies must match the separately pinned candidate',async t=>{
+  const f=await fixture(t),name='desktop/runtime-store.py';
+  await fs.writeFile(path.join(f.candidate,name),'changed runtime policy\n');
+  git(f.candidate,'add',name);git(f.candidate,'commit','--quiet','-m','Different runtime policy');
+  await assert.rejects(verifySourceBindings({...f.gate,candidate_commit:git(f.candidate,'rev-parse','HEAD')},f.harness),/Runtime preparation differs from packaged source/);
 });

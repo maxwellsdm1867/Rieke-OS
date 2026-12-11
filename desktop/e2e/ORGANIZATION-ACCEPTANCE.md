@@ -83,7 +83,12 @@ external JSON execution gate names both commits explicitly:
     "desktop/e2e/organization-owned-launcher.cjs": "SHA256",
     "tools/organization_e2e_fixture.py": "SHA256",
     "tools/organization_e2e_readback.py": "SHA256",
-    "desktop/e2e/ORGANIZATION-ACCEPTANCE.md": "SHA256"
+    "desktop/e2e/ORGANIZATION-ACCEPTANCE.md": "SHA256",
+    "desktop/runtime-generations.cjs": "SHA256",
+    "desktop/runtime-store.py": "SHA256",
+    "desktop/bootstrap.cjs": "SHA256",
+    "desktop/updater-validation.cjs": "SHA256",
+    "desktop/physical-fs.cjs": "SHA256"
   },
   "launcher_dependencies": {
     "lib/coreBundle.js": "549070af3acabb3efcc4f55bfe6210f9f7c2fcf633cf7eaa59bfe60719969171",
@@ -144,8 +149,26 @@ The assembled bundle must include the exact parser source and bundled Python at
 
 ## Workflow and authority checks
 
-One fresh temp HOME clones app bytes under `home/Applications/Disco.app`, avoiding
-the product bootstrap installer path. Allowlisted environment provides only OS
+One fresh temp HOME clones app bytes under `home/Applications/Disco.app`. Version 2
+then uses the existing `RuntimeGenerations.stage` and `activate` operations in that
+owned home before starting the process observer. Seal, platform, quarantine and
+copy verification remain production-owned; the physical generation must have the
+same complete inventory as the reviewed candidate. These preparation operations
+can execute ordinary verification/copy helpers, but do not launch the application.
+The five runtime-preparation source dependencies above are hash-bound with the
+harness and must also match the separately pinned packaged-source checkout. No maintenance, updater or installation operation is invoked by the
+controller.
+
+Before each launch, including cold reopen, `prepareLaunch` reserves the exact
+generation/profile. The custom launcher accepts only its canonical bundle, exact
+profile and single admission argument; it directly spawns that physical generation
+with the existing debug arguments. It never calls LaunchServices or Playwright
+Electron.launch, fabricates an admission ticket, or launches the front door.
+Production entry consumes the admission, and the harness checks its PID/creation
+time, selected profile and generation against the owned session. Ordinary Quit
+must retire that same admission. The front-door copy, selected generation and
+original candidate all remain inventory-checked. Version 1 retains its original
+flat-bundle launch path. Allowlisted environment provides only OS
 runtime paths, isolated HOME/userData/preferences/TMPDIR, locale and unchanged OS
 USER/LOGNAME. No inherited API credentials, project roots, development paths or
 test fixture reuse variables. Sandbox and CSP stay enabled. The ownership helper
@@ -229,7 +252,7 @@ a failed workflow into passed.
 ```sh
 node --check desktop/e2e/organization-acceptance.e2e.cjs
 node --check desktop/e2e/organization-ownership.cjs
-node --test desktop/tests/organization-acceptance-gate.test.cjs desktop/tests/organization-provenance.test.cjs
+node --test desktop/tests/organization-acceptance-gate.test.cjs desktop/tests/organization-provenance.test.cjs desktop/tests/organization-runtime-admission.test.cjs
 python3 -B - <<'PY'
 import ast
 from pathlib import Path

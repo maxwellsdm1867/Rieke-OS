@@ -139,9 +139,20 @@ class MainInspector {
   }
 }
 
+function preparedRuntimeArguments(prepared,{bundle,userData,generation}) {
+  assert.ok(prepared&&prepared.bundle===bundle&&prepared.generation===generation,'Prepared runtime identity differs');
+  const args=prepared.args;
+  assert.ok(Array.isArray(args)&&args.length===7&&
+    args[0]==='/usr/bin/open'&&args[1]==='-n'&&args[2]==='-a'&&args[3]===bundle&&args[4]==='--args'&&
+    args[5]===`--user-data-dir=${userData}`&&
+    typeof args[6]==='string'&&/^--disco-runtime-admission=[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(args[6]),
+    'Prepared runtime requires exact profile and one admission; no extra launch options');
+  return args.slice(5);
+}
+
 class OwnedApplication {
-  constructor({bundle,userData,env,owner,budget}) {
-    Object.assign(this,{bundle,userData,env,owner,budget});
+  constructor({bundle,userData,env,owner,budget,preparedRuntime,generation}) {
+    Object.assign(this,{bundle,userData,env,owner,budget,preparedRuntime,generation});
     this.child=null;this.endpoints={};this.errors=[];this.lines=[];this.logBytes=0;this.streamBuffers={stdout:'',stderr:''};
     this.nodeTransport=null;this.rendererTransport=null;this.inspector=null;this.browser=null;this.attached=false;
     this.waitingForDebugger=false;this.quitDelivered=false;this.exit=null;
@@ -176,8 +187,9 @@ class OwnedApplication {
   }
   async start() {
     assert.equal(this.child,null,'No relaunch within an owned adapter');
+    const admission=this.preparedRuntime?preparedRuntimeArguments(this.preparedRuntime,{bundle:this.bundle,userData:this.userData,generation:this.generation}):[`--user-data-dir=${this.userData}`];
     this.child=spawn(path.join(this.bundle,'Contents/MacOS/Disco'),[
-      '--inspect=127.0.0.1:0','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',`--user-data-dir=${this.userData}`],
+      '--inspect=127.0.0.1:0','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',...admission],
       {shell:false,detached:true,env:this.env,stdio:['ignore','pipe','pipe']});
     this.child.on('error',()=>this.fail('Owned process failed to start'));
     this.child.once('exit',(code,signal)=>{this.exit={code,signal:signal||null};});
@@ -244,4 +256,4 @@ class OwnedApplication {
     errors:[...this.errors],output_lines:this.lines,output_bytes:this.logBytes,exit:this.exit,
     main_attached:!!this.inspector,renderer_attached:this.attached,waiting_for_debugger:this.waitingForDebugger};}
 }
-module.exports={OwnedApplication,safeMessage};
+module.exports={OwnedApplication,safeMessage,preparedRuntimeArguments};
