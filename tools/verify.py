@@ -142,12 +142,14 @@ def doctor(root):
     missing += [name for name in ('workspace-app/node_modules',) if not (root / name).is_dir()]
     missing += [name for name, version in env['packages'].items() if version is None]
     parser = root / '.rieke-runtime/retinanalysis/src/retinanalysis'
+    selected_parser = Path(os.environ.get('RETINANALYSIS_DIR') or root / '.rieke-runtime/retinanalysis')
+    if not selected_parser.is_absolute():
+        selected_parser = root / selected_parser
     parser_inputs = {
         'checkout-local parser settings': parser / 'config/settings.py',
         'checkout-local parser initializer': parser / '__init__.py',
-        'selected parser source': (Path(os.environ.get('RETINANALYSIS_DIR') or
-                                      root / '.rieke-runtime/retinanalysis') /
-                                   'src/retinanalysis/utils/parse_data.py'),
+        'checkout-local parser source': parser / 'utils/parse_data.py',
+        'selected parser source': selected_parser / 'src/retinanalysis/utils/parse_data.py',
     }
     missing += [name for name, path in parser_inputs.items() if not path.is_file()]
     if 'RIEKE_TEST_DOM_MODULE' in os.environ:
@@ -311,7 +313,19 @@ def stop_source_group(child):
                     child.wait(timeout=1)
                     return True
                 time.sleep(.02)
+        child.poll()
+        if not group_alive(child.pid):
+            child.wait(timeout=1)
+            return True
         return False
+    except ProcessLookupError:
+        # The group can disappear between its liveness check and killpg.
+        # Reap the owned leader and recheck; other signaling errors stay unknown.
+        try:
+            child.wait(timeout=1)
+            return not group_alive(child.pid)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
     except (OSError, subprocess.TimeoutExpired):
         return False
 

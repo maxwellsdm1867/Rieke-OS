@@ -207,7 +207,7 @@ class VerificationTests(unittest.TestCase):
 
     def test_doctor_reports_local_and_selected_parser_prerequisites(self):
         value = self.cli('doctor', code=2)
-        expected = {'checkout-local parser settings', 'checkout-local parser initializer', 'selected parser source'}
+        expected = {'checkout-local parser settings', 'checkout-local parser initializer', 'checkout-local parser source', 'selected parser source'}
         self.assertTrue(expected <= set(value['missing_prerequisites']))
         for name in ('config/settings.py', '__init__.py', 'utils/parse_data.py'):
             self.write('.rieke-runtime/retinanalysis/src/retinanalysis/' + name, '# availability fixture\n')
@@ -215,6 +215,31 @@ class VerificationTests(unittest.TestCase):
         self.assertFalse(expected & set(value['missing_prerequisites']))
         with patch.dict(os.environ, {'RETINANALYSIS_DIR': str(self.temp / 'missing-parser')}):
             value = self.cli('doctor', code=2)
+        self.assertIn('selected parser source', value['missing_prerequisites'])
+
+    def test_external_parser_does_not_hide_required_local_algorithm_source(self):
+        for name in ('config/settings.py', '__init__.py'):
+            self.write('.rieke-runtime/retinanalysis/src/retinanalysis/' + name, '# fixture\n')
+        self.write('external/src/retinanalysis/utils/parse_data.py', '# external fixture\n')
+        with patch.dict(os.environ, {'RETINANALYSIS_DIR': str(self.root / 'external')}):
+            value = self.cli('doctor', code=2)
+        self.assertIn('checkout-local parser source', value['missing_prerequisites'])
+        self.assertNotIn('selected parser source', value['missing_prerequisites'])
+
+    def test_doctor_resolves_relative_parser_from_source_step_directory(self):
+        relative = 'parser/src/retinanalysis/utils/parse_data.py'
+        self.write(relative, '# source-relative fixture\n')
+        command = [sys.executable, '-B', str(self.root / 'tools/verify.py'), 'doctor']
+        with patch.dict(os.environ, {'RETINANALYSIS_DIR': 'parser'}):
+            value = json.loads(subprocess.run(command, cwd=self.temp, capture_output=True,
+                                              text=True, check=False).stdout)
+            self.assertNotIn('selected parser source', value['missing_prerequisites'])
+            (self.root / relative).unlink()
+            caller_file = self.temp / relative
+            caller_file.parent.mkdir(parents=True)
+            caller_file.write_text('# caller-relative decoy\n')
+            value = json.loads(subprocess.run(command, cwd=self.temp, capture_output=True,
+                                              text=True, check=False).stdout)
         self.assertIn('selected parser source', value['missing_prerequisites'])
 
     def test_existing_or_in_checkout_outputs_are_never_overwritten(self):
@@ -350,6 +375,20 @@ class VerificationTests(unittest.TestCase):
         self.assertNotEqual(rows[0]['preferences_directory'], rows[1]['preferences_directory'])
         for row in rows:
             self.assertTrue(Path(row['preferences_directory']).is_relative_to(output))
+
+    def test_group_exit_between_probe_and_signal_is_reaped_and_confirmed(self):
+        child = subprocess.Popen([sys.executable, '-B', '-c', 'pass'], start_new_session=True)
+        self.assertEqual(child.wait(timeout=5), 0)
+        original = verify.group_alive
+        observations = iter([True])
+        def stale_first_probe(group):
+            try:
+                return next(observations)
+            except StopIteration:
+                return original(group)
+        with patch.object(verify, 'group_alive', side_effect=stale_first_probe):
+            self.assertTrue(verify.stop_source_group(child))
+        self.assertFalse(original(child.pid))
 
     def test_real_timeout_cannot_erase_partial_output_or_claim_cleanup(self):
         output = self.temp / 'timeout'
