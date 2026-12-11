@@ -771,7 +771,10 @@
           "python/tests/test_architecture_guard.py",
           "python/tests/test_desktop_release_plan.py",
           "python/tests/test_workspace_project_inventory.py",
-          "python/tests/test_workspace_process_heap.py"
+          "python/tests/test_workspace_process_heap.py",
+          "python/tests/test_organization_fixture.py",
+          "python/tests/test_startup_quit_fixture.py",
+          "python/tests/test_startup_quit_import_reader.py"
         ],
         "desktop": [
           "desktop/tests/supervisor.test.cjs",
@@ -794,7 +797,8 @@
           "desktop/tests/session-profiles.test.cjs",
           "desktop/tests/runtime-generations.test.cjs",
           "desktop/tests/project-views.test.cjs",
-          "desktop/tests/main-retained-views.test.cjs"
+          "desktop/tests/main-retained-views.test.cjs",
+          "desktop/e2e/startup-quit-import-diagnostics.test.cjs"
         ]
       }
     },
