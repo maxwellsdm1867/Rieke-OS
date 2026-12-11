@@ -773,7 +773,8 @@
           "python/tests/test_desktop_release_plan.py",
           "python/tests/test_workspace_project_inventory.py",
           "python/tests/test_workspace_process_heap.py",
-          "python/tests/test_organization_fixture.py"
+          "python/tests/test_organization_fixture.py",
+          "python/tests/test_organization_readback_library.py"
         ],
         "desktop": [
           "desktop/tests/supervisor.test.cjs",
@@ -803,7 +804,8 @@
           "desktop/tests/organization-renderer.test.cjs",
           "desktop/tests/organization-runtime-admission.test.cjs",
           "desktop/tests/organization-singleton-policy.test.cjs",
-          "desktop/tests/organization-transport.test.cjs"
+          "desktop/tests/organization-transport.test.cjs",
+          "desktop/tests/organization-library.test.cjs"
         ]
       }
     },
