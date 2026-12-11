@@ -172,3 +172,53 @@ test('five-second diagnostic write timeout cannot block Quit or acquire a late h
   finishWrite();await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(a.receipt.failure_diagnostics,evidence);assert.ok(!JSON.stringify(evidence).includes('sha256'));
 });
+
+for(const restored of [false,true])test(`inspection uses visible Inspect tab when prior inspection is ${restored?'restored':'closed'}`,async()=>{
+  const a=acceptance(),calls=[];
+  a.page={locator:selector=>{assert.equal(selector,'.ov-protocol-row:visible');return {first:()=>({click:async()=>calls.push('protocol')})};},
+    getByRole:(role,{name})=>{
+      assert.notEqual(name,'Go to epochs','Overview-only action cannot enter restored Inspect');
+      if(name==='Inspect')assert.equal(role,'tab');
+      return {click:async()=>calls.push(name),waitFor:async()=>calls.push('hierarchy-visible')};
+    }};
+  await a.openInspection();assert.deepEqual(calls,['Project overview','protocol','Inspect','Split tree','hierarchy-visible']);
+});
+function groupFixture({stale=false,duplicate=false,wrongCount=false}={}) {
+  const a=acceptance(),calls=[];Object.assign(a,{oracle:{tag_ids:['cell-b-first','cell-b-last']},tag:'owned-tag',profile:'profile',session:'session',requestSequence:10});
+  a.assertActive=()=>{};a.expandTo=async id=>{assert.equal(id,'cell-b-first');calls.push('expand');};
+  const tree={locator:selector=>{assert.equal(selector,'[data-epoch-uuid="cell-b-first"]');return {click:async()=>calls.push('focus-cell-b')};},waitFor:async()=>calls.push('browse-visible')};
+  const wrap={getByRole:(role,{name,exact})=>{assert.equal(role,'button');assert.equal(name,'Tag this group · 2 matching epochs');assert.equal(exact,true);return {click:async()=>calls.push('group-tag')};}};
+  const branch={waitFor:async()=>{},count:async()=>1,locator:selector=>{assert.equal(selector,'xpath=..');return wrap;}};
+  const editor={waitFor:async()=>{assert.ok(calls.includes('View tree'));},count:async()=>1,locator:selector=>{
+    assert.equal(selector,'.tp-group-tag-wrap > button.tp-branch');return {filter:({hasText})=>{assert.equal(hasText,'Synthetic cell B');return branch;}};
+  }};
+  const dialog={getByRole:(role,{name})=>({fill:async tag=>{assert.equal(role,'combobox');assert.equal(name,'Tag 2 selected epochs');assert.equal(tag,a.tag);calls.push('tag-text');},
+    click:async()=>{calls.push(name);if(name==='Add selected tag'){
+      const rows=[{path:'/api/annotations/group-preview',status:200,value:{count:wrongCount?3:2,profile_uuid:a.profile}},
+        {path:'/api/annotations/group',status:200,value:{format:'rieke-group-annotation-receipt',operation_uuid:'operation',target_count:2,profile_uuid:a.profile,tag:a.tag}}];
+      rows.forEach((row,index)=>a.responses.push({...row,request_id:stale?index:11+index,session_id:'session',controller_read:false}));
+      if(duplicate)a.responses.push({...a.responses[0],request_id:13});
+    }} }),waitFor:async()=>calls.push('dialog-hidden')};
+  a.page={locator:selector=>{assert.equal(selector,'.column-tree.is-edit-tree:visible');return editor;},getByRole:(role,{name})=>{
+    if(role==='tree')return tree;if(role==='dialog')return dialog;
+    return {click:async()=>{if(name==='View tree')assert.ok(calls.includes('focus-cell-b'));if(name==='Back to split tree')assert.ok(calls.includes('exact-readback'));calls.push(name);}};
+  }};
+  a.verifyTags=async()=>{calls.push('exact-readback');return {exact_targets:a.oracle.tag_ids};};
+  return {a,calls};
+}
+test('group tagging enters the visible editor and returns only after exact readback',async()=>{
+  const {a,calls}=groupFixture();const result=await a.groupSave();
+  assert.deepEqual(calls,['expand','focus-cell-b','View tree','group-tag','Tag matching epochs · 2 epochs','tag-text','Add selected tag','dialog-hidden','exact-readback','Back to split tree','browse-visible']);
+  assert.equal(result.actual_tree_editor,true);assert.equal(result.operation_uuid,'operation');assert.deepEqual(result.exact_targets,a.oracle.tag_ids);
+});
+for(const option of ['stale','duplicate','wrongCount'])test('group save refuses '+option+' preview evidence',async()=>{
+  const {a,calls}=groupFixture({[option]:true});await assert.rejects(a.groupSave());assert.ok(!calls.includes('Back to split tree'));
+});
+test('inspection and group-tag selectors remain bound to current product controls',()=>{
+  const root=path.resolve(__dirname,'../..'),read=relative=>fs.readFileSync(path.join(root,relative),'utf8');
+  assert.match(read('workspace-app/src/App.jsx'),/role="tab" aria-label="Inspect"[^>]*onClick=\{browseEpochs\}/);
+  assert.match(read('workspace-app/src/epoch-browser/ui/EpochViewer.jsx'),/Back to split tree/);
+  assert.match(read('workspace-app/src/epoch-browser/ui/EpochBrowserChrome.jsx'),/aria-label="View tree"/);
+  assert.match(read('workspace-app/src/tree-browser/ui/ColumnTree.jsx'),/className="tp-group-tag-wrap"/);
+  assert.match(read('workspace-app/src/annotations/ui/TreeGroupTags.jsx'),/label='Tag this group'/);
+});

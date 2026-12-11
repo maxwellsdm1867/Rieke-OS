@@ -435,3 +435,13 @@ SHA-256 reference only when capture and write both complete within the shared
 budget. Timeout aborts the write and records any started artifact as unsealed;
 partial or late-completed bytes never receive a hash or qualification claim.
 Diagnostics neither clear the original failure nor establish cleanup or success.
+
+## Inspection and group-tag controls
+
+Inspection enters through the always-visible Inspect tab, whose production handler
+resets inspection navigation even when the prior Inspect panel was retained. Group
+tagging first focuses a cell-B epoch, opens View tree, and uses the visible column
+editor's cell-B branch and exact two-epoch Tag control. The browse-only split tree
+does not provide group-tag controls. One fresh group preview and one group-save
+response from this session are required, followed by exact UUID/profile readback.
+The controller returns through Back to split tree before opening export controls.

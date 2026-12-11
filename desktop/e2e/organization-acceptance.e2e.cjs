@@ -422,7 +422,7 @@ class Acceptance {
   async openInspection() {
     await this.page.getByRole('button',{name:'Project overview',exact:true}).click();
     await this.page.locator('.ov-protocol-row:visible').first().click();
-    await this.page.getByRole('button',{name:'Go to epochs',exact:true}).click();
+    await this.page.getByRole('tab',{name:'Inspect',exact:true}).click();
     await this.page.getByRole('button',{name:'Split tree',exact:true}).click();
     await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
   }
@@ -502,23 +502,34 @@ class Acceptance {
     return {tag:this.tag,profile_uuid:this.profile,exact_targets:this.oracle.tag_ids,negative_control:ids[2]};
   }
   async groupSave() {
+    const firstRequest=this.requestSequence;
     await this.expandTo(this.oracle.tag_ids[0]);
     const tree=this.page.getByRole('tree',{name:'Recording hierarchy',exact:true});
-    const cellButton=tree.locator('li.ht-branch > button').filter({hasText:'Synthetic cell B'});
-    assert.equal(await cellButton.count(),1);
-    await cellButton.locator('xpath=..').locator(':scope > button.tree-group-tag-button').click();
+    await tree.locator(`[data-epoch-uuid="${this.oracle.tag_ids[0]}"]`).click();
+    await this.page.getByRole('button',{name:'View tree',exact:true}).click();
+    const editor=this.page.locator('.column-tree.is-edit-tree:visible');
+    await editor.waitFor({state:'visible'});assert.equal(await editor.count(),1);
+    const cellButton=editor.locator('.tp-group-tag-wrap > button.tp-branch').filter({hasText:'Synthetic cell B'});
+    await cellButton.waitFor({state:'visible'});assert.equal(await cellButton.count(),1);
+    await cellButton.locator('xpath=..').getByRole('button',{name:'Tag this group · 2 matching epochs',exact:true}).click();
     const dialog=this.page.getByRole('dialog',{name:'Tag this group',exact:true});
     await dialog.getByRole('button',{name:'Tag matching epochs · 2 epochs',exact:true}).click();
     await dialog.getByRole('combobox',{name:'Tag 2 selected epochs',exact:true}).fill(this.tag);
     this.assertActive();
     await dialog.getByRole('button',{name:'Add selected tag',exact:true}).click();
     await dialog.waitFor({state:'hidden',timeout:this.budget(30000)});await Promise.all(this.pending);
-    const preview=this.responses.find(row=>row.path==='/api/annotations/group-preview');
-    const saved=this.responses.find(row=>row.value?.format==='rieke-group-annotation-receipt');
-    assert.ok(preview&&saved);assert.equal(preview.value.count,2);assert.equal(preview.value.profile_uuid,this.profile);
+    const observed=this.responses.filter(row=>row.request_id>firstRequest&&row.session_id===this.session&&!row.controller_read);
+    const previews=observed.filter(row=>row.path==='/api/annotations/group-preview');
+    const saves=observed.filter(row=>row.path==='/api/annotations/group'&&row.value?.format==='rieke-group-annotation-receipt');
+    assert.equal(previews.length,1);assert.equal(saves.length,1);
+    const [preview]=previews,[saved]=saves;
+    assert.equal(preview.status,200);assert.equal(preview.value.count,2);assert.equal(preview.value.profile_uuid,this.profile);
     assert.equal(saved.status,200);assert.ok(saved.value.operation_uuid);
     assert.equal(saved.value.target_count,2);assert.equal(saved.value.profile_uuid,this.profile);assert.equal(saved.value.tag,this.tag);
-    return {...await this.verifyTags(),operation_uuid:saved.value.operation_uuid,opaque_group_save_observed:true};
+    const verified=await this.verifyTags();
+    await this.page.getByRole('button',{name:'Back to split tree',exact:true}).click();
+    await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
+    return {...verified,operation_uuid:saved.value.operation_uuid,opaque_group_save_observed:true,actual_tree_editor:true};
   }
   async saveDownload(filename,click) {
     assert.ok(within(this.downloads,filename));await assert.rejects(fs.lstat(filename),{code:'ENOENT'});
