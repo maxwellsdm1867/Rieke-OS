@@ -25,10 +25,10 @@ test('owned launcher refuses hidden attachment and launcher health errors',async
   await assert.rejects(f.app.firstWindow({timeout:5}),/did not become ready/);
   f.app.fail('observation failed');await assert.rejects(f.app.firstWindow({timeout:5}),/observation incomplete/);
 });
-function acceptance() {
+function acceptance({filesystem}={}) {
   const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs'),moduleObject={exports:{}};
   new vm.Script(fs.readFileSync(filename,'utf8')+'\nmodule.exports.TestAcceptance=Acceptance;',{filename}).runInNewContext({
-    require:createRequire(filename),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,setTimeout,clearTimeout});
+    require:name=>name==='node:fs/promises'&&filesystem?filesystem:createRequire(filename)(name),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,setTimeout,clearTimeout});
   const value=new moduleObject.exports.TestAcceptance({});value.budget=cap=>cap;
   return value;
 }
@@ -93,38 +93,40 @@ for(const failure of ['none','navigation','missing-uuid','ownership'])test(`proj
   assert.deepEqual(calls,expected);
 });
 
-function diagnosticPage(f,{text='Project overview',visibility='visible'}={}) {
+function diagnosticPage(f,{text='Project overview',visibility='visible',inputValue}={}) {
   const element={tagName:'BUTTON',innerText:'Show sidebar',disabled:false,getAttribute:name=>name==='aria-label'?'Show sidebar':null,
     getBoundingClientRect:()=>({width:100,height:20})};
+  if(inputValue!==undefined){element.tagName='INPUT';element.innerText='';element.value=inputValue;element.placeholder=inputValue;}
   const document={visibilityState:visibility,title:'Owned project',body:{innerText:text},querySelectorAll:()=>[element]};
   f.active.evaluate=async fn=>{
-    if(fn.toString().includes('debug_endpoint_visible'))return vm.runInNewContext('('+fn.toString()+')()',{document,getComputedStyle:()=>({visibility:'visible',display:'block'})});
+    if(fn.toString().includes('const raw='))return vm.runInNewContext('('+fn.toString()+')()',{document,getComputedStyle:()=>({visibility:'visible',display:'block'})});
     return visibility==='visible';
   };
-  f.active.screenshot=async()=>Buffer.from('inert image bytes');
+  f.active.screenshot=async()=>{throw Error('Failure screenshots are prohibited');};
 }
 test('failure diagnostics capture only the already bound visible owned page',async()=>{
   const f=fixture();diagnosticPage(f);const result=await f.app.captureFailurePage(f.active,{timeout:100});
   assert.equal(result.renderer_id,3);assert.equal(result.dom.text,'Project overview');assert.equal(result.dom.controls[0].label,'Show sidebar');
-  assert.equal(result.screenshot.toString(),'inert image bytes');
+  assert.equal(result.screenshot,undefined);
 });
 test('failure DOM redacts endpoint text and withholds its screenshot',async()=>{
   const f=fixture();diagnosticPage(f,{text:'Failure ws://127.0.0.1:1234/secret and https://example.invalid/private'});
   f.active.screenshot=async()=>{throw Error('Must not capture endpoint pixels');};
   const result=await f.app.captureFailurePage(f.active,{timeout:100});
-  assert.equal(result.dom.text,'Failure [URL withheld] and [URL withheld]');assert.equal(result.screenshot,null);assert.equal(result.screenshot_withheld,true);
+  assert.equal(result.dom.text,'Failure [URL withheld] and [URL withheld]');assert.equal(result.screenshot,undefined);
 });
 test('failure capture refuses hidden, foreign or switched-away pages',async()=>{
   const hidden=fixture();diagnosticPage(hidden,{visibility:'hidden'});await assert.rejects(hidden.app.captureFailurePage(hidden.active,{timeout:10}));
   const foreign=fixture();await assert.rejects(foreign.app.captureFailurePage({isClosed:()=>false},{timeout:10}),/bound owned page/);
   const switched=fixture();diagnosticPage(switched);
-  switched.active.screenshot=async()=>{switched.child.webContents.id=4;return Buffer.from('untrusted result');};
+  const evaluate=switched.active.evaluate;
+  switched.active.evaluate=async fn=>{const result=await evaluate(fn);if(fn.toString().includes('const raw='))switched.child.webContents.id=4;return result;};
   await assert.rejects(switched.app.captureFailurePage(switched.active,{timeout:100}),/attachment changed/);
 });
 test('stalled diagnostic DOM read is bounded independently of failed work budget',async()=>{
   const f=fixture();diagnosticPage(f);const original=f.active.evaluate;
   f.app.budget=()=>{throw Error('Expired work budget must not run');};
-  f.active.evaluate=fn=>fn.toString().includes('debug_endpoint_visible')?new Promise(()=>{}):original(fn);
+  f.active.evaluate=fn=>fn.toString().includes('const raw=')?new Promise(()=>{}):original(fn);
   const started=Date.now();await assert.rejects(f.app.captureFailurePage(f.active,{timeout:15}),/diagnostic deadline/);
   assert.ok(Date.now()-started<500);
 });
@@ -140,11 +142,33 @@ for(const fails of [false,true])test(`failure diagnostics ${fails?'failure canno
 test('failure artifacts are exclusively written to external output and hash-bound',async t=>{
   const fsp=require('node:fs/promises'),os=require('node:os'),{createHash}=require('node:crypto');
   const output=await fsp.mkdtemp(path.join(os.tmpdir(),'disco-failure-diagnostic-test-'));t.after(()=>fsp.rm(output,{recursive:true,force:true}));
-  const a=acceptance();a.args.output=output;a.page={};a.app={captureFailurePage:async page=>{assert.equal(page,a.page);return {renderer_id:3,dom:{text:'owned visible page'},screenshot:Buffer.from('inert image bytes')};}};
+  const a=acceptance();a.args.output=output;a.page={};a.app={captureFailurePage:async page=>{assert.equal(page,a.page);return {renderer_id:3,dom:{text:'owned visible page'}};}};
   const result=await a.captureFailureDiagnostics();assert.equal(result.status,'captured');
-  for(const field of ['dom','screenshot']) {
+  for(const field of ['dom']) {
     const file=path.join(output,result[field].path),data=await fsp.readFile(file);
     assert.equal(createHash('sha256').update(data).digest('hex'),result[field].sha256);assert.equal((await fsp.stat(file)).mode&0o777,0o600);
   }
-  await assert.rejects(a.captureFailureDiagnostics(),{code:'EEXIST'});
+  const duplicate=await a.captureFailureDiagnostics();assert.equal(duplicate.status,'unavailable');assert.ok(duplicate.unsealed_artifacts);
+  assert.equal(result.screenshot_withheld,true);assert.deepEqual(await fsp.readdir(output),['failure-visible-page.json']);
+});
+
+test('visible endpoint input values and placeholders never trigger failure pixel capture',async()=>{
+  const f=fixture();diagnosticPage(f,{inputValue:'ws://127.0.0.1:1234/never-capture'});let screenshots=0;
+  f.active.screenshot=async()=>{screenshots++;throw Error('Forbidden failure screenshot');};
+  const result=await f.app.captureFailurePage(f.active,{timeout:100});
+  assert.equal(screenshots,0);assert.equal(result.screenshot,undefined);assert.ok(!JSON.stringify(result).includes('ws://'));
+});
+test('five-second diagnostic write timeout cannot block Quit or acquire a late hash',async()=>{
+  let signal,finishWrite,quitCalls=0;
+  const a=acceptance({filesystem:{writeFile:async(_path,_data,options)=>{signal=options.signal;return new Promise(resolve=>{finishWrite=resolve;});}}});
+  a.args.output='/owned/external-evidence';a.page={};a.write=async()=>{};
+  a.app={captureFailurePage:async()=>({renderer_id:3,dom:{text:'owned visible page'}})};
+  a.quit=async()=>{quitCalls++;a.app=null;return {exit_code:0};};
+  const started=Date.now();await a.finishFailure(Error('original failure'));
+  assert.ok(Date.now()-started>=4900&&Date.now()-started<6500);assert.equal(quitCalls,1);assert.equal(signal.aborted,true);
+  const evidence=a.receipt.failure_diagnostics;
+  assert.equal(evidence.status,'unavailable');assert.equal(evidence.screenshot_withheld,true);assert.equal(evidence.dom,undefined);
+  assert.equal(evidence.unsealed_artifacts[0].path,'failure-visible-page.json');assert.ok(!JSON.stringify(evidence).includes('sha256'));
+  finishWrite();await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(a.receipt.failure_diagnostics,evidence);assert.ok(!JSON.stringify(evidence).includes('sha256'));
 });

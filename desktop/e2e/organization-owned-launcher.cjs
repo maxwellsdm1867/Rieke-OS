@@ -272,14 +272,13 @@ class OwnedApplication {
         .slice(0,100).map(element=>({tag:clean(element.tagName,100),role:clean(element.getAttribute('role'),100),
           label:clean(element.getAttribute('aria-label'),300),text:clean(element.innerText,300),
           disabled:element.disabled===true,current:clean(element.getAttribute('aria-current'),100)}));
-      return {title:clean(document.title,300),visibility:document.visibilityState,text:clean(raw,16000),controls,
-        debug_endpoint_visible:/\bwss?:\/\//i.test(raw+' '+document.title)};
+      return {title:clean(document.title,300),visibility:document.visibilityState,text:clean(raw,16000),controls};
     }));
     await attached();
-    // Never persist endpoint text as pixels if the visible document contains it.
-    const screenshot=dom.debug_endpoint_visible?null:await within(page.screenshot({type:'png',fullPage:false,timeout:remaining()}));
-    await attached();
-    return {renderer_id:id,dom,screenshot,screenshot_withheld:dom.debug_endpoint_visible};
+    // Failure pixels are never collected: arbitrary canvas/input content cannot
+    // be made endpoint-free by inspecting DOM text. Named workflow captures use
+    // their existing separate success path.
+    return {renderer_id:id,dom};
   }
   markQuitDelivered() {this.quitDelivered=true;this.nodeTransport?.close();}
   async disconnect() {

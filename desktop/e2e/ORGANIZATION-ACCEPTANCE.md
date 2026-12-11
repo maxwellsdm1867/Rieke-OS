@@ -418,15 +418,20 @@ failure therefore retains the already established ownership evidence for Quit.
 
 ## Failure diagnostics before Quit
 
-On workflow failure, a separate five-second diagnostic budget attempts a viewport
-screenshot and bounded visible DOM summary before ordinary Quit. Only the already
-bound page from the owned CDP browser is eligible: exact visible attachment and
-WebContents identity are checked before/after reads and screenshot. No hidden-page
-fallback, navigation, scientific write or source-tree dump occurs. Capture failure
-is recorded and never prevents the normal quit attempt.
+On workflow failure, one five-second diagnostic budget attempts a bounded visible
+DOM/control summary and its exclusive JSON write before ordinary Quit. Only the
+already bound page from the owned CDP browser is eligible: exact visible
+attachment and WebContents identity are checked before and after the reads. No
+hidden-page fallback, navigation, scientific write or source-tree dump occurs.
+Capture or write failure is recorded and never prevents the normal quit attempt.
 
-The external exclusive run output retains `failure-visible-page.json` and, when
-available, `failure-visible-page.png`, with SHA-256 references in the failed
-receipt. DOM text excludes input values, limits rendered text/control counts, and
-redacts URLs. A visible WebSocket endpoint suppresses the screenshot as well.
+Failure screenshots are withheld by policy: input values, placeholders and canvas
+pixels cannot be proven free of debugger endpoint text by inspecting DOM text.
+Successful named workflow screenshots retain their existing separate path. The
+DOM summary excludes input values, limits text/control counts, and redacts URLs.
+
+The external exclusive run output retains `failure-visible-page.json` with a
+SHA-256 reference only when capture and write both complete within the shared
+budget. Timeout aborts the write and records any started artifact as unsealed;
+partial or late-completed bytes never receive a hash or qualification claim.
 Diagnostics neither clear the original failure nor establish cleanup or success.
