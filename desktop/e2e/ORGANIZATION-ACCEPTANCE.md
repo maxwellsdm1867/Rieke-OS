@@ -408,3 +408,10 @@ The per-user temporary root lookup is explicitly Darwin-only and uses numeric
 CPython 3.11 may omit its symbolic name despite supporting the numeric selector.
 A focused real-interpreter check executes that exact lookup without process scans
 or app launch; other platforms remain refused for this external-socket proof.
+
+After binding a created or reopened project renderer, the controller reads the
+authenticated current project UUID and proves the native service/process/socket
+ownership before waiting on navigation controls. It then uses the visible Show
+sidebar control when needed and retains the Project overview visibility assertion.
+A name/path match alone never grants native socket ownership. A later navigation
+failure therefore retains the already established ownership evidence for Quit.

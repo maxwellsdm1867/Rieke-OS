@@ -8,6 +8,7 @@ const os = require('node:os');
 const {createHash,randomUUID} = require('node:crypto');
 const {OwnedProcesses,within,run} = require('./organization-ownership.cjs');
 const {OwnedApplication,safeMessage} = require('./organization-owned-launcher.cjs');
+const {showProjectSidebar} = require('./renderer-target.cjs');
 const ROOT = path.resolve(__dirname,'../..');
 const SOURCE_FILES = ['desktop/e2e/organization-acceptance.e2e.cjs',
   'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs',
@@ -370,9 +371,11 @@ class Acceptance {
     this.assertActive();
     await form.getByRole('button',{name:'Create & open',exact:true}).click();
     await this.bindRenderer(this.projectName);
-    await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
     this.project=(await this.api('/api/projects')).current_project_uuid; assert.ok(this.project);
-    this.firstSession=this.session;await this.selectAuthor();await this.projectOwnership();
+    await this.projectOwnership();
+    await showProjectSidebar(this.page);
+    await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
+    this.firstSession=this.session;await this.selectAuthor();
     return {project_uuid:this.project,project_path:this.projectPath,existing_default_author_selected:true};
   }
   async importRecording() {
@@ -623,8 +626,10 @@ class Acceptance {
       return false;
     },{timeout:90000});
     await this.bindRenderer(this.projectName);
-    await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
     assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
+    await this.projectOwnership();
+    await showProjectSidebar(this.page);
+    await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
     const profiles=await this.api('/api/annotation-profiles');assert.equal(profiles.selected_profile_uuid,this.profile);
     await this.verifyTags();const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
     this.reopened=true;await this.openInspection();

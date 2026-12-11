@@ -47,13 +47,15 @@ test('rebinding observes replacement pages exactly once and preserves trace sess
 });
 for(const restored of [false,true])test(`cold reopen follows ${restored?'restored project':'visible launcher Open action'} before project rebind`,async()=>{
   const a=acceptance(),calls=[],page=observedPage();a.projectName='Owned';a.projectPath='/owned/project';a.project='project-id';a.profile='profile-id';a.firstSession='first';
-  page.getByRole=(role,{name})=>({isVisible:async()=>role==='heading'?!restored:restored,
-    click:async()=>{assert.equal(name,'Open Owned, /owned/project');calls.push('open');},waitFor:async()=>{}});
+  let hidden=true;
+  page.getByRole=(role,{name})=>({isVisible:async()=>name==='Show sidebar'?hidden:role==='heading'?!restored:restored,
+    click:async()=>{if(name==='Show sidebar'){hidden=false;calls.push('show-sidebar');return;}assert.equal(name,'Open Owned, /owned/project');calls.push('open');},
+    waitFor:async()=>{assert.equal(hidden,false);calls.push('overview');}});
   page.locator=()=>({count:async()=>1});a.page=page;a.app={firstWindow:async({projectName})=>{calls.push(projectName||'visible');return page;},verifyRendererSecurity:async()=>{}};
   a.launch=async()=>{a.session='second';};a.poll=async fn=>assert.equal(await fn(),true);
   a.api=async endpoint=>endpoint==='/api/projects'?{current_project_uuid:'project-id'}:endpoint==='/api/annotation-profiles'?{selected_profile_uuid:'profile-id'}:{exports:[{},{}]};
-  a.verifyTags=async()=>{};a.openInspection=async()=>{};a.trace=async()=>{};a.projectOwnership=async()=>{};a.oracle={selection_ids:['a','b']};
-  await a.reopen();assert.deepEqual(calls,restored?['visible','Owned']:['visible','open','Owned']);
+  a.verifyTags=async()=>{};a.openInspection=async()=>{};a.trace=async()=>{};a.projectOwnership=async()=>{calls.push('ownership');};a.oracle={selection_ids:['a','b']};
+  await a.reopen();assert.deepEqual(calls,restored?['visible','Owned','ownership','show-sidebar','overview','ownership']:['visible','open','Owned','ownership','show-sidebar','overview','ownership']);
 });
 
 test('security preferences belong to the bound scientific WebContents, not shell',async()=>{
@@ -67,4 +69,26 @@ test('a renderer replacement during the security read is refused',async()=>{
     f.child.webContents.id=4;return {sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true};
   };
   await assert.rejects(f.app.verifyRendererSecurity(f.active),/attachment changed/);
+});
+
+for(const failure of ['none','navigation','missing-uuid','ownership'])test(`project creation proves ownership before sidebar/navigation (${failure})`,async()=>{
+  const a=acceptance(),calls=[];a.projectName='Owned';a.projectPath='/owned/project';a.projects='/owned';a.session='session';a.assertActive=()=>{};
+  const form={getByRole:()=>({first:()=>({fill:async()=>{}}),click:async()=>{}}),locator:()=>({inputValue:async()=>a.projectPath})};
+  const picker={getByRole:()=>({check:async()=>{},fill:async()=>{},click:async()=>{}})};
+  a.page={locator:()=>form,getByRole:(role,{name})=>{
+    if(role==='dialog')return picker;
+    if(name==='Show sidebar')return {isVisible:async()=>true,click:async()=>{calls.push('show-sidebar');}};
+    if(name==='Project overview')return {waitFor:async()=>{calls.push('overview');if(failure==='navigation')throw Error('navigation unavailable');}};
+    return {click:async()=>{}};
+  }};
+  a.app={evaluate:async()=>{}};a.bindRenderer=async()=>{calls.push('bound');};
+  a.api=async endpoint=>{assert.equal(endpoint,'/api/projects');calls.push('authenticated-project');return {current_project_uuid:failure==='missing-uuid'?null:'project-id'};};
+  a.projectOwnership=async()=>{assert.equal(a.project,'project-id');calls.push('ownership');if(failure==='ownership')throw Error('ownership unavailable');};
+  a.selectAuthor=async()=>{calls.push('author');};
+  if(failure==='none')await a.createProject();else await assert.rejects(a.createProject());
+  const expected=['bound','authenticated-project'];
+  if(failure!=='missing-uuid')expected.push('ownership');
+  if(['none','navigation'].includes(failure))expected.push('show-sidebar','overview');
+  if(failure==='none')expected.push('author');
+  assert.deepEqual(calls,expected);
 });
