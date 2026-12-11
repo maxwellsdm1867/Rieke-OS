@@ -37,10 +37,10 @@ successful evidence and clean disposable artifacts after orderly shutdown.
 
 | ID | Work and acceptance | Dependencies | State |
 |---|---|---|---|
-| 00 | Reconcile released source with main in a draft; compare exact application blobs and preserve later docs. | none | pending |
-| 01 | Inventory existing donor-free fixture/oracles and reproduce the production-runtime baseline twice; exact membership, metadata, traces, exports and recovery. | release source | investigating |
+| 00 | Reconcile released source with main in a draft; compare exact application blobs and preserve later docs. | none | draft [#139](https://github.com/maxwellsdm1867/Rieke-OS/pull/139); source and performance passed; native import interruption remains unresolved |
+| 01 | Inventory existing donor-free fixture/oracles and reproduce the production-runtime baseline twice; exact membership, metadata, traces, exports and recovery. | release source | donor-free fixture/parser/oracle reproduced twice; native workflow still blocked by harness corrections; no scientific baseline pass |
 | 02 | Require explicit scientific scenario results; missing fixture/scenario cannot produce passing qualification. | 01 | pending |
-| 03 | Thin unified doctor/plan/run/compare command using existing owners, source provenance and fail-closed receipts. | existing policy; baseline before qualified behavior claims | pending |
+| 03 | Thin unified doctor/plan/run/compare command using existing owners, source provenance and fail-closed receipts. | existing policy; baseline before qualified behavior claims | draft [#142](https://github.com/maxwellsdm1867/Rieke-OS/pull/142); independent review and source/performance CI passed; native qualification gaps remain explicit |
 | 04 | CI consumes the same plan and validates independent, current-head evidence; prepare separately reviewed protection changes. | 03 | pending |
 | 05 | Type one live/frozen scope boundary with deliberate invalid-type controls and unchanged wire behavior. | 01,03 | pending |
 | 06 | Ratchet dependencies using existing guard; forbidden imports fail, exceptions stay explicit. | 03 | pending |
@@ -69,8 +69,39 @@ successful evidence and clean disposable artifacts after orderly shutdown.
 - Source-witness and lifecycle receipt changes require independent review, not
   automatic hash regeneration.
 
-## Evidence
+## Implemented prerequisites
 
-No fresh runtime baseline or implemented migration check is claimed by this
-initial plan. Record exact commands, identities, results and remaining exclusions
-here as execution proceeds. Historical CI success is supporting context only.
+- [#140](https://github.com/maxwellsdm1867/Rieke-OS/pull/140) isolates annotation
+  group tests from saved user preferences. Independent review and selected CI passed.
+- [#141](https://github.com/maxwellsdm1867/Rieke-OS/pull/141) runs the existing
+  integration verdict for stacked PRs. Source, performance, native startup/quit
+  and installation CI passed on its exact head.
+- The native harness corrections are isolated from the released application:
+  owned managed-runtime admission, renderer selection, shutdown observation,
+  navigation, export download binding, managed-library readback and bounded
+  failure diagnostics. Each implementation receives separate standards and
+  requirements review before native execution.
+
+## Evidence and remaining boundary
+
+The retained local receipts are under
+`/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence`.
+`orchestration-status.json` identifies branches, commits, reviewed changes,
+failed native runs and disposable artifacts. The fixed candidate remains
+`892a0b2f9dc5576ffc7c526bad18ec90819eabde`.
+
+Mapped candidate checks passed: 1,200 Python, 1,109 frontend and 244 desktop
+checks using isolated preferences. The 63-epoch synthetic fixture has 16,128
+analytic response values and was independently regenerated and parsed twice.
+These are source/fixture results, not a native scientific baseline. Three native
+attempts stopped on harness ownership, renderer or navigation contracts; their
+failure receipts remain retained. Application structural refactors remain gated
+on two complete native scientific runs.
+
+The unified verifier at `f1c4250c2d6306b9a1d955a2e970d03ed15b1f74` passed its
+independent reviews and hosted integration run `48869222830`. Its local PR run
+correctly reports 36 skipped native tests and five pending qualification
+requirements as blocked; hosted selected-check success does not replace them.
+Doctor, plan and the repository-local verification skill were executed against
+the final source. No automatic merge, release, installation or change to the
+user's scientific projects has occurred.
