@@ -87,3 +87,19 @@ and duplicates; the tree changes only on Add combined level. The History shortcu
 fills this draft for review. Fields display their recorded path, without summary
 or unavailable-summary labels. See treeBuilderOverviewLifecycle.test.js and
 semanticPresentationControls.test.js.
+
+Recorded notes appear as a separate field group, searchable with "custom note".
+Choosing a `notes/<level>` field opens its scoped value menu. The editor picks
+whole recorded text values using `contains` (displayed as "has note"); it does
+not accept free text or substring matching for these fields. An unchosen value
+is distinct from an explicitly picked empty note. Frozen note menus use the
+advertised candidate-scoped endpoint, never the live value endpoint. Existing
+scalar menus and raw timestamped metadata field meanings are unchanged.
+
+
+Unfinished conditions remain non-submittable but do not show error banners before
+field/value completion. Compiler errors marked `incomplete` represent missing input;
+malformed entered values and unavailable fields still surface errors. Validate all
+siblings before reporting incompleteness so blank rows do not mask invalid ones.
+Custom H5 property fields retain their original names and are discoverable by
+"custom note" alongside the Recorded notes group.

@@ -33,3 +33,12 @@ test('raw H5 field exact JSON preserves uint64 digits and long arrays across dra
   assert.deepEqual(compilePredicate(predicateToDraft(predicate)),predicate);
  }
 });
+
+test('restored unary notes do not authorize an unchosen empty note',()=>{
+ const field={id:'notes/cell',label:'Cell notes',types:['array'],operators:['contains','exists','missing']};
+ const unary=predicateToDraft({field:field.id,operator:'exists'});
+ assert.deepEqual(compilePredicate(unary,[field]),{field:field.id,operator:'exists'});
+ assert.throws(()=>compilePredicate({...unary,operator:'contains'},[field]),/Choose a recorded note/);
+ const empty={field:field.id,operator:'contains',value:''};
+ assert.deepEqual(compilePredicate(predicateToDraft(empty),[field]),empty);
+});

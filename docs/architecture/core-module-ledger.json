@@ -4039,7 +4039,7 @@
       "id": "typed-query-presentation",
       "implementation_commits": [],
       "source_observed_at": "df40a19efbb13237cab2b7ff1bb4750313118854",
-      "purpose": "Build typed predicates and split recipes without fabricating metadata meaning or grouping identities.",
+      "purpose": "Build typed predicates and split recipes without fabricating metadata meaning or grouping identities. Recorded notes are selected as exact owner-scoped values; live and frozen value lookups retain separate authority.",
       "owner": "Predicate draft/compiler and jointGrouping; server evaluates predicates and canonical grouping.",
       "status": "implemented",
       "interface": {

@@ -420,3 +420,43 @@ test('a multi-field run shows results at once, polls its one counts job and fill
   assert.ok(countReads().every(item=>['/explore/summaries/counts-A','/explore/summaries/counts-B'].includes(item.path)));
  }finally{await h.close();}
 });
+
+test('custom notes offer recorded text choices and compile exact membership without free text',async()=>{
+ const h=await harness();
+ try{
+  const field={id:'notes/cell',label:'Cell notes',category:'Recorded notes',path:'notes/cell',types:['array'],operators:['contains','exists','missing']};
+  const data={...registry,fields:[field],field_values_available:true};
+  const saved=[],draft={kind:'group',id:'g',mode:'all',children:[{kind:'condition',id:'c',field:field.id,operator:'contains',valueType:'string',valueText:''}]};
+  h.respond=path=>path.startsWith('/explore/field-values?')?{field:field.id,generation:data.generation,values:['damaged','damaged edge'].map(value=>({type:'string',value_json:JSON.stringify(value)})),truncated:false}:{};
+  await h.render(h.PredicateDialog,{draft,catalog:{data,reload(){}},projectId:'P1',protocolId:'notes-test',onClose(){},onSearch:(_,predicate)=>saved.push(predicate)});await h.settle(180);
+  const input=()=>h.root.findByProps({'aria-label':'Condition value'});
+  assert.equal(input().props.readOnly,true);
+  assert.equal(h.requests.filter(item=>item.path.startsWith('/explore/field-values?')).length,1);
+  await h.act(()=>input().props.onChange({target:{value:'damage'}}));assert.equal(input().props.value,'');
+  const choice=h.root.findAllByProps({role:'option'}).find(node=>node.findByType('strong').children.includes('damaged edge'));
+  await h.act(()=>choice.props.onClick());assert.equal(input().props.value,'damaged edge');assert.equal(input().props['aria-expanded'],false);
+  await h.act(()=>h.button('View matching epochs').props.onClick());assert.deepEqual(saved.at(-1).all[0],{field:field.id,operator:'contains',value:'damaged edge'});
+  assert.equal(h.requests.some(item=>item.path.includes('/summaries')||item.path.includes('/preview')),false);
+ }finally{await h.close();}
+});
+
+test('frozen note choices carry frozen fences and never query live value scope',async()=>{
+ const h=await harness();
+ try{
+  const field={id:'notes/cell',label:'Cell notes',category:'Recorded notes',types:['array'],operators:['contains','exists','missing']};
+  const data={...registry,fields:[field],field_values_available:true,frozen_note_values_available:true};
+  const scope={root:'/protocols/p/workbench/candidates/c',candidate_scope_revision:'scope-A',expected_binding_version:2,selection_token:'selected',filters:{cell_uuid:'cell-A'}};
+  const draft={kind:'group',id:'g',mode:'all',children:[{kind:'condition',id:'c',field:field.id,operator:'contains',valueType:'string',valueText:''}]};
+  h.respond=path=>path.includes('/field-values?')?{field:field.id,generation:data.generation,candidate_scope_revision:'scope-A',query_revision:'scope-A',expected_binding_version:2,values:[{type:'string',value_json:'""'}],truncated:false}:{};
+  const saved=[];
+  await h.render(h.PredicateDialog,{draft,catalog:{data,reload(){}},projectId:'P1',protocolId:'P',readContext:scope,onClose(){},onSearch:(_,predicate)=>saved.push(predicate)});await h.settle(180);
+  const requests=h.requests.filter(item=>item.path.includes('/field-values?'));
+  assert.equal(requests.length,1);assert.ok(requests[0].path.startsWith(scope.root+'/field-values?'));
+  const params=new URL(requests[0].path,'http://fixture').searchParams;
+  assert.equal(params.get('candidate_scope_revision'),'scope-A');assert.equal(params.get('selection_token'),'selected');assert.equal(params.get('cell_uuid'),'cell-A');
+  assert.equal(h.button('View matching epochs').props.disabled,true,'an unchosen note is not an empty-note predicate');
+  await h.act(()=>h.root.findAllByProps({role:'option'})[0].props.onClick());
+  assert.equal(h.button('View matching epochs').props.disabled,false,'an explicitly picked empty note is valid');
+  await h.act(()=>h.button('View matching epochs').props.onClick());assert.equal(saved.at(-1).all[0].value,'');
+ }finally{await h.close();}
+});

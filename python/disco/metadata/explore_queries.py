@@ -16,7 +16,7 @@ from disco.navigation.predicates import OPERATORS, equality_key, kind
 from disco.workbench.recipes import checksum
 from workspace_service import validate_filters, metadata_filter_predicate
 from disco.navigation.tag_predicates import TagPredicates, referenced_fields, annotation_locks
-from disco.navigation.tree import predicate_scope, StreamingValueView
+from disco.navigation.tree import predicate_scope, StreamingValueView, NOTE_FIELDS, recorded_note_values
 from disco.operation_timing import elapsed
 
 MAX_JOBS = 8
@@ -178,6 +178,8 @@ def field_registry(service):
             **{key: copy.deepcopy(field[key]) for key in names if key in field},
             'types': list(field.get('types', [])), 'types_scope': 'registered_sources',
             'operators': field_operators(field.get('types', []))}
+        if field['id'] in NOTE_FIELDS:
+            definition.update(operators=['contains', 'exists', 'missing'], element_types=['string'])
         fields.append(definition)
     for field in TagPredicates(service).definitions():
         if field.get('value_shape') == 'tag_time':
@@ -188,24 +190,36 @@ def field_registry(service):
         raise StaleQuery('Metadata generation changed while reading field definitions')
     return {'fields': fields, 'tree_fields': tree_fields, 'operators': list(OPERATORS),
             'predicate_version': 2, 'generation': before, 'source_scope': service.source_scope(),
-            'summary_available': False, 'field_values_available': True}
+            'summary_available': False, 'field_values_available': True, 'frozen_note_values_available': True}
 
 
-def field_value_options(service, field, protocol_uuid, filters, text, limit):
+def field_value_options(service, field, protocol_uuid, filters, text, limit, *, retained_scope=False):
     if not isinstance(field, str) or not 1 <= len(field) <= 4096 or field.startswith(('joint/', 'annotations/', 'curation/')):
         raise ValueError('Choose a recorded scalar field')
     if not 1 <= limit <= 60 or len(text) > 240:
         raise ValueError('Choose at most 60 values and a search of at most 240 characters')
     context = query_context(service, {'predicate': {'all': []}, 'protocol_uuid': protocol_uuid, 'filters': filters})
     before = generation(service, context)
-    active = set(service.source_scope()['active_source_revisions'])
     index = getattr(service, 'disk_index', None)
     ids = None
-    if protocol_uuid or context['filters'] or not index or not _whole_catalog(service, context):
-        ids = (row['epoch_uuid'] for row in service._navigation_rows(context['protocol_uuid'], context['filters'])
-               if row['source_sha256'] in active)
+    if retained_scope:
+        if not protocol_uuid or field not in NOTE_FIELDS:
+            raise ValueError('Retained note choices require a frozen protocol')
+        ids, active = [], set()
+        for row in service._navigation_rows(protocol_uuid, context['filters']):
+            ids.append(row['epoch_uuid'])
+            active.add(row['source_sha256'])
+    else:
+        active = set(service.source_scope()['active_source_revisions'])
+        if protocol_uuid or context['filters'] or not index or not _whole_catalog(service, context):
+            ids = (row['epoch_uuid'] for row in service._navigation_rows(context['protocol_uuid'], context['filters'])
+                   if row['source_sha256'] in active)
     if index:
         candidates = index.scalar_value_rows(field, active, ids)
+    elif field in NOTE_FIELDS:
+        sources = {source['source_sha256']: source for source in service.sources}
+        candidates = nullcontext(text for identity in ids
+            for text in recorded_note_values(service.rows[identity], sources[service.rows[identity]['source_sha256']]).get(field, []))
     else:
         # In-memory adapters publish their value maps with the field registry.
         # Never build an all-field distribution to open a one-field menu.
@@ -216,8 +230,11 @@ def field_value_options(service, field, protocol_uuid, filters, text, limit):
         catalog, by_epoch = cache[1]
         if not any(item['id'] == field for item in catalog['fields']):
             raise ValueError('Choose a recorded field from the predicate catalog')
-        candidates = nullcontext(current[field] for identity in ids
-                                 if field in (current := by_epoch[identity]))
+        def recorded_values():
+            for identity in ids:
+                if field in (current := by_epoch[identity]):
+                    yield current[field]
+        candidates = nullcontext(recorded_values())
     options, seen = [], set()
     needle = text.casefold()
     truncated = False

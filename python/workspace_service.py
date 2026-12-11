@@ -412,6 +412,41 @@ def _metadata(obj, exclude):
     return {k: v for k, v in obj.items() if k not in exclude}
 
 
+def _recorded_notes(document):
+    """Project exact note text by source owner without changing scientific DTOs.
+
+    Original timestamped records remain in the verified metadata document. The
+    separate discovery projection makes one note selectable even when its owner
+    has many notes, or the same text was recorded at different times.
+    """
+    result = {'cell_ancestors': {}}
+
+    def collect(level, owner):
+        texts = []
+        for note in owner.get('notes', []):
+            if isinstance(note, dict) and isinstance(note.get('text'), str):
+                texts.append(note['text'])
+        if texts:
+            result.setdefault(level, {})[owner['uuid']] = texts
+
+    collect('experiment', document)
+    for animal in document['animals']:
+        collect('animal', animal)
+        for preparation in animal['preparations']:
+            collect('preparation', preparation)
+            for cell in preparation['cells']:
+                collect('cell', cell)
+                result['cell_ancestors'][cell['uuid']] = {
+                    'animal': animal['uuid'], 'preparation': preparation['uuid']}
+                for group in cell['epoch_groups']:
+                    collect('group', group)
+                    for block in group['epoch_blocks']:
+                        collect('block', block)
+                        for epoch in block['epochs']:
+                            collect('epoch', epoch)
+    return result if len(result) > 1 else {}
+
+
 def number_block_epochs(rows):
     """Readable ordinals within immutable source blocks, independent of filters."""
     blocks = {}
@@ -837,6 +872,7 @@ class WorkspaceService:
         from disco.projects.recording_files import recording_display_name
         summary = {'source_sha256': source['source_sha256'], 'filename': recording_display_name(manifest),
             'h5_attribute_inventory': inventory,
+            'recorded_notes': _recorded_notes(document),
             'source_path': str(path), 'imported_at': manifest.get('imported_at', manifest['validated_at']),
             'counts': manifest['counts'], 'warnings': manifest.get('warnings', []),
             'experiment_uuid': document['uuid'], 'metadata': _metadata(document, {'animals'})}
