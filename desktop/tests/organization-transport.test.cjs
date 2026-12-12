@@ -176,8 +176,26 @@ function anchorFixture() {
     module:moduleObject,process,Buffer,URL,setTimeout:(fn,ms)=>{calls.timers.push({fn,ms});return calls.timers.length;},clearTimeout:()=>{},
     setInterval:()=>{calls.intervals++;return {unref(){}};},clearInterval:()=>{}});
   const env={HOME:'/owned/home'},owner=new moduleObject.exports.OwnedProcesses({python:'/owned/python',bundle:'/owned/Disco.app',home:'/owned/home',preferences:'/owned/preferences',env});
-  return {owner,child,calls,env,complete:()=>{child.stdout.emit('data',Buffer.from(JSON.stringify({pid:123,created:456})));child.emit('close',0);}};
+  return {owner,child,calls,env,run:moduleObject.exports.run,complete:()=>{child.stdout.emit('data',Buffer.from(JSON.stringify({pid:123,created:456})));child.emit('close',0);}};
 }
+test('helpers without input receive EOF without a write to a possibly closed pipe',async()=>{
+  const f=anchorFixture();
+  f.child.stdin.end=()=>f.child.stdin.emit('error',Error('unexpected write'));
+  const pending=f.run('git',['rev-parse','HEAD']);
+  f.child.emit('close',0);
+  await pending;
+  assert.equal(f.calls.spawns[0].options.stdio[0],'ignore');
+});
+test('ownership evidence still requires successful delivery of nonempty probe input',async()=>{
+  const f=anchorFixture(),input='{"pid":123}';
+  let submitted;
+  f.child.stdin.end=data=>{submitted=data;f.child.stdin.emit('error',Error('write EPIPE'));};
+  const pending=f.run('/owned/python',[],{input});
+  f.child.emit('close',0);
+  await assert.rejects(pending,/write EPIPE/);
+  assert.equal(f.calls.spawns[0].options.stdio[0],'pipe');
+  assert.equal(submitted,input);
+});
 test('the anchor helper uses its explicit budget and retains exact command ownership inputs',async()=>{
   const f=anchorFixture(),pending=f.owner.start(123,{timeout:32000});
   assert.equal(f.calls.spawns.length,1);assert.deepEqual(f.calls.timers.map(row=>row.ms),[32000]);

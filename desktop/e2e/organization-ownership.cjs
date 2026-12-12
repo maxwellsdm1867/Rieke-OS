@@ -8,7 +8,9 @@ const {createHash} = require('node:crypto');
 function run(file,args,options={}) {
   const {timeout=10000,maxBuffer=1024*1024,input='',...safeOptions}=options;
   return new Promise((resolve,reject)=>{
-    const child=spawn(file,args,{...safeOptions,stdio:['pipe','pipe','pipe']});
+    // A fast helper such as git may exit before even a zero-byte write.
+    const hasInput=input!=='';
+    const child=spawn(file,args,{...safeOptions,stdio:[hasInput?'pipe':'ignore','pipe','pipe']});
     let stdout='',stderr='',bytes=0,failed=false;
     const fail=error=>{if(!failed){failed=true;clearTimeout(timer);reject(error);}};
     const timer=setTimeout(()=>fail(Error('Owned helper deadline; process not signalled, retain evidence')),timeout);
@@ -25,7 +27,7 @@ function run(file,args,options={}) {
       if(code!==0)return fail(Error(`Owned helper exited ${code}: ${stderr.slice(-2000)}`));
       resolve({stdout,stderr});
     });
-    child.stdin.on('error',fail);child.stdin.end(input);
+    if(hasInput){child.stdin.on('error',fail);child.stdin.end(input);}
   });
 }
 
