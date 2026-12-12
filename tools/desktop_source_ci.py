@@ -7,10 +7,12 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import zipfile
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 SCIENTIFIC_PROFILES = ('organization-baseline-v1', 'scientific-qualification-v1')
@@ -32,7 +34,10 @@ def _scientific_json(raw):
         return result
     def nonfinite(_value):
         raise ValueError('Scientific coverage: nonfinite JSON number')
-    return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+    try:
+        return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+    except RecursionError as error:
+        raise ValueError("Scientific coverage: JSON nesting exceeds decoder limit") from error
 
 
 def _scientific_keys(value, names):
@@ -48,6 +53,94 @@ def _scientific_hash(value, length=64):
 def _scientific_uuid(value):
     return isinstance(value, str) and re.fullmatch('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', value)
 
+
+
+def _scientific_process_session(session, shutdown, root):
+    """Cross-check retained ownership and Quit witnesses without probing processes."""
+    _scientific_require(isinstance(session, dict), 'process session must be an object')
+    records, launcher = session.get('records'), session.get('launcher')
+    _scientific_require(isinstance(records, list) and records and isinstance(launcher, dict),
+                        'process ownership records and launcher required')
+    positive_int = lambda value: type(value) is int and value > 0
+    timestamp = lambda value: type(value) in (int, float) and 0 < value < 1e12
+    canonical = lambda value: isinstance(value, str) and Path(value).is_absolute() and os.path.normpath(value) == value
+    home = root + '/home'
+    identities, ports, listeners, sockets = set(), set(), set(), set()
+    helpers = {'front-door-generation-protocol': '/usr/libexec/PlistBuddy',
+               'read-dock-references': '/usr/bin/defaults', 'read-generation-processes': '/bin/ps'}
+    def port_list(values):
+        _scientific_require(isinstance(values, list) and all(positive_int(v) and v < 65536 for v in values)
+                            and len(set(values)) == len(values), 'invalid owned ports')
+        return set(values)
+    def listener_list(values):
+        _scientific_require(isinstance(values, list), 'invalid owned listeners')
+        result = set()
+        for value in values:
+            _scientific_keys(value, ('host', 'port'))
+            _scientific_require(value['host'] in ('127.0.0.1', '::1')
+                                and positive_int(value['port']) and value['port'] < 65536, 'invalid owned listener')
+            result.add((value['host'], value['port']))
+        return result
+    for row in records:
+        _scientific_require(isinstance(row, dict) and positive_int(row.get('pid')) and positive_int(row.get('ppid'))
+                            and timestamp(row.get('created')) and canonical(row.get('executable')), 'invalid owned process identity')
+        identity = (row['pid'], row['created'])
+        _scientific_require(identity not in identities, 'duplicate owned process identity')
+        identities.add(identity)
+        isolation = row.get('isolation')
+        _scientific_require(isinstance(isolation, dict) and isolation.get('HOME') == home
+                            and isolation.get('RIEKE_PREFERENCES_DIR', home + '/.rieke-os') in (None, home + '/.rieke-os'),
+                            'owned child isolation differs')
+        if 'maintenance_operation' in row:
+            _scientific_require(helpers.get(row['maintenance_operation']) == row['executable'], 'unreviewed maintenance process')
+        else:
+            _scientific_require(row['executable'].startswith(home + '/') and '/Disco.app/Contents/' in row['executable'],
+                                'owned executable escaped fixture bundle')
+        row_ports, row_listeners = port_list(row.get('ports')), listener_list(row.get('listeners'))
+        _scientific_require({p for _, p in row_listeners} == row_ports, 'owned port/listener records differ')
+        ports.update(row_ports); listeners.update(row_listeners)
+        _scientific_require(isinstance(row.get('sockets'), list) and all(canonical(v) for v in row['sockets']), 'invalid owned sockets')
+        sockets.update(row['sockets'])
+    _scientific_require(positive_int(launcher.get('pid')) and timestamp(launcher.get('anchored_created'))
+                        and (launcher['pid'], launcher['anchored_created']) in identities, 'launcher ownership identity differs')
+    anchor = next(row for row in records if (row['pid'], row['created']) == (launcher['pid'], launcher['anchored_created']))
+    _scientific_require(anchor['executable'].endswith('/Disco.app/Contents/MacOS/Disco'), 'launcher executable differs')
+    bundle = anchor['executable'][:-len('/Contents/MacOS/Disco')]
+    _scientific_require(all('maintenance_operation' in row or row['executable'].startswith(bundle + '/') for row in records),
+                        'owned process bundles differ')
+    exit_value = launcher.get('exit')
+    _scientific_require(type(session.get('exit_code')) is int and session['exit_code'] == 0
+                        and isinstance(exit_value, dict) and type(exit_value.get('code')) is int and exit_value['code'] == 0
+                        and 'signal' in exit_value and exit_value['signal'] is None and launcher.get('errors') == []
+                        and all(launcher.get(key) is True for key in ('quit_requested', 'quit_delivered', 'main_attached', 'renderer_attached')),
+                        'ordinary launcher Quit failed or incomplete')
+    endpoints = launcher.get('endpoint_hashes')
+    _scientific_keys(endpoints, ('node', 'renderer'))
+    endpoint_listeners = set()
+    for value in endpoints.values():
+        _scientific_keys(value, ('sha256', 'host', 'port'))
+        _scientific_hash(value['sha256'])
+        endpoint_listeners.update(listener_list([{'host': value['host'], 'port': value['port']}]))
+    _scientific_require(len({p for _, p in endpoint_listeners}) == 2, 'launcher endpoints must be distinct')
+    provisional = launcher.get('provisional_quit_transport_errors')
+    observations = launcher.get('socket_error_observations')
+    _scientific_require(isinstance(provisional, list) and len(provisional) <= 20
+                        and isinstance(observations, list) and len(observations) <= 20, 'missing bounded transport observations')
+    for value in provisional:
+        _scientific_keys(value, ('channel', 'message', 'phase'))
+        _scientific_require(value['channel'] in ('node', 'renderer') and value['phase'] in ('requested', 'delivered')
+                            and value['message'] == 'Owned socket transport failed', 'unexpected Quit transport error')
+    for value in observations:
+        _scientific_keys(value, ('channel', 'phase', 'controller_close_requested'))
+        _scientific_require(value['channel'] in ('node', 'renderer') and value['phase'] in ('requested', 'delivered')
+                            and type(value['controller_close_requested']) is bool, 'unexpected socket failure before Quit')
+    shutdown_ports, shutdown_listeners = port_list(shutdown.get('ports')), listener_list(shutdown.get('listeners'))
+    _scientific_require(type(shutdown.get('recorded_processes')) is int and shutdown['recorded_processes'] == len(records)
+                        and ports <= shutdown_ports and listeners | endpoint_listeners <= shutdown_listeners
+                        and shutdown_ports == {p for _, p in shutdown_listeners}
+                        and type(shutdown.get('sockets_removed')) is int and shutdown['sockets_removed'] >= len(sockets)
+                        and shutdown.get('quit_transport_errors') == provisional,
+                        'shutdown ownership witnesses differ')
 
 def scientific_references(expected):
     """Enumerate only the caller's explicit, hash-bound local evidence inputs."""
@@ -195,7 +288,8 @@ def validate_scientific_coverage(manifest_raw, expected, artifacts, *, validator
         roots.add(root); projects.add(project)
         process_sessions = receipt.get('process_sessions')
         _scientific_require(isinstance(process_sessions, list) and len(process_sessions) == 2, 'two exited process sessions required')
-        for session in process_sessions:
+        for session, quit_name in zip(process_sessions, ('first-quit', 'final-quit')):
+            _scientific_process_session(session, evidence[quit_name], root)
             identity = session.get('session_id')
             _scientific_require(_scientific_uuid(identity)
                                 and identity not in sessions and type(session.get('exit_code')) is int and session.get('exit_code') == 0
@@ -220,7 +314,26 @@ def validate_scientific_coverage(manifest_raw, expected, artifacts, *, validator
                             'import identity or membership differs')
         _scientific_require(evidence['tree-selection'].get('exact_ids') == oracle['selection_ids']
                             and evidence['group-save'].get('exact_targets') == oracle['tag_ids'], 'selection or group membership differs')
+        tree, group = evidence['tree-selection'], evidence['group-save']
+        _scientific_require(tree.get('first_page_selected') == oracle['selection_ids'][:1]
+                            and tree.get('second_page_selected') == oracle['selection_ids'][1:]
+                            and isinstance(tree.get('branch_revision'), str) and tree['branch_revision']
+                            and tree.get('off_page_rows_not_assumed_present') is True, 'paged tree selection evidence differs')
+        _scientific_require(group.get('opaque_group_save_observed') is True and group.get('actual_tree_editor') is True
+                            and _scientific_uuid(group.get('operation_uuid')) and _scientific_uuid(group.get('profile_uuid'))
+                            and isinstance(group.get('tag'), str) and group['tag']
+                            and group.get('negative_control') == oracle['epochs'][0]['uuid'], 'actual group editor evidence differs')
         trace = evidence['trace']; epoch = oracle['epochs'][60]
+        observed = trace.get('observed_renderer_trace')
+        _scientific_require(isinstance(observed, dict) and type(observed.get('request_id')) is int and observed['request_id'] > 0
+                            and isinstance(observed.get('url'), str), 'renderer trace request is missing')
+        url = urlsplit(observed['url'])
+        owned_listeners = {(row['host'], row['port']) for row in evidence['first-quit']['listeners']}
+        _scientific_require(url.scheme == 'http' and (url.hostname, url.port) in owned_listeners
+                            and url.username is None and url.password is None and not url.fragment
+                            and url.path == '/api/epochs/' + epoch['uuid'] + '/trace'
+                            and trace.get('supplemental_raw_window') == {'start': 17, 'count': 127},
+                            'renderer trace endpoint or raw sample window differs')
         _scientific_require(trace.get('epoch_uuid') == epoch['uuid'] and trace.get('rendered_canvas') is True
                             and trace.get('analytic_exact') is True
                             and trace.get('observed_renderer_trace', {}).get('session_id') == process_sessions[0]['session_id']
@@ -264,10 +377,26 @@ def read_scientific_coverage(manifest_path, expected_path, *, validator_sha256, 
     """Read bounded retained evidence; never follow its native project pointers."""
     def read(path):
         path = Path(path).absolute()
-        _scientific_require(path.resolve(strict=True) == path and not path.is_symlink() and path.is_file(),
-                            'evidence must be canonical regular files')
-        with path.open('rb') as stream:
-            raw = stream.read(SCIENTIFIC_ARTIFACT_LIMIT + 1)
+        _scientific_require(os.path.normpath(path) == str(path), 'evidence must be canonical regular files')
+        # Bind every path component to a descriptor: checking resolve()/is_file()
+        # before opening leaves both the leaf and its ancestors replaceable.
+        descriptor = None
+        try:
+            descriptor = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            for component in path.parts[1:-1]:
+                child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+                os.close(descriptor); descriptor = child
+            child = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+            os.close(descriptor); descriptor = child
+            _scientific_require(stat.S_ISREG(os.fstat(descriptor).st_mode), 'evidence must be canonical regular files')
+            with os.fdopen(descriptor, 'rb') as stream:
+                descriptor = None
+                raw = stream.read(SCIENTIFIC_ARTIFACT_LIMIT + 1)
+        except OSError as error:
+            raise ValueError('Scientific coverage: evidence must be canonical regular files') from error
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
         _scientific_require(0 < len(raw) <= SCIENTIFIC_ARTIFACT_LIMIT, 'empty or oversized evidence artifact')
         return raw
     expected_path = Path(expected_path).absolute()

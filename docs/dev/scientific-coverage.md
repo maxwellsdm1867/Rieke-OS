@@ -10,7 +10,12 @@ Its `organization-baseline-v1` profile requires two complete 16-step organizatio
 runs against the same externally specified candidate, harness, bundle and fixture.
 The runs must have distinct fixture roots, projects and process sessions, exact
 trace/selection/group/export witnesses, independent readbacks, ordinary shutdown
-and unchanged resources. Neither one receipt supplied twice nor an isolated
+and unchanged resources. Process records must contain real ownership field shapes;
+launcher PID/creation identity, successful delivered Quit, endpoint listeners,
+transport observations and shutdown records must agree. Tree page selections,
+the actual group editor save and the rendered trace/raw sample window are checked
+explicitly. These are retained-witness checks, not live ownership probes.
+Neither one receipt supplied twice nor an isolated
 successful step can satisfy the profile.
 
 `scientific-qualification-v1` additionally reports four blocked scenarios: JSON
@@ -25,7 +30,10 @@ the full profile. These checks preserve the existing scientific expectations.
 Use a clean committed validator checkout and an externally reviewed expectation
 file, outside that checkout. Preserve original evidence bytes. All artifact paths
 are unique canonical relative paths below the expectation file's directory;
-symlinks and `..` paths are refused. Copy retained artifacts into that evidence
+symlinks and `..` paths are refused. Reads bind each directory and file to an
+opened descriptor, refuse symlink replacement, and reject nonregular files
+without waiting for a FIFO writer. Excessive JSON nesting produces a failed
+validation receipt. Copy retained artifacts into that evidence
 directory when necessary; the validator never follows project/H5 pointers found
 inside a receipt or export. Each artifact is bounded to 16 MiB, with a 32 MiB
 total bound. The current candidate runtime manifest is approximately 9 MB.

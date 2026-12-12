@@ -57,6 +57,8 @@ class UnexecutedReceipts:
         for index in (1, 2):
             project, library = str(uuid.UUID(int=200 + index)), str(uuid.UUID(int=300 + index))
             session_ids = [str(uuid.UUID(int=400 + index * 2 + n)) for n in (0, 1)]
+            fixture_root = f'/unexecuted-unit-run-{index}'
+            process_sessions = [self.session(value, fixture_root, index * 10 + n) for n, value in enumerate(session_ids)]
             gate = {'format': 'disco-organization-execution-gate', 'version': 2,
                 'status': 'passed', 'parent_review': 'approved',
                 **{key: self.expected[key] for key in ('candidate_commit', 'harness_commit', 'bundle_inventory_sha256')},
@@ -78,30 +80,58 @@ class UnexecutedReceipts:
             evidence = {name: {} for name in policy['organization']['steps']}
             evidence.update(preflight=dict.fromkeys(('source_clean', 'source_package_fixture_bound', 'prerequisite_evidence_verified'), True),
                 clone=dict.fromkeys(('fresh_owned_home', 'clone_inventory_equal', 'managed_generation_prepared'), True),
-                launch={'session_id': session_ids[0]}, project={'project_uuid': project},
+                launch={'session_id': session_ids[0]}, project={'project_uuid': project, 'project_path': fixture_root + '/home/projects/synthetic-project'},
                 **{'import': {'source_sha256': fixture['h5_sha256'], 'epochs': 63, 'managed_library_uuid': library},
-                   'tree-selection': {'exact_ids': oracle['selection_ids']}, 'group-save': {'exact_targets': oracle['tag_ids']}})
+                   'tree-selection': {'exact_ids': oracle['selection_ids'], 'first_page_selected': oracle['selection_ids'][:1],
+                       'second_page_selected': oracle['selection_ids'][1:], 'branch_revision': 'unit-revision', 'off_page_rows_not_assumed_present': True},
+                   'group-save': {'exact_targets': oracle['tag_ids'], 'profile_uuid': str(uuid.UUID(int=500 + index)),
+                       'operation_uuid': str(uuid.UUID(int=600 + index)), 'tag': 'organization-unit',
+                       'negative_control': oracle['epochs'][0]['uuid'], 'opaque_group_save_observed': True, 'actual_tree_editor': True}})
             evidence['trace'] = {'epoch_uuid': oracle['epochs'][60]['uuid'], 'rendered_canvas': True, 'analytic_exact': True,
-                'observed_renderer_trace': {'session_id': session_ids[0]},
+                'observed_renderer_trace': {'session_id': session_ids[0], 'request_id': 3,
+                    'url': f"http://127.0.0.1:{process_sessions[0]['records'][1]['ports'][0]}/api/epochs/{oracle['epochs'][60]['uuid']}/trace"},
+                'supplemental_raw_window': {'start': 17, 'count': 127},
                 'actual_cursor_readout': {'sample': 17, 'time_seconds': .0017, 'value': 60 + 17 / 256, 'units': 'pA'}}
             evidence['export'] = {'formats': {name: {'sha256': run[key]['sha256'], 'epoch_count': 63,
                 'automatic_download': True} for name, key in (('wheeler-sqlite', 'sqlite'), ('matlab-mat', 'mat'))}}
             for name in ('readback', 'reopened-readback'):
                 evidence[name] = copy.deepcopy(readback)
-            for name in ('first-quit', 'final-quit'):
-                evidence[name] = {'exit_code': 0, **dict.fromkeys(('pid_creation_time_verified',
+            for number, name in enumerate(('first-quit', 'final-quit')):
+                owned = process_sessions[number]
+                evidence[name] = {'recorded_processes': len(owned['records']),
+                    'ports': [port for row in owned['records'] for port in row['ports']],
+                    'listeners': [item for row in owned['records'] for item in row['listeners']],
+                    'sockets_removed': 0, 'quit_transport_errors': [], 'exit_code': 0, **dict.fromkeys(('pid_creation_time_verified',
                     'actual_child_preferences_verified', 'runtime_admission_retired', 'root_service_record_removed'), True)}
             evidence['reopen'] = dict.fromkeys(('same_project_uuid', 'new_session', 'tags_and_exports_persisted', 'trace_exact'), True)
             evidence['immutability'] = {'bundle_and_sources_unchanged': True}
             receipt = {'format': 'disco-organization-acceptance', 'version': 1, 'status': 'passed', 'failures': [],
                 'unexecuted_unit_fixture': True, 'execution_gate_version': 2, 'gate_sha256': run['gate']['sha256'],
                 **{key: gate[key] for key in ('candidate_commit', 'harness_commit', 'bundle_inventory_sha256', 'fixture_receipt_sha256')},
-                'fixture_root': f'/unexecuted-unit-run-{index}',
+                'fixture_root': fixture_root,
                 'checks': [{'name': name, 'status': 'passed', 'evidence': evidence[name]} for name in policy['organization']['steps']],
-                'process_sessions': [{'session_id': value, 'exit_code': 0, 'records': [{'unit_fixture': True}],
-                                      'launcher': {'errors': []}} for value in session_ids]}
+                'process_sessions': process_sessions}
             run['receipt'] = self.bind(f'run-{index}/receipt.json', receipt)
             self.expected['runs'].append(run)
+
+    @staticmethod
+    def session(identity, root, serial):
+        home = root + '/home';bundle = home + '/Applications/Disco.app'
+        pid, created, port = 10000 + serial * 10, 1000.25 + serial, 50000 + serial * 10
+        isolation = {'HOME': home, 'RIEKE_PREFERENCES_DIR': home + '/.rieke-os'}
+        def row(number, parent, timestamp, executable, ports):
+            return {'pid': number, 'ppid': parent, 'created': timestamp, 'executable': executable,
+                'isolation': dict(isolation), 'ports': ports,
+                'listeners': [{'host': '127.0.0.1', 'port': value} for value in ports], 'sockets': []}
+        return {'session_id': identity, 'exit_code': 0,
+            'records': [row(pid, 42, created, bundle + '/Contents/MacOS/Disco', [port, port + 1]),
+                        row(pid + 1, pid, created + .01, bundle + '/Contents/Resources/runtime/python/bin/python3.11', [port + 2])],
+            'launcher': {'pid': pid, 'anchored_created': created, 'errors': [],
+                'quit_requested': True, 'quit_delivered': True, 'exit': {'code': 0, 'signal': None},
+                'endpoint_hashes': {name: {'sha256': 'd' * 64, 'host': '127.0.0.1', 'port': port + n}
+                                    for n, name in enumerate(('node', 'renderer'))},
+                'socket_error_observations': [], 'provisional_quit_transport_errors': [],
+                'main_attached': True, 'renderer_attached': True}}
 
     def bind(self, name, value):
         raw = value if isinstance(value, bytes) else json.dumps(value, sort_keys=True).encode()
@@ -258,6 +288,60 @@ class ScientificCoverageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'canonical relative'):fixture.validate()
 
 
+class ScientificCoverageReviewControls(unittest.TestCase):
+    def test_malformed_ownership_records_and_false_launcher_shutdown_are_rejected(self):
+        mutations = [lambda r, value=value: r['process_sessions'][0].update(records=value)
+                     for value in ('not process records', [None], [{}])]
+        mutations += [
+            lambda r: r['process_sessions'][0]['records'][0].update(pid=True),
+            lambda r: r['process_sessions'][0]['records'][0].update(created=-1),
+            lambda r: r['process_sessions'][0]['records'][0]['isolation'].update(HOME='/outside'),
+            lambda r: r['process_sessions'][0]['launcher'].update(pid=999999),
+            lambda r: r['process_sessions'][0]['launcher'].update(anchored_created=1),
+            lambda r: r['process_sessions'][0]['launcher'].update(exit={'code': None, 'signal': 'SIGKILL'}),
+            lambda r: r['process_sessions'][0]['launcher'].update(quit_requested=False),
+            lambda r: r['process_sessions'][0]['launcher'].update(quit_delivered=False),
+            lambda r: r['process_sessions'][0]['launcher'].update(socket_error_observations=[
+                {'channel': 'node', 'phase': 'work', 'controller_close_requested': True}]),
+            lambda r: next(row for row in r['checks'] if row['name'] == 'first-quit')['evidence'].update(recorded_processes=99),
+        ]
+        for mutate in mutations:
+            fixture = UnexecutedReceipts();fixture.change_receipt(mutate)
+            with self.subTest(mutate=mutate), self.assertRaises(ValueError):fixture.validate()
+
+    def test_actual_tree_group_and_trace_witnesses_cannot_be_missing_or_failed(self):
+        variants = [('tree-selection', 'first_page_selected', []), ('tree-selection', 'second_page_selected', []),
+            ('tree-selection', 'off_page_rows_not_assumed_present', False), ('tree-selection', 'branch_revision', ''),
+            ('group-save', 'opaque_group_save_observed', False), ('group-save', 'actual_tree_editor', False),
+            ('group-save', 'operation_uuid', ''), ('group-save', 'profile_uuid', ''), ('group-save', 'tag', ''),
+            ('group-save', 'negative_control', 'wrong'), ('trace', 'supplemental_raw_window', {'start': 0, 'count': 0}),
+            ('trace', 'observed_renderer_trace', {'session_id': str(uuid.UUID(int=420)), 'request_id': 0, 'url': 'https://outside/trace'})]
+        for step, key, value in variants:
+            fixture = UnexecutedReceipts()
+            fixture.change_receipt(lambda r: next(row for row in r['checks'] if row['name'] == step)['evidence'].update({key: value}))
+            with self.subTest(step=step, key=key), self.assertRaises(ValueError):fixture.validate()
+
+    def test_requested_quit_transport_observations_remain_valid(self):
+        fixture = UnexecutedReceipts()
+        def mutate(receipt):
+            launcher = receipt['process_sessions'][0]['launcher']
+            provisional = [{'channel': 'renderer', 'message': 'Owned socket transport failed', 'phase': 'requested'}]
+            launcher['provisional_quit_transport_errors'] = provisional
+            launcher['socket_error_observations'] = [
+                {'channel': 'renderer', 'phase': 'requested', 'controller_close_requested': False},
+                {'channel': 'node', 'phase': 'delivered', 'controller_close_requested': True}]
+            shutdown = next(row['evidence'] for row in receipt['checks'] if row['name'] == 'first-quit')
+            shutdown['quit_transport_errors'] = copy.deepcopy(provisional)
+        fixture.change_receipt(mutate)
+        self.assertEqual(fixture.validate()['status'], 'passed')
+        fixture.change_receipt(lambda receipt: next(row['evidence'] for row in receipt['checks']
+            if row['name'] == 'first-quit').update(quit_transport_errors=[]))
+        with self.assertRaisesRegex(ValueError, 'shutdown ownership'):fixture.validate()
+
+    def test_nesting_error_is_normalized_to_a_validation_failure(self):
+        with self.assertRaises(ValueError):coverage._scientific_json(b'[' * 2048 + b'0' + b']' * 2048)
+
+
 class ScientificCoverageCLITests(unittest.TestCase):
     def setUp(self):
         self.temp = Path(tempfile.mkdtemp(prefix='disco-scientific-coverage-unit-')).resolve()
@@ -325,6 +409,78 @@ class ScientificCoverageCLITests(unittest.TestCase):
         (self.root / 'untracked-change').write_text('dirty')
         value, output = self.cli(code=1);self.assertIn('must be clean', value['error'])
         self.assertFalse(output.exists())
+
+    def test_huge_process_timestamp_is_retained_as_a_failed_receipt(self):
+        self.fixture.change_receipt(lambda receipt: receipt['process_sessions'][0]['records'][0].update(created=10**400))
+        self.save()
+        value, output = self.cli(code=1)
+        self.assertEqual(value['status'], 'failed')
+        self.assertIn('invalid owned process identity', value['error'])
+        self.assertTrue((output / 'receipt.json').exists())
+
+    def test_cyclic_expectation_link_is_retained_as_a_failed_receipt(self):
+        self.expected.unlink();self.expected.symlink_to(self.expected.name)
+        value, output = self.cli(code=1)
+        self.assertIn('canonical regular files', value['error'])
+        self.assertTrue((output / 'receipt.json').exists())
+
+    def test_deep_json_is_retained_as_a_failed_receipt(self):
+        self.expected.write_bytes(b'[' * 2048 + b'0' + b']' * 2048)
+        value, output = self.cli(code=1)
+        self.assertEqual(value['status'], 'failed');self.assertTrue((output / 'receipt.json').exists())
+        self.assertIn('nesting', value['error'])
+
+    def test_committed_expectation_inside_validator_checkout_is_refused(self):
+        inside = self.root / 'retained'
+        shutil.copytree(self.evidence, inside);self.expected = inside / 'expected.json'
+        self.git('add', '-A');self.git('commit', '-qm', 'Unexecuted internal expectation')
+        value, output = self.cli(code=1)
+        self.assertIn('outside the validator checkout', value['error'])
+        self.assertTrue((output / 'receipt.json').exists())
+
+    def test_fifo_evidence_fails_without_waiting_for_a_writer(self):
+        source = self.evidence / self.fixture.expected['source_h5']['path']
+        source.unlink();os.mkfifo(source)
+        value, output = self.cli(code=1)
+        self.assertIn('canonical regular files', value['error'])
+        self.assertTrue((output / 'receipt.json').exists())
+
+    def reader_replacement(self, ancestor):
+        self.save()
+        source = self.evidence / self.fixture.expected['source_h5']['path']
+        outside = self.temp / ('outside-directory' if ancestor else 'outside-file')
+        if ancestor:shutil.copytree(source.parent, outside)
+        else:outside.write_bytes(source.read_bytes())
+        original_path_open, original_os_open = Path.open, os.open
+        swapped = False
+        def swap():
+            nonlocal swapped
+            if swapped:return
+            swapped = True
+            if ancestor:
+                source.parent.rename(source.parent.with_name('original-fixture'))
+                source.parent.symlink_to(outside, target_is_directory=True)
+            else:source.unlink();source.symlink_to(outside)
+        def path_open(path, *args, **kwargs):
+            if path == source:swap()
+            return original_path_open(path, *args, **kwargs)
+        def descriptor_open(name, flags, *args, **kwargs):
+            if (ancestor and name == 'fixture') or (not ancestor and name == source.name):swap()
+            return original_os_open(name, flags, *args, **kwargs)
+        with patch.object(Path, 'open', path_open), patch.object(os, 'open', descriptor_open):
+            with self.assertRaises(ValueError):
+                coverage.read_scientific_coverage(self.root / 'desktop/scientific-scenarios.json', self.expected,
+                    validator_sha256=digest((self.root / 'tools/desktop_source_ci.py').read_bytes()), profile='organization-baseline-v1')
+        self.assertTrue(swapped)
+        if ancestor:
+            source.parent.unlink();source.parent.with_name('original-fixture').rename(source.parent);shutil.rmtree(outside)
+        else:source.unlink();outside.unlink()
+
+    def test_reader_refuses_leaf_replacement_before_open(self):
+        self.reader_replacement(False)
+
+    def test_reader_refuses_ancestor_replacement_before_open(self):
+        self.reader_replacement(True)
 
     def test_cli_failure_does_not_call_the_source_process_executor(self):
         with patch.object(verify, 'ROOT', self.root), patch.object(verify, 'execute') as execute:

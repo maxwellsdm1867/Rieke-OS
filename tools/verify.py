@@ -496,6 +496,8 @@ def scientific(root, profile, expected, output):
     policy_hashes = {str(path.relative_to(root)): sha(path) for path in (manifest, validator, Path(__file__))}
     output = exclusive_output(root, output)
     try:
+        if Path(os.path.abspath(expected)).is_relative_to(root):
+            raise ValueError('Scientific expectation must be outside the validator checkout')
         result = desktop_source_ci.read_scientific_coverage(manifest, expected,
             validator_sha256=policy_hashes['tools/desktop_source_ci.py'], profile=profile)
     except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as error:
