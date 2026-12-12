@@ -33,15 +33,31 @@ function acceptance({filesystem,clock=Date,timer=setTimeout}={}) {
   return value;
 }
 function observedPage() {const page=new EventEmitter();page.setDefaultTimeout=()=>{};return page;}
-function importedReviewFixture({late=false,missing=false,wrongHeading=false,duplicates=false}={}) {
+async function importedReviewFixture(t,{late=false,missing=false,wrongHeading=false,duplicates=false}={}) {
   const bytes=Buffer.from('owned-unit-h5'),digest=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
-  const a=acceptance({filesystem:{realpath:async value=>value,readFile:async()=>bytes}}),calls=[];
+  // Real owned files exercise the assembled managed-library admission before the modal.
+  // Bytes are inert unit fixtures; no H5 parser or database is used.
+  const root=await fs.promises.realpath(await fs.promises.mkdtemp(path.join(require('node:os').tmpdir(),'disco-import-review-')));
+  t.after(()=>fs.promises.rm(root,{recursive:true,force:true}));
+  const projects=path.join(root,'projects'),projectPath=path.join(projects,'synthetic-project');
+  const library=path.join(projects,'recordings'),directory=path.join(library,digest),source=path.join(directory,'synthetic.h5');
+  const project='11111111-2222-4333-8444-555555555555',libraryUuid='66666666-7777-4888-9999-aaaaaaaaaaaa';
+  await fs.promises.mkdir(projectPath,{recursive:true});await fs.promises.mkdir(directory,{recursive:true});
+  const input=path.join(root,'synthetic.h5');await fs.promises.writeFile(input,bytes);await fs.promises.writeFile(source,bytes);
+  const json=(filename,value)=>fs.promises.writeFile(filename,JSON.stringify(value));
+  await json(path.join(projectPath,'project.json'),{format:'recording-project',version:1,project_uuid:project});
+  await json(path.join(library,'.disco-library.json'),{format:'disco-recording-library',version:1,library_uuid:libraryUuid});
+  await json(path.join(projects,'.disco-recordings.json'),{format:'disco-managed-recordings',version:2,recordings:{[digest]:{
+    path:`recordings/${digest}/synthetic.h5`,owner_kind:'library',owner_library_uuid:libraryUuid,
+    consumers:[{project_uuid:project,project_directory:'synthetic-project'}],
+  }}});
+  const a=acceptance(),calls=[];
   const local=value=>a.fixtureJSON.parse(JSON.stringify(value));
-  a.projectPath='/owned/project';a.input='/owned/input.h5';a.fixtureReceipt={h5_sha256:digest};
+  Object.assign(a,{project,projects,projectPath,input,fixtureReceipt:{h5_sha256:digest}});
   a.oracle=local({animal_uuid:'animal',experiment_uuid:'experiment',root_label:'Root',root_properties:{origin:'unit'}});
   a.assertActive=()=>{};a.poll=async fn=>fn();a.screenshot=async name=>calls.push(name);
   const documents={
-    '/api/jobs':{jobs:[{status:'complete',warnings:[],source_sha256:digest,recording_storage:{verified:true,path:'/owned/project/managed.h5'}}]},
+    '/api/jobs':{jobs:[{status:'complete',warnings:[],source_sha256:digest,recording_storage:{kind:'managed_library',verified:true,path:source,library_path:library,sha256:digest}}]},
     '/api/overview':{sources:[{experiment_uuid:'experiment',source_sha256:digest,metadata:{uuid:'experiment',label:'Root',properties:{origin:'unit'}}}],
       counts:{epochs:63,cells:2},protocols:[{protocol_uuid:'protocol'}]},
   };
@@ -69,13 +85,14 @@ function importedReviewFixture({late=false,missing=false,wrongHeading=false,dupl
     }};
   return {a,calls};
 }
-for(const late of [false,true])test('import completes through its '+(late?'late auto-opened':'already visible')+' native review dialog',async()=>{
-  const {a,calls}=importedReviewFixture({late});const result=await a.importRecording();
+for(const late of [false,true])test('import completes through its '+(late?'late auto-opened':'already visible')+' native review dialog',async t=>{
+  const {a,calls}=await importedReviewFixture(t,{late});const result=await a.importRecording();
   assert.equal(result.epochs,63);assert.equal(a.protocol,'protocol');
+  assert.equal(result.managed_library_uuid,'66666666-7777-4888-9999-aaaaaaaaaaaa');
   assert.deepEqual(calls,['Data stores','Import H5s','Browse H5 files','file','review-visible',...(late?['auto-open']:[]),'review-heading','import-complete','done','review-hidden']);
 });
-for(const fault of ['missing','wrongHeading','duplicates'])test('import review refuses '+fault+' dialog evidence without a background click',async()=>{
-  const {a,calls}=importedReviewFixture({[fault]:true});
+for(const fault of ['missing','wrongHeading','duplicates'])test('import review refuses '+fault+' dialog evidence without a background click',async t=>{
+  const {a,calls}=await importedReviewFixture(t,{[fault]:true});
   const expected={missing:/Review dialog unavailable/,wrongHeading:/Unexpected dialog heading/,duplicates:/2 !== 1/};
   await assert.rejects(a.importRecording(),expected[fault]);
   assert.ok(!calls.includes('done'));assert.ok(!calls.includes('import-complete'));
