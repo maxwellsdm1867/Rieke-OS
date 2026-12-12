@@ -98,6 +98,13 @@ instructions to execute benchmarks or native attachments now.
 
 ## Unified verification and saved plans
 
+Before frontend source verification, run `npm ci --prefix workspace-app` and
+`npm ci --prefix tools/epoch-types --ignore-scripts` at the repository root.
+`verify.py doctor` checks that the local compiler file is present at its canonical
+path. The [epoch source test](../workspace-app/src/epoch-browser/AGENTS.md#checked-source-variants)
+checks the compiler pin, package integrity declaration and loaded entry bytes.
+The compiler remains outside the application and benchmark dependency trees.
+
 `verify.py plan --base <ancestor> --profile pr` describes the existing architecture,
 integration and release selectors, source/tree identities, policy hashes, command
 descriptions and pending requirements. Its `disco-verification` version-1 output

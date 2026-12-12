@@ -363,7 +363,11 @@ Mounted examples: `bulkSelectionControls.test.js`, `inspectorCurationLifecycle.t
 
 ## Checked source variants
 
-Run `npm run typecheck:epoch-source` from `workspace-app` after `npm ci`.
+From `workspace-app`, run `npm ci`, then
+`npm ci --prefix ../tools/epoch-types --ignore-scripts`, then
+`npm run typecheck:epoch-source`. The separate source-only compiler lock keeps
+the measured frontend dependencies unchanged. The driver refuses a missing
+compiler, a different resolved path, an unexpected file hash or a version mismatch.
 The ordinary frontend suite also discovers this Node test. A strict TypeScript
 5.9.3 program checks the implementations of `epochBrowserSource.js`,
 `frozenReadContext.js`, `curationReceipts.js` and `../annotations/annotationReceipts.js`.

@@ -139,6 +139,8 @@ jobs:
         working-directory: workspace-app
       - name: Validate adopted architecture boundaries
         run: python3 -B tools/architecture_guard.py check
+      - name: Prepare isolated source checker
+        run: npm ci --prefix tools/epoch-types --ignore-scripts
       - run: npm test && npm run build
         working-directory: workspace-app
       - run: npm ci && npm test

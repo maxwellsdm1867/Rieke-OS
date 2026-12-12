@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {createRequire} from 'node:module';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {readFileSync, realpathSync, readdirSync} from 'node:fs';
 import {dirname, join} from 'node:path';
@@ -6,6 +8,8 @@ import {fileURLToPath} from 'node:url';
 
 const app=fileURLToPath(new URL('../../',import.meta.url));
 const fixtures=join(app,'type-fixtures');
+const tools=join(app,'../tools/epoch-types');
+const compilerLib=join(tools,'node_modules/typescript/lib');
 const json=file=>JSON.parse(readFileSync(file,'utf8'));
 const implementations=[
   'src/epoch-browser/epochBrowserSource.js',
@@ -20,22 +24,28 @@ const invalid={
   'predicate-context':2345, 'invalid-json':2322,
 };
 
-async function compiler(){
-  const version='5.9.3',lock=json(join(app,'package-lock.json')).packages;
-  assert.equal(json(join(app,'package.json')).devDependencies.typescript,version);
+function compiler(){
+  // Source tests must not change either benchmarked dependency tree.
+  const manifest=join(tools,'package.json');
+  const version='5.9.3',lock=json(join(tools,'package-lock.json')).packages;
+  assert.equal(json(manifest).devDependencies.typescript,version);
+  assert.deepEqual(Object.keys(lock).sort(),['','node_modules/typescript']);
   assert.equal(lock[''].devDependencies.typescript,version);
   assert.equal(lock['node_modules/typescript'].version,version);
   assert.equal(lock['node_modules/typescript'].integrity,
     'sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==');
-  const expected=join(app,'node_modules/typescript/lib/typescript.js');
-  assert.equal(realpathSync(fileURLToPath(import.meta.resolve('typescript'))),expected);
-  const {default:ts}=await import('typescript');
+  const load=createRequire(manifest),expected=join(compilerLib,'typescript.js');
+  assert.equal(realpathSync(expected),expected);
+  assert.equal(load.resolve('typescript'),expected);
+  assert.equal(createHash('sha256').update(readFileSync(expected)).digest('hex'),
+    '3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675');
+  const ts=load(expected);
   assert.equal(ts.version,version);
   return ts;
 }
 
-test('strict checkJs covers epoch request implementations and refuses mixed authority',async t=>{
-  const ts=await compiler();
+test('strict checkJs covers epoch request implementations and refuses mixed authority',t=>{
+  const ts=compiler();
   const config=json(join(fixtures,'epoch-source.json'));
   assert.deepEqual(Object.keys(config).sort(),['compilerOptions','files']);
   assert.deepEqual(Object.keys(config.compilerOptions).sort(),[
@@ -69,7 +79,7 @@ test('strict checkJs covers epoch request implementations and refuses mixed auth
     const project=[];
     for(const file of program.getSourceFiles()){
       if(program.isSourceFileDefaultLibrary(file)){
-        assert.equal(dirname(file.fileName),join(app,'node_modules/typescript/lib'));
+        assert.equal(dirname(file.fileName),compilerLib);
       }else{
         assert.equal(realpathSync(file.fileName),file.fileName);
         assert.doesNotMatch(file.text,/@ts-(no(check)?|ignore|expect-error)/);

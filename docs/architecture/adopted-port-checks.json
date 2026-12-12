@@ -452,6 +452,8 @@
         "workspace-app/src/annotations/annotationReceipts.js",
         "workspace-app/src/epoch-browser/epochBrowserTypes.test.js",
         "workspace-app/type-fixtures/**",
+        "tools/epoch-types/package.json",
+        "tools/epoch-types/package-lock.json",
         "workspace-app/package.json",
         "workspace-app/package-lock.json",
         "workspace-app/runTests.mjs"

@@ -1,0 +1,7 @@
+{
+  "name": "disco-epoch-source-check",
+  "private": true,
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

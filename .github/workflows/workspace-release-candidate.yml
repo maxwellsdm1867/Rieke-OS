@@ -51,6 +51,8 @@ jobs:
         env:
           PYTHONPATH: python
           RIEKE_TEST_NATIVE_TRANSFER: '1'
+      - name: Prepare isolated source checker
+        run: npm ci --prefix tools/epoch-types --ignore-scripts
       - run: npm test && npm run build
         working-directory: workspace-app
       - name: Install pinned benchmark Python dependencies
