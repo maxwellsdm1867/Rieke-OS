@@ -462,10 +462,14 @@ class Acceptance {
     assert.equal(source.metadata.uuid,this.oracle.experiment_uuid);
     assert.equal(source.metadata.label,this.oracle.root_label);
     assert.deepEqual(source.metadata.properties,this.oracle.root_properties);
-    const review=this.page.getByRole('dialog',{name:'Review imported data',exact:true});
-    if(!await review.isVisible())await this.page.getByRole('button',{name:/^Review import —/}).click();
-    await review.waitFor();await this.screenshot('import-complete');
+    // Completed imports auto-open review. Bind the actual visible native modal;
+    // retained hidden copies may share its labelled-by title ID.
+    const review=this.page.locator('dialog.import-review-dialog[open]:visible');
+    await review.waitFor({timeout:this.budget(20000)});assert.equal(await review.count(),1);
+    await review.getByRole('heading',{name:'Review imported data',exact:true}).waitFor();
+    await this.screenshot('import-complete');
     await review.getByRole('button',{name:'Done reviewing',exact:true}).click();
+    await review.waitFor({state:'hidden'});
     return {source_sha256:job.source_sha256,epochs:63,cells:2,protocols:1,
       managed_library_uuid:managed.library_uuid,expected_restoration_warning:detail.parser.warnings};
   }

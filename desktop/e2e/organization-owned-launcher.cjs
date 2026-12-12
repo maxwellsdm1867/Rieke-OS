@@ -100,7 +100,10 @@ class SocketTransport {
   }
   async settleClose(timeout=1000) {
     this.close();
-    if(!this.socket||this.socket.readyState===WebSocket.CLOSED)return true;
+    // The actual close event may precede this wait even if the runtime later
+    // reports CLOSING. Use the same event proof as the waiter below, never the
+    // adapter's eager closed flag or the application's process-exit result.
+    if(this.closeEventObserved||!this.socket||this.socket.readyState===WebSocket.CLOSED)return true;
     try {await bounded(new Promise(resolve=>this.socket.addEventListener('close',resolve,{once:true})),timeout,'Socket close deadline');return true;}
     catch(_error){return false;}
   }

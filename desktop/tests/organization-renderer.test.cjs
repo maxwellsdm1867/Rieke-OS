@@ -33,6 +33,53 @@ function acceptance({filesystem,clock=Date,timer=setTimeout}={}) {
   return value;
 }
 function observedPage() {const page=new EventEmitter();page.setDefaultTimeout=()=>{};return page;}
+function importedReviewFixture({late=false,missing=false,wrongHeading=false,duplicates=false}={}) {
+  const bytes=Buffer.from('owned-unit-h5'),digest=require('node:crypto').createHash('sha256').update(bytes).digest('hex');
+  const a=acceptance({filesystem:{realpath:async value=>value,readFile:async()=>bytes}}),calls=[];
+  const local=value=>a.fixtureJSON.parse(JSON.stringify(value));
+  a.projectPath='/owned/project';a.input='/owned/input.h5';a.fixtureReceipt={h5_sha256:digest};
+  a.oracle=local({animal_uuid:'animal',experiment_uuid:'experiment',root_label:'Root',root_properties:{origin:'unit'}});
+  a.assertActive=()=>{};a.poll=async fn=>fn();a.screenshot=async name=>calls.push(name);
+  const documents={
+    '/api/jobs':{jobs:[{status:'complete',warnings:[],source_sha256:digest,recording_storage:{verified:true,path:'/owned/project/managed.h5'}}]},
+    '/api/overview':{sources:[{experiment_uuid:'experiment',source_sha256:digest,metadata:{uuid:'experiment',label:'Root',properties:{origin:'unit'}}}],
+      counts:{epochs:63,cells:2},protocols:[{protocol_uuid:'protocol'}]},
+  };
+  documents['/api/data-stores/'+digest]={parser:{warnings:[{code:'experiment_identity_restored',parser_uuid:'animal',source_uuid:'experiment'}]}};
+  a.api=async endpoint=>local(documents[endpoint]);
+  let open=!late&&!missing;
+  const review={count:async()=>duplicates?2:1,waitFor:async({state='visible'}={})=>{
+    calls.push('review-'+state);
+    if(state==='hidden'){assert.equal(open,false);return;}
+    if(missing)throw Error('Review dialog unavailable');
+    if(late){await Promise.resolve();open=true;calls.push('auto-open');}
+    assert.equal(open,true);
+  },getByRole:(role,{name,exact})=>{
+    assert.equal(exact,true);
+    if(role==='heading'){assert.equal(name,'Review imported data');return {waitFor:async()=>{if(wrongHeading)throw Error('Unexpected dialog heading');calls.push('review-heading');}};}
+    assert.equal(role,'button');assert.equal(name,'Done reviewing');return {click:async options=>{assert.equal(options,undefined);assert.equal(open,true);open=false;calls.push('done');}};
+  }};
+  a.page={locator:selector=>{assert.equal(selector,'dialog.import-review-dialog[open]:visible');return review;},
+    waitForEvent:async name=>{assert.equal(name,'filechooser');return {setFiles:async value=>{assert.equal(value,a.input);calls.push('file');}};},
+    getByRole:(role,{name})=>{
+      if(role==='dialog')return {isVisible:async()=>false}; // Accessible name can resolve a retained hidden dialog.
+      assert.equal(role,'button');
+      if(name instanceof RegExp||String(name).startsWith('/^Review import'))return {click:async()=>{throw Error('Background Review import must not be clicked beneath the modal');}};
+      return {click:async()=>calls.push(name)};
+    }};
+  return {a,calls};
+}
+for(const late of [false,true])test('import completes through its '+(late?'late auto-opened':'already visible')+' native review dialog',async()=>{
+  const {a,calls}=importedReviewFixture({late});const result=await a.importRecording();
+  assert.equal(result.epochs,63);assert.equal(a.protocol,'protocol');
+  assert.deepEqual(calls,['Data stores','Import H5s','Browse H5 files','file','review-visible',...(late?['auto-open']:[]),'review-heading','import-complete','done','review-hidden']);
+});
+for(const fault of ['missing','wrongHeading','duplicates'])test('import review refuses '+fault+' dialog evidence without a background click',async()=>{
+  const {a,calls}=importedReviewFixture({[fault]:true});
+  const expected={missing:/Review dialog unavailable/,wrongHeading:/Unexpected dialog heading/,duplicates:/2 !== 1/};
+  await assert.rejects(a.importRecording(),expected[fault]);
+  assert.ok(!calls.includes('done'));assert.ok(!calls.includes('import-complete'));
+});
 test('rebinding observes replacement pages exactly once and preserves trace session evidence',async()=>{
   const a=acceptance(),launcher=observedPage(),project=observedPage(),replacement=observedPage(),pages=[launcher,project,project,replacement];
   a.session='owned-session';a.app={firstWindow:async()=>pages.shift(),verifyRendererSecurity:async()=>{}};

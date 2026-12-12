@@ -426,6 +426,14 @@ payloads. Launcher evidence preserves one independent first-disconnect snapshot
 before any caller assertion, so failure cleanup's later disconnect observation
 cannot replace the original failed channels. A late close cannot rewrite an
 earlier disconnect receipt. The existing one-second socket-close deadline and strict all-channel predicate remain unchanged.
+An actual close event observed before settling satisfies the same closure criterion
+as an event arriving during the wait; the adapter's eager closed flag and process
+exit never substitute for that event or a WebSocket CLOSED state.
+
+Completed import review waits for the unique visible open native import dialog,
+checks its heading, and uses Done reviewing before continuing. Retained hidden
+dialogs do not qualify; the controller never clicks the background review launcher
+under an automatically opened modal.
 
 Every initial/project/reopen binding checks sandbox, context isolation, disabled
 Node integration and web security on that exact scientific WebContents ID, with

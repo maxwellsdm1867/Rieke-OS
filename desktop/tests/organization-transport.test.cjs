@@ -28,6 +28,24 @@ test('requested close still requires an actual closed socket by the deadline',as
   const f=fixture({finishes:false});await f.transport.connect(50);
   assert.equal(await f.transport.settleClose(5),false);assert.deepEqual(f.failures,[]);
 });
+for(const timing of ['before-settle','during-close','while-waiting'])test('actual close event qualifies when readyState remains CLOSING: '+timing,async()=>{
+  const f=fixture({finishes:false,closeError:false});await f.transport.connect(50);
+  const actualClose=()=>{
+    f.transport.socket.readyState=3;f.transport.socket.dispatchEvent(new Event('close'));
+    f.transport.socket.readyState=2; // Reproduce a later CLOSING assignment after the real event.
+  };
+  if(timing==='before-settle')actualClose();
+  if(timing==='during-close')f.transport.socket.close=actualClose;
+  let settling=f.transport.settleClose(15);
+  if(timing==='while-waiting')queueMicrotask(actualClose);
+  assert.equal(await settling,true);assert.equal(f.transport.closeEvidence().ready_state,'CLOSING');
+  assert.equal(f.transport.closeEvidence().close_event_observed,true);assert.deepEqual(f.failures,[]);
+});
+test('adapter close flag cannot substitute for a real socket close event',async()=>{
+  const f=fixture({finishes:false,closeError:false});await f.transport.connect(50);f.transport.close();
+  assert.equal(f.transport.closed,true);assert.equal(f.transport.closeEvidence().close_event_observed,false);
+  assert.equal(await f.transport.settleClose(5),false);
+});
 test('closing during connection never converts failed attach into a pass',async()=>{
   const f=fixture({opens:false}),connecting=f.transport.connect(50);f.transport.close();
   await assert.rejects(connecting,/connection failed or timed out/);assert.deepEqual(f.failures,[]);
