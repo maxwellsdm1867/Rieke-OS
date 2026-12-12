@@ -1,17 +1,13 @@
 """Descriptor traversal never follows a replaced diagnostic ancestor."""
 import base64
-import importlib.util
 from pathlib import Path
 import os
 import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location('startup_import_reader',
-    ROOT / 'desktop/e2e/startup-quit-import-read.py')
-reader = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reader)
+from desktop.e2e import startup_quit_import_read as reader
+
 IDENTITY = '11111111-2222-3333-4444-555555555555'
 
 

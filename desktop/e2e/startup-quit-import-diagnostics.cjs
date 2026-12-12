@@ -84,7 +84,7 @@ async function readSnapshot(project, relative, {fixtureRoot,python,tail=false,js
     // Node does not expose openat. The stdlib-only reader holds each directory
     // descriptor and refuses symlinks before reading any leaf bytes.
     const encoded=await new Promise((resolve,reject)=>{
-      const child=execFile(python,['-I','-B',path.join(__dirname,'startup-quit-import-read.py')],
+      const child=execFile(python,['-I','-B',path.join(__dirname,'startup_quit_import_read.py')],
         {timeout:5000,maxBuffer:131072,encoding:'utf8',
           env:{HOME:path.join(fixtureRoot,'home'),TMPDIR:fixtureRoot,PATH:'/usr/bin:/bin',LANG:'en_US.UTF-8'}},
         (error,stdout)=>error?reject(error):resolve(stdout));
