@@ -71,13 +71,13 @@ test('a renderer replacement during the security read is refused',async()=>{
   await assert.rejects(f.app.verifyRendererSecurity(f.active),/attachment changed/);
 });
 
-for(const failure of ['none','navigation','missing-uuid','readiness','ownership'])test(`project creation proves ownership before sidebar/navigation (${failure})`,async()=>{
+for(const failure of ['none','navigation','missing-uuid','readiness','ownership','author'])test(`project creation proves ownership and resolves the author modal before navigation (${failure})`,async()=>{
   const a=acceptance(),calls=[];a.projectName='Owned';a.projectPath='/owned/project';a.projects='/owned';a.session='session';a.assertActive=()=>{};
   const form={getByRole:()=>({first:()=>({fill:async()=>{}}),click:async()=>{}}),locator:()=>({inputValue:async()=>a.projectPath})};
   const picker={getByRole:()=>({check:async()=>{},fill:async()=>{},click:async()=>{}})};
   a.page={locator:()=>form,getByRole:(role,{name})=>{
     if(role==='dialog')return picker;
-    if(name==='Show sidebar')return {isVisible:async()=>true,click:async()=>{calls.push('show-sidebar');}};
+    if(name==='Show sidebar')return {isVisible:async()=>true,click:async()=>{assert.ok(calls.includes('author'),'First-run author modal intercepts background navigation');calls.push('show-sidebar');}};
     if(name==='Project overview')return {waitFor:async()=>{calls.push('overview');if(failure==='navigation')throw Error('navigation unavailable');}};
     return {click:async()=>{}};
   }};
@@ -85,13 +85,13 @@ for(const failure of ['none','navigation','missing-uuid','readiness','ownership'
   a.api=async endpoint=>{assert.equal(endpoint,'/api/projects');calls.push('authenticated-project');return {current_project_uuid:failure==='missing-uuid'?null:'project-id'};};
   a.projectReady=async()=>{calls.push('ready');if(failure==='readiness')throw Error('data not ready');};
   a.projectOwnership=async()=>{assert.equal(a.project,'project-id');calls.push('ownership');if(failure==='ownership')throw Error('ownership unavailable');};
-  a.selectAuthor=async()=>{calls.push('author');};
+  a.selectAuthor=async()=>{calls.push('author');if(failure==='author')throw Error('Author choice unconfirmed');};
   if(failure==='none')await a.createProject();else await assert.rejects(a.createProject());
   const expected=['bound','authenticated-project'];
   if(failure!=='missing-uuid')expected.push('ready');
   if(!['missing-uuid','readiness'].includes(failure))expected.push('ownership');
+  if(['none','navigation','author'].includes(failure))expected.push('author');
   if(['none','navigation'].includes(failure))expected.push('show-sidebar','overview');
-  if(failure==='none')expected.push('author');
   assert.deepEqual(calls,expected);
 });
 
@@ -384,4 +384,31 @@ for(const fault of ['deferred','request-error'])test('undelivered '+fault+' Quit
 });
 for(const [exitCode,signal] of [[null,null],[1,null],[0,'SIGTERM']])test('Quit requires confirmed successful un-signalled exit '+JSON.stringify([exitCode,signal]),async()=>{
   const {a}=quitFixture({exitCode,signal});await assert.rejects(a.quit());assert.equal(a.receipt.process_sessions,undefined);
+});
+
+function authorFixture({selected='',confirmation='default-author',missingDefault=false,visible=false}={}) {
+  const a=acceptance(),calls=[];a.assertActive=()=>{};let chosen=false,shown=visible;
+  a.api=async(endpoint,body)=>{
+    assert.equal(endpoint,'/api/annotation-profiles');assert.equal(body,undefined,'Controller may only read author choices');calls.push('read-profiles');
+    return {attribution:'local_profile_not_authentication',default_profile_uuid:'default-author',selected_profile_uuid:chosen?confirmation:selected,
+      profiles:missingDefault?[]:[{profile_uuid:'another-author',display_name:'Other Author'},{profile_uuid:'default-author',display_name:'Existing Author'}]};
+  };
+  const dialog={isVisible:async()=>shown,waitFor:async({state,timeout})=>{
+    if(state==='visible'){assert.ok(timeout>0&&timeout<=20000);calls.push('wait-dialog');shown=true;}
+    else{assert.equal(state,'hidden');assert.ok(chosen);calls.push('dialog-hidden');shown=false;}
+  },getByRole:(role,{name,exact})=>{assert.equal(role,'button');assert.equal(name,'Existing Author');assert.equal(exact,true);
+    return {click:async()=>{assert.ok(shown,'Choose only through the visible modal');calls.push('choose-default');chosen=true;}};}};
+  a.page={getByRole:(role,{name,exact})=>{assert.equal(role,'dialog','No background trigger, create-profile control or preference bypass');assert.equal(name,'Tag author');assert.equal(exact,true);return dialog;}};
+  return {a,calls};
+}
+for(const visible of [false,true])test('first-run author selection waits for the actual '+(visible?'open':'opening')+' modal and confirms the existing default',async()=>{
+  const {a,calls}=authorFixture({visible});await a.selectAuthor();assert.equal(a.profile,'default-author');
+  assert.deepEqual(calls,['read-profiles','wait-dialog','choose-default','dialog-hidden','read-profiles']);
+});
+test('author selection refuses missing defaults and mismatched persisted choice',async()=>{
+  const missing=authorFixture({missingDefault:true});await assert.rejects(missing.a.selectAuthor());assert.deepEqual(missing.calls,['read-profiles']);
+  const mismatch=authorFixture({confirmation:'another-author',visible:true});await assert.rejects(mismatch.a.selectAuthor());assert.equal(mismatch.a.profile,undefined);
+});
+test('an already selected default author needs no new UI or preference mutation',async()=>{
+  const {a,calls}=authorFixture({selected:'default-author'});await a.selectAuthor();assert.equal(a.profile,'default-author');assert.deepEqual(calls,['read-profiles','read-profiles']);
 });

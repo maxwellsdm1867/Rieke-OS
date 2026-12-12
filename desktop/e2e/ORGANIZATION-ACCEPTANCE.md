@@ -188,8 +188,10 @@ The production renderer performs activation; the controller never activates or
 retries project data. Existing process/session/native-socket ownership checks
 still run after readiness, before navigation or scientific actions.
 
-Create one real native project; select existing default local Tag author via UI;
-no profile-creation request. This writes only disposable local attribution and
+Create one real native project; after readiness and ownership proof, wait for the
+first-run Tag author modal and select the existing default through its actual UI
+before sidebar/navigation. Confirm the persisted choice by a read; do not create
+a profile or bypass preferences. This writes only disposable local attribution and
 isolated preferences, not an external account. Import via actual file input,
 verify the managed library copy and the one expected restoration warning, visit pages and
 actual split tree, select epochs 60/61 across the 60-row page boundary, inspect

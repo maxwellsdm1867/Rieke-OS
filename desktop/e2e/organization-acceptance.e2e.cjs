@@ -388,7 +388,7 @@ class Acceptance {
     assert.ok(existing&&profiles.attribution==='local_profile_not_authentication');
     if(profiles.selected_profile_uuid!==existing.profile_uuid) {
       const dialog=this.page.getByRole('dialog',{name:'Tag author',exact:true});
-      if(!await dialog.isVisible())await this.page.getByRole('button',{name:'Choose tag author profile',exact:true}).click();
+      await dialog.waitFor({state:'visible',timeout:this.budget(20000)});
       this.assertActive();
       await dialog.getByRole('button',{name:existing.display_name,exact:true}).click();
       await dialog.waitFor({state:'hidden'});
@@ -428,9 +428,10 @@ class Acceptance {
     this.project=(await this.api('/api/projects')).current_project_uuid; assert.ok(this.project);
     await this.projectReady();
     await this.projectOwnership();
+    await this.selectAuthor();
     await showProjectSidebar(this.page);
     await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
-    this.firstSession=this.session;await this.selectAuthor();
+    this.firstSession=this.session;
     return {project_uuid:this.project,project_path:this.projectPath,existing_default_author_selected:true};
   }
   async importRecording() {
