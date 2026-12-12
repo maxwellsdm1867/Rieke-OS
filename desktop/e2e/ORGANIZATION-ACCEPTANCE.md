@@ -543,3 +543,51 @@ its SHA-256 must equal the saved artifact hash. Dataset and event UUIDs remain i
 the evidence. Unknown download owners/URLs are synchronously cancelled with the download
 event's preventDefault before reporting failure. Mismatched receipts also fail
 without a scientific retry; independent SQLite/MAT readback still checks all exact members.
+
+## Optional JSON mask round-trip
+
+This scenario remains pending on qualified macOS. It needs independent review of
+the exact source and a fresh parent-approved execution gate. Neither the earlier
+organization passes nor a hosted startup test qualifies it. Omitting the selector
+retains the original 16-step organization workflow and version 1/2 gates.
+
+For the new workflow only, add `--scenario mask-json-roundtrip-v1` to the existing
+invocation. Use the complete version 2 gate above with version set to 3,
+`scenario` set to `mask-json-roundtrip-v1`, `control_authority` exactly
+`["ordinary-ui-mask-roundtrip"]`, and one additional hash in `harness_files`
+for `tools/organization_mask_readback.py`. Neither a selector alone nor a gate
+alone enables this workflow. Keep all runtime, source, ownership, quiet window,
+deadline and teardown obligations. No controller curation writes or fault
+injection are authorized.
+
+The distinct `disco-organization-mask-roundtrip` v1 receipt shares the baseline
+through group save. Mark ordinal 0 reviewed, exclude 59 and 61, open the cell A
+inspector through Overview, and download the whole-protocol mask. Require a fresh
+renderer validation GET and the exact renderer-owned attachment. Restore the two
+decisions through the inspector, submit the original file through the chooser,
+and verify the committed 61/2 vector, review, fingerprints, profile and group tags.
+Re-export before and after seven refused files. Truncated JSON and wrong protocol
+must fail locally. Foreign, missing, duplicate, non-Boolean and wrong-source cases
+must produce one specific HTTP 400 each. All seven must preserve every decision
+and revision. No uncertain write is retried.
+
+Retain the original downloads and submissions with the isolated home, and their
+hash-verified copies and state snapshots in exclusive output directories
+`mask-first` and `mask-reopened`. The corresponding sibling
+`mask-<phase>-expected.json` binds the sealed oracle and H5, checker, fixed
+ordinals, project, protocol, profile, tag and each artifact digest. The harness
+runs the following read-only check before each ordinary Quit. The second phase
+first cold-reopens the same project in a new session and saves another mask.
+
+```sh
+"$PYTHON" -I -B tools/organization_mask_readback.py \
+  --oracle "$FIXTURE/oracle.json" --expected "$OUT/mask-$PHASE-expected.json" \
+  --artifacts "$OUT/mask-$PHASE" --output "$OUT/mask-$PHASE-result.json"
+```
+
+The result path must be unused. The checker validates original bytes and strict
+JSON against the external expectation. It cannot prove UI execution. This
+scenario contains no SQLite or MAT export, supplies no baseline receipt, and
+does not change the scientific coverage adapter. Focused source controls are
+`node --test desktop/tests/organization-mask.test.cjs desktop/tests/organization-provenance.test.cjs`
+and `python -m unittest python.tests.test_organization_mask_readback`.

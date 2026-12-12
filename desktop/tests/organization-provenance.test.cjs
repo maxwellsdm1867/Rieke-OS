@@ -68,7 +68,7 @@ test('v1 retains its single clean source requirement',async t=>{
 });
 
 test('unknown versions are refused before any source lookup',async()=>{
-  for(const version of [0,3,'2',null])await assert.rejects(
+  for(const version of [0,4,'2','3',null])await assert.rejects(
     verifySourceBindings({format:'disco-organization-execution-gate',version},'/does-not-exist'),
     /Unsupported organization execution gate version/);
 });
@@ -195,4 +195,20 @@ test('runtime preparation dependencies must match the separately pinned candidat
   await fs.writeFile(path.join(f.candidate,name),'changed runtime policy\n');
   git(f.candidate,'add',name);git(f.candidate,'commit','--quiet','-m','Different runtime policy');
   await assert.rejects(verifySourceBindings({...f.gate,candidate_commit:git(f.candidate,'rev-parse','HEAD')},f.harness),/Runtime preparation differs from packaged source/);
+});
+
+test('v3 enforces v2 runtime parity and additionally binds the independent JSON checker',async t=>{
+  const f=await fixture(t),checker='tools/organization_mask_readback.py';
+  const gate={...f.gate,version:3,scenario:'mask-json-roundtrip-v1',control_authority:['ordinary-ui-mask-roundtrip']};
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  const filename=path.join(f.harness,checker);
+  await fs.writeFile(filename,'checker');git(f.harness,'add',checker);git(f.harness,'commit','--quiet','-m','Checker');
+  gate.harness_commit=git(f.harness,'rev-parse','HEAD');
+  gate.harness_files[checker]=hash('checker');
+  await verifySourceBindings(gate,f.harness);
+  gate.harness_files[checker]=hash('drift');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Harness hash differs/);
+  gate.harness_files[checker]=hash('checker');
+  await fs.writeFile(path.join(f.candidate,'desktop/runtime-store.py'),'changed');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Candidate source must be committed and clean/);
 });
