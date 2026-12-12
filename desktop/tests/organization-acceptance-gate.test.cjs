@@ -39,6 +39,7 @@ function fixture(overrides = {}, missing = false) {
         return {stdout: args[0] === 'rev-parse' ? 'reviewed-commit\n' : ''};
       },
     };
+    if (name === './renderer-target.cjs') return {showProjectSidebar:()=>{throw Error('Unexpected sidebar navigation');}};
     if (name === './organization-owned-launcher.cjs') return {
       OwnedApplication: class { constructor() { launches++; throw Error('forbidden app launch'); } },
       safeMessage: error => error.message,
