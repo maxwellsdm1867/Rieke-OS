@@ -25,10 +25,10 @@ test('owned launcher refuses hidden attachment and launcher health errors',async
   await assert.rejects(f.app.firstWindow({timeout:5}),/did not become ready/);
   f.app.fail('observation failed');await assert.rejects(f.app.firstWindow({timeout:5}),/observation incomplete/);
 });
-function acceptance({filesystem,clock=Date}={}) {
+function acceptance({filesystem,clock=Date,timer=setTimeout}={}) {
   const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs'),moduleObject={exports:{}};
   new vm.Script(fs.readFileSync(filename,'utf8')+'\nmodule.exports.TestAcceptance=Acceptance;module.exports.TestJSON=JSON;',{filename}).runInNewContext({
-    require:name=>name==='node:fs/promises'&&filesystem?filesystem:createRequire(filename)(name),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,Date:clock,setTimeout,clearTimeout});
+    require:name=>name==='node:fs/promises'&&filesystem?filesystem:createRequire(filename)(name),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,Date:clock,setTimeout:timer,clearTimeout});
   const value=new moduleObject.exports.TestAcceptance({});value.budget=cap=>cap;value.fixtureJSON=moduleObject.exports.TestJSON;
   return value;
 }
@@ -330,4 +330,58 @@ test('project health read forwards the smaller remaining budget and rejects inva
   await a.api('/api/health',undefined,{timeout:500});assert.equal(calls[0].timeout,500);assert.equal(calls[0].body,undefined);
   for(const timeout of [0,-1,20001,Infinity,NaN,'500'])await assert.rejects(a.api('/api/health',undefined,{timeout}));
   assert.equal(calls.length,1);assert.equal(a.controllerReads.size,0);
+});
+
+function quitFixture({fault,transportError=true,exitCode=0,signal=null}={}) {
+  const calls=[],project='/owned/project',state='/owned/state';
+  const filesystem={
+    lstat:async filename=>{calls.push(path.basename(filename)+'-absent');if(fault==='runtime-retained'&&filename.endsWith('native-runtime.json'))return {};throw Object.assign(Error('absent'),{code:'ENOENT'});},
+    readFile:async filename=>{
+      if(filename.endsWith('native-owner.json')){calls.push('native-clean');return JSON.stringify({project_uuid:'project-id',last_project_path:project,clean_shutdown:fault!=='native-unclean'});}
+      assert.ok(filename.endsWith('desktop-services.json'));calls.push('registry-empty');return JSON.stringify({services:[],database_operations:[]});
+    }};
+  const a=acceptance({filesystem,timer:(fn,ms)=>setTimeout(fn,Math.min(ms,25))}),app=new OwnedApplication({});
+  const processHandle=new EventEmitter();processHandle.exitCode=null;a.process=processHandle;app.child=processHandle;
+  a.app=app;a.project='project-id';a.projectPath=project;a.userData=state;a.session='owned-session';
+  const socket=channel=>({closed:false,close(){if(this.closed)return;this.closed=true;calls.push('disconnect-'+channel);},async settleClose(){this.close();return fault!=='socket-unconfirmed';}});
+  app.nodeTransport=socket('node');app.rendererTransport=socket('renderer');
+  app.evaluate=async()=>{calls.push('fallback');throw Error('Fallback must not run for an available bridge');};
+  a.page={evaluate:async()=>{
+    calls.push('normal-quit');
+    if(transportError){app.observeSocketError('renderer',{controller_close_requested:false});app.transportFailure('renderer','Owned socket transport failed','socket-error');assert.throws(()=>app.assertHealthy(),/observation incomplete/);}
+    if(fault==='deferred')return {ready:false,reason:'writer'};
+    if(fault==='request-error')throw Error('Request rejected');
+    if(fault==='protocol')app.transportFailure('renderer','Owned protocol message rejected','protocol');
+    if(exitCode!==null){processHandle.exitCode=exitCode;app.exit={code:exitCode,signal};processHandle.emit('exit',exitCode,signal);}
+    return {ready:true};
+  }};
+  a.owner={assertExited:async()=>{calls.push('owned-exit');if(fault==='owner-unconfirmed')throw Error('Owned processes remain');return {pid_creation_time_verified:true,actual_child_preferences_verified:true};},snapshot:()=>[]};
+  a.verifyAdmission=async retired=>{assert.equal(retired,true);calls.push('admission-retired');if(fault==='admission-unretired')throw Error('Admission remains active');return {runtime_admission_retired:true};};
+  const confirm=app.assertQuitHealthy.bind(app);app.assertQuitHealthy=()=>{calls.push('final-observation');confirm();};
+  if(fault==='preexisting')app.fail('Earlier observation failure');
+  return {a,app,calls};
+}
+test('Quit transport observations qualify only after complete actual shutdown proof',async()=>{
+  const {a,app,calls}=quitFixture();const result=await a.quit();
+  assert.equal(result.exit_code,0);assert.equal(result.quit_transport_errors.length,1);
+  assert.equal(a.receipt.process_sessions[0].launcher.provisional_quit_transport_errors.length,1);
+  for(const step of ['owned-exit','admission-retired','native-clean','native-runtime.json-absent','registry-empty'])
+    assert.ok(calls.indexOf(step)<calls.indexOf('final-observation'));
+  assert.equal(app.quitDelivered,true);assert.equal(a.app,null);assert.ok(!calls.includes('fallback'));
+});
+for(const fault of ['preexisting','protocol','owner-unconfirmed','admission-unretired','native-unclean','runtime-retained','socket-unconfirmed'])
+  test('Quit retains failure for '+fault+' despite a transport error and root exit',async()=>{
+    const {a,app}=quitFixture({fault});await assert.rejects(a.quit());
+    assert.equal(a.app,app);assert.equal(a.receipt.process_sessions,undefined);
+    assert.equal(app.evidence().provisional_quit_transport_errors.length,1);
+  });
+for(const fault of ['deferred','request-error'])test('undelivered '+fault+' Quit cannot be bypassed or retried by cleanup',async()=>{
+  const {a,app,calls}=quitFixture({fault});await assert.rejects(a.quit());
+  await assert.rejects(a.quit(),/delivery unconfirmed; no mutation retry/);
+  assert.equal(calls.filter(x=>x==='normal-quit').length,1);assert.ok(!calls.includes('fallback'));
+  assert.equal(app.quitDelivered,false);assert.equal(app.nodeTransport.closed,false);assert.equal(app.rendererTransport.closed,false);
+  assert.equal(a.receipt.process_sessions,undefined);
+});
+for(const [exitCode,signal] of [[null,null],[1,null],[0,'SIGTERM']])test('Quit requires confirmed successful un-signalled exit '+JSON.stringify([exitCode,signal]),async()=>{
+  const {a}=quitFixture({exitCode,signal});await assert.rejects(a.quit());assert.equal(a.receipt.process_sessions,undefined);
 });

@@ -212,6 +212,17 @@ all stimuli; verify associations, timestamps, source hash, sample counts and Hz
 units in both formats. Root label/properties are checked in the native overview
 source metadata and MAT experiment metadata; SQLite has no root metadata field.
 
+Quit records actual socket-error events separately from protocol failures. Errors
+before the explicit Quit request, malformed protocol messages and forbidden
+commands remain permanent failures. Socket errors during a requested Quit stay
+provisional and visible in the receipt; they cannot support new work. Both
+controller sockets are deliberately disconnected after Quit delivery. A deferred
+or unconfirmed request is never bypassed or repeated by cleanup. Only after the
+owned root exits zero without a signal, owned processes/listeners/sockets are
+proved gone, runtime admission is retired and native clean shutdown is verified
+can the Quit step pass with those transport observations retained. Their cause is
+not inferred from their timing, and disconnect alone never establishes shutdown.
+
 Normal quit, new-session cold reopen of same UUID/path, tag/export/trace readback,
 and final normal quit are mandatory. UI selectors are source-bound but unrun;
 missing controls or contract changes fail and require reviewed source adjustment,

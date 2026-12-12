@@ -658,7 +658,7 @@ class Acceptance {
     const quitDeadline=Date.now()+45000;
     const waitBounded=promise=>Promise.race([promise,delay(Math.max(1,quitDeadline-Date.now())).then(()=>{throw Error('Ordinary quit deadline; fixture retained');})]);
     if(!this.quitRequested) {
-      this.quitRequested=true;
+      this.quitRequested=true;this.app.markQuitRequested();
       let result, bridgeUnavailable=!this.page;
       if(this.page) {
         try {
@@ -677,12 +677,12 @@ class Acceptance {
         try {await waitBounded(this.app.evaluate(({app})=>{app.quit();},undefined,{timeout:Math.max(1,quitDeadline-Date.now())}));}
         catch(error){if(!/Target.*closed|has been closed|Execution context was destroyed|Main context disconnected/.test(error.message))throw error;}
       }
+      this.app.markQuitDelivered();
     }
-    this.app.markQuitDelivered();
+    assert.equal(this.app.quitDelivered,true,'Ordinary Quit delivery unconfirmed; no mutation retry');
     const code=await waitBounded(exit);
     const instrumentation=await this.app.disconnect();
     assert.equal(instrumentation.instrumentation_sockets_closed,true);
-    this.app.assertHealthy();
     assert.equal(code,0);
     assert.ok(this.owner,'Ownership observation never established; quit occurred but cleanup unproven');
     const ownership=await this.owner.assertExited();
@@ -697,9 +697,13 @@ class Acceptance {
       try {const services=JSON.parse(await fs.readFile(servicesPath,'utf8'));assert.deepEqual(services.services,[]);assert.deepEqual(services.database_operations,[]);}
       catch(error){if(error.code!=='ENOENT')throw error;}
     }
+    // Provisional socket errors during the requested Quit cannot qualify until
+    // every actual exit/ownership/admission/native check above has passed.
+    this.app.assertQuitHealthy();
+    const quitTransportErrors=this.app.evidence().provisional_quit_transport_errors;
     this.receipt.process_sessions||=[];this.receipt.process_sessions.push({session_id:this.session,records:this.owner.snapshot(),launcher:this.app.evidence(),exit_code:code});
     this.app=null;this.page=null;this.process=null;
-    return {...ownership,...admission,exit_code:0,root_service_record_removed:true};
+    return {...ownership,...admission,exit_code:0,root_service_record_removed:true,quit_transport_errors:quitTransportErrors};
   }
   async reopen() {
     await this.launch();assert.notEqual(this.session,this.firstSession);

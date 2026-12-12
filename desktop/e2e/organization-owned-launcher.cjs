@@ -32,8 +32,8 @@ function parseEndpoint(text,kind) {
 // Closing this adapter closes only the controller's WebSocket. It never owns a
 // child process and cannot signal one. Public ConnectOverCDPTransport interface.
 class SocketTransport {
-  constructor(endpoint,onFailure) {
-    this.endpoint=endpoint;this.onFailure=onFailure;this.socket=null;this.closed=false;this.closeRequested=false;
+  constructor(endpoint,onFailure,onSocketError=()=>{}) {
+    this.endpoint=endpoint;this.onFailure=onFailure;this.onSocketError=onSocketError;this.socket=null;this.closed=false;this.closeRequested=false;
     this.queue=[];this.queuedBytes=0;this._onmessage=null;this._onclose=null;this.closeNotified=false;
     this.protocolFailure=null;
   }
@@ -45,7 +45,7 @@ class SocketTransport {
   set onclose(handler){this._onclose=handler;if(handler&&this.closed)this.notifyClose();}
   get onclose(){return this._onclose;}
   notifyClose(){if(this._onclose&&!this.closeNotified){this.closeNotified=true;this._onclose('Owned socket disconnected');}}
-  fail(message) {this.protocolFailure=message;this.onFailure(message);this.close();}
+  fail(message,kind='protocol') {this.protocolFailure=message;this.onFailure(message,kind);this.close();}
   async connect(timeout) {
     this.socket=new WebSocket(this.endpoint.url);
     const ready=new Promise((resolve,reject)=>{
@@ -64,10 +64,10 @@ class SocketTransport {
     });
     this.socket.addEventListener('close',()=>{this.closed=true;this.notifyClose();});
     this.socket.addEventListener('error',()=>{
-      // A deliberate client handshake can report an error as the app exits.
-      // Only errors after our close request are teardown noise; earlier errors
-      // remain permanent failures, including connection failures.
-      if(!this.closeRequested)this.fail('Owned socket transport failed');
+      // Retain even deliberate-close errors as observations. Only this actual
+      // socket event has the transport category; protocol failures never do.
+      this.onSocketError({controller_close_requested:this.closeRequested});
+      if(!this.closeRequested)this.fail('Owned socket transport failed','socket-error');
     });
     try {await bounded(ready,timeout,'Owned socket connection deadline');}
     catch(_error){this.close();throw Error('Owned socket connection failed or timed out');}
@@ -162,10 +162,30 @@ class OwnedApplication {
     Object.assign(this,{bundle,userData,env,owner,budget,preparedRuntime,generation});
     this.child=null;this.endpoints={};this.errors=[];this.lines=[];this.logBytes=0;this.streamBuffers={stdout:'',stderr:''};
     this.nodeTransport=null;this.rendererTransport=null;this.inspector=null;this.browser=null;this.attached=false;
-    this.waitingForDebugger=false;this.quitDelivered=false;this.exit=null;
+    this.waitingForDebugger=false;this.quitRequested=false;this.quitDelivered=false;this.exit=null;
+    this.quitTransportErrors=[];this.socketErrorObservations=[];
   }
   fail(message){if(this.errors.length<20)this.errors.push(safeMessage(message));}
-  assertHealthy(){assert.deepEqual(this.errors,[],'Owned launcher observation incomplete');}
+  assertHealthy(){assert.deepEqual([...this.errors,...this.quitTransportErrors.map(row=>row.message)],[],'Owned launcher observation incomplete');}
+  observeSocketError(channel,observation) {
+    if(this.socketErrorObservations.length>=20){this.fail('Owned socket error observation bound exceeded');return;}
+    this.socketErrorObservations.push({channel,phase:this.quitDelivered?'delivered':this.quitRequested?'requested':'work',
+      controller_close_requested:observation.controller_close_requested===true});
+  }
+  transportFailure(channel,message,kind) {
+    if(kind==='socket-error'&&message==='Owned socket transport failed'&&this.quitRequested) {
+      if(this.quitTransportErrors.length>=20){this.fail('Owned Quit transport error bound exceeded');return;}
+      this.quitTransportErrors.push({channel,message,phase:this.quitDelivered?'delivered':'requested'});
+    }else this.fail(message);
+  }
+  markQuitRequested() {assert.equal(this.quitRequested,false,'Ordinary Quit cannot be retried');this.quitRequested=true;}
+  assertQuitHealthy() {
+    // Acceptance calls this only after its independent process, admission and
+    // native clean-shutdown checks. These observations never prove exit alone.
+    assert.equal(this.quitDelivered,true,'Ordinary Quit delivery unconfirmed');
+    assert.ok(this.exit&&this.exit.code===0&&this.exit.signal===null,'Ordinary Quit requires an actual successful owned exit');
+    assert.deepEqual(this.errors,[],'Owned launcher observation incomplete');
+  }
   readChunk(stream,chunk) {
     // Retain no raw chunks, partial lines, URLs or arbitrary exception details.
     const combined=this.streamBuffers[stream]+chunk.toString();
@@ -214,12 +234,14 @@ class OwnedApplication {
     }
     this.assertHealthy();assert.ok(Date.now()<end,'Owned startup deadline reached before listener proof');
     await this.owner.verifyDebugListeners([this.endpoints.node,this.endpoints.renderer].map(({host,port})=>({host,port})));
-    this.nodeTransport=new SocketTransport(this.endpoints.node,message=>this.fail(message));
+    this.nodeTransport=new SocketTransport(this.endpoints.node,(message,kind)=>this.transportFailure('node',message,kind),
+      observation=>this.observeSocketError('node',observation));
     await this.nodeTransport.connect(this.budget(10000));
     this.inspector=new MainInspector(this.nodeTransport,message=>this.fail(message));
     await this.inspector.initialize(this.budget(10000));
     await this.owner.verifyDebugListeners([this.endpoints.node,this.endpoints.renderer].map(({host,port})=>({host,port})));
-    this.rendererTransport=new SocketTransport(this.endpoints.renderer,message=>this.fail(message));
+    this.rendererTransport=new SocketTransport(this.endpoints.renderer,(message,kind)=>this.transportFailure('renderer',message,kind),
+      observation=>this.observeSocketError('renderer',observation));
     await this.rendererTransport.connect(this.budget(10000));
     const {chromium}=require('playwright');
     this.browser=await chromium.connectOverCDP(this.rendererTransport,{noDefaults:true,
@@ -284,14 +306,18 @@ class OwnedApplication {
     // their existing separate success path.
     return {renderer_id:id,dom};
   }
-  markQuitDelivered() {this.quitDelivered=true;this.nodeTransport?.close();}
+  markQuitDelivered() {
+    assert.equal(this.quitRequested,true,'Ordinary Quit was not requested');
+    this.quitDelivered=true;this.nodeTransport?.close();this.rendererTransport?.close();
+  }
   async disconnect() {
     const closed=await Promise.all([this.nodeTransport,this.rendererTransport].filter(Boolean).map(transport=>transport.settleClose()));
     return {instrumentation_sockets_closed:closed.every(Boolean),application_exit_not_implied:true};
   }
   evidence() {return {pid:this.child?.pid,anchored_created:this.rootCreated,
     endpoint_hashes:Object.fromEntries(Object.entries(this.endpoints).map(([kind,value])=>[kind,{sha256:value.sha256,host:value.host,port:value.port}])),
-    errors:[...this.errors],output_lines:this.lines,output_bytes:this.logBytes,exit:this.exit,
+    errors:[...this.errors],quit_requested:this.quitRequested,quit_delivered:this.quitDelivered,
+    provisional_quit_transport_errors:this.quitTransportErrors.map(row=>({...row})),socket_error_observations:this.socketErrorObservations.map(row=>({...row})),output_lines:this.lines,output_bytes:this.logBytes,exit:this.exit,
     main_attached:!!this.inspector,renderer_attached:this.attached,waiting_for_debugger:this.waitingForDebugger};}
 }
 module.exports={OwnedApplication,safeMessage,preparedRuntimeArguments};

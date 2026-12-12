@@ -12,7 +12,7 @@ function fixture({opens=true,finishes=true,closeError=true}={}) {
   new vm.Script(fs.readFileSync(filename,'utf8')+'\nmodule.exports.TestTransport=SocketTransport;',{filename}).runInNewContext({
     require:createRequire(filename),module:moduleObject,process,Buffer,URL,WebSocket:Socket,setTimeout,clearTimeout});
   const failures=[],transport=new moduleObject.exports.TestTransport({url:'ws://127.0.0.1:1234/inert'},message=>failures.push(message));
-  return {transport,failures,OwnedApplication:moduleObject.exports.OwnedApplication};
+  return {transport,failures,Transport:moduleObject.exports.TestTransport,OwnedApplication:moduleObject.exports.OwnedApplication};
 }
 test('requested socket close tolerates its error event and notifies only once',async()=>{
   const f=fixture();await f.transport.connect(50);let closed=0;f.transport.onclose=()=>closed++;
@@ -140,4 +140,67 @@ test('helper expiry never accepts late anchor output or starts observation',asyn
   f.complete();await Promise.resolve();
   assert.equal(f.owner.rootPid,0);assert.equal(f.owner.rootCreated,0);assert.equal(f.calls.intervals,0);
   assert.equal(f.calls.spawns.length,1);assert.equal(f.calls.signals,0);
+});
+
+async function quitTransportFixture() {
+  const f=fixture(),app=new f.OwnedApplication({});
+  const make=channel=>new f.Transport({url:'ws://127.0.0.1:1234/inert'},
+    (message,kind)=>app.transportFailure(channel,message,kind),observation=>app.observeSocketError(channel,observation));
+  app.nodeTransport=make('node');app.rendererTransport=make('renderer');
+  await app.nodeTransport.connect(50);await app.rendererTransport.connect(50);
+  return {app};
+}
+test('socket errors during requested Quit remain provisional until a successful owned exit',async()=>{
+  const {app}=await quitTransportFixture();app.markQuitRequested();
+  app.rendererTransport.socket.dispatchEvent(new Event('error'));
+  assert.throws(()=>app.assertHealthy(),/observation incomplete/);
+  assert.equal(app.evidence().provisional_quit_transport_errors.length,1);
+  assert.equal(app.evidence().socket_error_observations[0].phase,'requested');
+  assert.throws(()=>app.assertQuitHealthy(),/delivery unconfirmed/);
+  app.markQuitDelivered();assert.throws(()=>app.assertQuitHealthy(),/actual successful owned exit/);
+  app.exit={code:1,signal:null};assert.throws(()=>app.assertQuitHealthy(),/actual successful owned exit/);
+  app.exit={code:0,signal:'SIGTERM'};assert.throws(()=>app.assertQuitHealthy(),/actual successful owned exit/);
+  app.exit={code:0,signal:null};app.assertQuitHealthy();
+  assert.equal(app.evidence().provisional_quit_transport_errors.length,1,'Exit cannot erase the observation');
+});
+test('Quit delivery deliberately closes both controller sockets and records their close errors',async()=>{
+  const {app}=await quitTransportFixture();app.markQuitRequested();app.markQuitDelivered();
+  assert.equal(app.nodeTransport.closeRequested,true);assert.equal(app.rendererTransport.closeRequested,true);
+  assert.equal(app.evidence().socket_error_observations.length,2);
+  assert.ok(app.evidence().socket_error_observations.every(row=>row.phase==='delivered'&&row.controller_close_requested));
+  assert.equal(app.evidence().provisional_quit_transport_errors.length,0);
+  app.exit={code:0,signal:null};app.assertQuitHealthy();
+});
+test('pre-request and protocol failures remain fatal through otherwise clean Quit',async()=>{
+  for(const fault of ['early-socket','forbidden-method','malformed-message']) {
+    const {app}=await quitTransportFixture();
+    if(fault==='early-socket')app.rendererTransport.socket.dispatchEvent(new Event('error'));
+    app.markQuitRequested();
+    if(fault==='forbidden-method')assert.throws(()=>app.rendererTransport.send({method:'Browser.close'}),/Prohibited lifecycle/);
+    if(fault==='malformed-message'){const event=new Event('message');event.data='bad JSON';app.rendererTransport.socket.dispatchEvent(event);}
+    app.markQuitDelivered();app.exit={code:0,signal:null};assert.throws(()=>app.assertQuitHealthy(),/observation incomplete/);
+    assert.equal(app.errors.length,1);assert.equal(app.evidence().provisional_quit_transport_errors.length,0);
+  }
+});
+test('Quit cannot be marked delivered or requested again without its original request',()=>{
+  const f=fixture(),app=new f.OwnedApplication({});assert.throws(()=>app.markQuitDelivered(),/not requested/);
+  app.markQuitRequested();assert.throws(()=>app.markQuitRequested(),/cannot be retried/);
+});
+
+test('protocol errors after delivered Quit are still permanent failures',async()=>{
+  const {app}=await quitTransportFixture();app.markQuitRequested();app.markQuitDelivered();
+  const event=new Event('message');event.data='bad JSON';app.rendererTransport.socket.dispatchEvent(event);
+  app.exit={code:0,signal:null};assert.throws(()=>app.assertQuitHealthy(),/observation incomplete/);
+  assert.equal(app.errors[0],'Owned protocol message rejected');
+});
+test('Quit observation categories cannot promote arbitrary failures or overflow to success',()=>{
+  for(const [message,kind] of [['Owned socket transport failed','protocol'],['Main evaluation failed','socket-error']]) {
+    const f=fixture(),app=new f.OwnedApplication({});app.markQuitRequested();app.transportFailure('node',message,kind);
+    app.markQuitDelivered();app.exit={code:0,signal:null};assert.throws(()=>app.assertQuitHealthy(),/observation incomplete/);
+    assert.equal(app.evidence().provisional_quit_transport_errors.length,0);
+  }
+  const f=fixture(),app=new f.OwnedApplication({});app.markQuitRequested();
+  for(let i=0;i<21;i++)app.observeSocketError('renderer',{controller_close_requested:false});
+  app.markQuitDelivered();app.exit={code:0,signal:null};assert.throws(()=>app.assertQuitHealthy(),/observation incomplete/);
+  assert.equal(app.evidence().socket_error_observations.length,20);
 });
