@@ -11,6 +11,7 @@ const {promisify} = require('node:util');
 const {setTimeout: delay} = require('node:timers/promises');
 const {packagedSource} = require('./packaged-path.cjs');
 const {projectWindowEvidence} = require('./startup-quit-window.cjs');
+const {captureImportFailure} = require('./startup-quit-import-diagnostics.cjs');
 const {ownedControl} = require('./helpers.cjs');
 const {runtimeStore} = require('../runtime-generations.cjs');
 const {ServiceSupervisor} = require('../supervisor.cjs');
@@ -110,13 +111,14 @@ async function install() {
     ['-I','-B',path.join(__dirname,'startup-quit-fixture.py'),fixture.root,runtime],
     {env:{...fixture.env,PATH:'/usr/bin:/bin'},timeout:60000});
   const seed = JSON.parse(stdout);
+  assert.equal(seed.parser_preflight?.status,'passed','Pinned-parser fixture preflight did not pass');
   project = seed.project;
   fixture.seed = seed;
   assert.ok(project.path.startsWith(path.join(fixture.home,'projects')+'/'));
   await fs.writeFile(path.join(fixture.userData,'startup-session.json'), JSON.stringify({
     format:'disco-startup-session',version:1,compatibility:VIEW_COMPATIBILITY,mode:'resume',
     projectId:project.uuid,projectPath:project.path,view:'overview'}),{flag:'wx'});
-  return {source_commit:manifest.source_commit,project_uuid:project.uuid,synthetic_epochs:seed.epochs};
+  return {source_commit:manifest.source_commit,project_uuid:project.uuid,synthetic_epochs:seed.epochs,parser_preflight:seed.parser_preflight};
 }
 async function start() {
   await open(fixture.bundle,['--user-data-dir='+fixture.userData]);
@@ -174,12 +176,25 @@ async function checkScience(importFixture) {
   if(importFixture){
     const job=await query('/api/imports',{source_path:recording});
     assert.ok(job.job_uuid,'Import was not accepted');
-    await poll('synthetic recording import',90000,async()=>{
-      const found=(await query('/api/jobs')).jobs.find(item=>item.job_uuid===job.job_uuid);
-      if(found && ['failed','interrupted','duplicate','complete_with_warnings','cancelled'].includes(found.status))
-        throw Error('Synthetic import ended '+found.status);
-      return found?.status==='complete';
-    });
+    let found;
+    try {
+      await poll('synthetic recording import',90000,async()=>{
+        found=(await query('/api/jobs')).jobs.find(item=>item.job_uuid===job.job_uuid);
+        if(found && ['failed','interrupted','duplicate','complete_with_warnings','cancelled'].includes(found.status))
+          throw Error('Synthetic import ended '+found.status);
+        return found?.status==='complete';
+      });
+    } catch(error) {
+      // Snapshot the failed job before ordinary Quit can change worker progress.
+      try {
+        receipt.import_failure=await captureImportFailure({fixtureRoot:fixture.root,
+          projectPath:project.path,jobUuid:job.job_uuid,observed:found,
+          python:path.join(generation,'Contents/Resources/runtime/python/bin/python3.11')});
+      } catch {
+        receipt.import_failure={status:'unavailable',reason:'diagnostic-capture-failed'};
+      }
+      throw error;
+    }
   }
   const overview=await query('/api/overview');
   assert.equal(overview.counts.epochs,epochs);
@@ -257,6 +272,8 @@ async function main() {
   } catch(error) {
     receipt.failed_stage=phase;
     receipt.error=error.message;
+    try {await save();}
+    catch {receipt.initial_failure_save='failed';} // Cleanup still runs; never replace the initial failure.
     if(target){
       try {receipt.failure_cleanup=await quit(false);}
       catch(cleanupError){receipt.failure_cleanup_error=cleanupError.message;}
@@ -271,4 +288,4 @@ async function main() {
       await fs.rm(root,{recursive:true});
   }
 }
-main().catch(error=>{console.error(error.message);process.exitCode=1;});
+if(require.main===module)main().catch(error=>{console.error(error.message);process.exitCode=1;});

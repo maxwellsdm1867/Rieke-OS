@@ -1,6 +1,6 @@
 {
   "format": "disco-adopted-port-checks",
-  "version": 5,
+  "version": 6,
   "discovery": [
     {
       "from": "AGENTS.md",
@@ -619,6 +619,7 @@
         "python/tests/test_desktop_release_plan.py",
         "python/disco/projects/project_inventory.py",
         "python/tests/test_workspace_project_inventory.py",
+        "tools/organization_e2e_*.py",
         "tools/verify.py",
         "tools/desktop_source_ci.py",
         "docs/dev/scientific-coverage.md"
@@ -775,6 +776,10 @@
           "python/tests/test_desktop_release_plan.py",
           "python/tests/test_workspace_project_inventory.py",
           "python/tests/test_workspace_process_heap.py",
+          "python/tests/test_organization_fixture.py",
+          "python/tests/test_startup_quit_fixture.py",
+          "python/tests/test_startup_quit_import_reader.py",
+          "python/tests/test_organization_readback_library.py",
           "python/tests/test_scientific_coverage.py",
           "python/tests/test_verify.py",
           "python/tests/test_desktop_source_ci.py"
@@ -800,7 +805,15 @@
           "desktop/tests/session-profiles.test.cjs",
           "desktop/tests/runtime-generations.test.cjs",
           "desktop/tests/project-views.test.cjs",
-          "desktop/tests/main-retained-views.test.cjs"
+          "desktop/tests/main-retained-views.test.cjs",
+          "desktop/tests/organization-acceptance-gate.test.cjs",
+          "desktop/tests/organization-maintenance-policy.test.cjs",
+          "desktop/tests/organization-provenance.test.cjs",
+          "desktop/tests/organization-renderer.test.cjs",
+          "desktop/tests/organization-runtime-admission.test.cjs",
+          "desktop/tests/organization-singleton-policy.test.cjs",
+          "desktop/tests/organization-transport.test.cjs",
+          "desktop/tests/organization-library.test.cjs"
         ]
       }
     },
@@ -7125,6 +7138,735 @@
           }
         ]
       }
-    ]
+    ],
+    "cycle_ratchet": {
+      "baseline_commit": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+      "reviewed_edges": [
+        {
+          "from": "python/disco/backup",
+          "to": "python/workspace_state_generation.py"
+        },
+        {
+          "from": "python/disco/backup",
+          "to": "python/workspace_state_snapshot.py"
+        },
+        {
+          "from": "python/disco/decisions",
+          "to": "python/disco/backup"
+        },
+        {
+          "from": "python/disco/decisions",
+          "to": "python/disco/metadata"
+        },
+        {
+          "from": "python/disco/decisions",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/disco/decisions",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/disco/decisions",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/disco/decisions",
+          "to": "python/workspace_protocol_state.py"
+        },
+        {
+          "from": "python/disco/decisions",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/disco/decisions",
+          "to": "python/workspace_state_snapshot.py"
+        },
+        {
+          "from": "python/disco/metadata",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/disco/metadata",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/disco/metadata",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/disco/metadata",
+          "to": "python/workspace_h5_attributes.py"
+        },
+        {
+          "from": "python/disco/metadata",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/disco/metadata",
+          "to": "python/workspace_state_generation.py"
+        },
+        {
+          "from": "python/disco/navigation",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/disco/navigation",
+          "to": "python/disco/metadata"
+        },
+        {
+          "from": "python/disco/navigation",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/disco/navigation",
+          "to": "python/workspace_h5_attributes.py"
+        },
+        {
+          "from": "python/disco/navigation",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/disco/navigation",
+          "to": "python/workspace_state_generation.py"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/workspace_desktop.py"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/workspace_launcher.py"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/workspace_native_mysql.py"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/workspace_portability.py"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/workspace_projects.py"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/workspace_startup_registry.py"
+        },
+        {
+          "from": "python/disco/projects",
+          "to": "python/workspace_state_generation.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/disco/metadata"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/workspace_export_artifacts.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/workspace_matlab.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/workspace_protocol_identity.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/workspace_protocol_state.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/workspace_state_generation.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/workspace_trace_binary.py"
+        },
+        {
+          "from": "python/disco/workbench",
+          "to": "python/workspace_trace_views.py"
+        },
+        {
+          "from": "python/lifecycle_diagnostic.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/lifecycle_diagnostic.py",
+          "to": "python/workspace_api.py"
+        },
+        {
+          "from": "python/lifecycle_diagnostic.py",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/recording_workspace.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/recording_workspace.py",
+          "to": "python/lifecycle_diagnostic.py"
+        },
+        {
+          "from": "python/recording_workspace.py",
+          "to": "python/workspace_h5_attributes.py"
+        },
+        {
+          "from": "python/recording_workspace.py",
+          "to": "python/workspace_import_progress.py"
+        },
+        {
+          "from": "python/recording_workspace.py",
+          "to": "python/workspace_native_mysql.py"
+        },
+        {
+          "from": "python/recording_workspace.py",
+          "to": "python/workspace_state_snapshot.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/disco/backup"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/disco/metadata"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_desktop.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_export_artifacts.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_h5_inbox.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_import_progress.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_launcher.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_lifecycle.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_matlab.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_native_mysql.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_project_servers.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_protocol_identity.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_protocol_state.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_qc.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_state_generation.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_state_snapshot.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_trace_binary.py"
+        },
+        {
+          "from": "python/workspace_api.py",
+          "to": "python/workspace_trace_workers.py"
+        },
+        {
+          "from": "python/workspace_app_routes.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_app_routes.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_app_routes.py",
+          "to": "python/workspace_portability.py"
+        },
+        {
+          "from": "python/workspace_app_routes.py",
+          "to": "python/workspace_startup_registry.py"
+        },
+        {
+          "from": "python/workspace_bootstrap.py",
+          "to": "python/lifecycle_diagnostic.py"
+        },
+        {
+          "from": "python/workspace_bootstrap.py",
+          "to": "python/workspace_installation.py"
+        },
+        {
+          "from": "python/workspace_bootstrap.py",
+          "to": "python/workspace_mysql_runtime.py"
+        },
+        {
+          "from": "python/workspace_desktop.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_desktop.py",
+          "to": "python/lifecycle_diagnostic.py"
+        },
+        {
+          "from": "python/workspace_desktop.py",
+          "to": "python/workspace_api.py"
+        },
+        {
+          "from": "python/workspace_desktop.py",
+          "to": "python/workspace_bootstrap.py"
+        },
+        {
+          "from": "python/workspace_desktop.py",
+          "to": "python/workspace_launcher.py"
+        },
+        {
+          "from": "python/workspace_desktop.py",
+          "to": "python/workspace_native_mysql.py"
+        },
+        {
+          "from": "python/workspace_desktop.py",
+          "to": "python/workspace_projects.py"
+        },
+        {
+          "from": "python/workspace_desktop.py",
+          "to": "python/workspace_startup_registry.py"
+        },
+        {
+          "from": "python/workspace_export_artifacts.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_export_artifacts.py",
+          "to": "python/workspace_linked_sqlite.py"
+        },
+        {
+          "from": "python/workspace_export_artifacts.py",
+          "to": "python/workspace_sqlite.py"
+        },
+        {
+          "from": "python/workspace_h5_attributes.py",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/workspace_h5_inbox.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_h5_inbox.py",
+          "to": "python/workspace_import_progress.py"
+        },
+        {
+          "from": "python/workspace_import_progress.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_installation.py",
+          "to": "python/workspace_projects.py"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/workspace_app_routes.py"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/workspace_desktop.py"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/workspace_installation.py"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/workspace_portability.py"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/workspace_project_servers.py"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/workspace_project_unmount.py"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/workspace_projects.py"
+        },
+        {
+          "from": "python/workspace_launcher.py",
+          "to": "python/workspace_startup_registry.py"
+        },
+        {
+          "from": "python/workspace_lifecycle.py",
+          "to": "python/workspace_project_unmount.py"
+        },
+        {
+          "from": "python/workspace_linked_sqlite.py",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/workspace_linked_sqlite.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_linked_sqlite.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_linked_sqlite.py",
+          "to": "python/workspace_sqlite.py"
+        },
+        {
+          "from": "python/workspace_matlab.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_matlab.py",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/workspace_matlab.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_matlab.py",
+          "to": "python/workspace_h5_attributes.py"
+        },
+        {
+          "from": "python/workspace_mysql_runtime.py",
+          "to": "python/lifecycle_diagnostic.py"
+        },
+        {
+          "from": "python/workspace_native_mysql.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_native_mysql.py",
+          "to": "python/workspace_mysql_runtime.py"
+        },
+        {
+          "from": "python/workspace_portability.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_portability.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_portability.py",
+          "to": "python/workspace_desktop.py"
+        },
+        {
+          "from": "python/workspace_portability.py",
+          "to": "python/workspace_native_mysql.py"
+        },
+        {
+          "from": "python/workspace_portability.py",
+          "to": "python/workspace_projects.py"
+        },
+        {
+          "from": "python/workspace_portability.py",
+          "to": "python/workspace_state_generation.py"
+        },
+        {
+          "from": "python/workspace_project_servers.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_project_servers.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_project_servers.py",
+          "to": "python/workspace_desktop.py"
+        },
+        {
+          "from": "python/workspace_project_servers.py",
+          "to": "python/workspace_native_mysql.py"
+        },
+        {
+          "from": "python/workspace_project_servers.py",
+          "to": "python/workspace_portability.py"
+        },
+        {
+          "from": "python/workspace_project_servers.py",
+          "to": "python/workspace_projects.py"
+        },
+        {
+          "from": "python/workspace_project_servers.py",
+          "to": "python/workspace_startup_registry.py"
+        },
+        {
+          "from": "python/workspace_project_unmount.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_project_unmount.py",
+          "to": "python/workspace_projects.py"
+        },
+        {
+          "from": "python/workspace_project_unmount.py",
+          "to": "python/workspace_startup_registry.py"
+        },
+        {
+          "from": "python/workspace_projects.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_projects.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_projects.py",
+          "to": "python/workspace_startup_registry.py"
+        },
+        {
+          "from": "python/workspace_protocol_identity.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_protocol_identity.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_protocol_identity.py",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/workspace_protocol_state.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_protocol_state.py",
+          "to": "python/disco/metadata"
+        },
+        {
+          "from": "python/workspace_protocol_state.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_protocol_state.py",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/workspace_protocol_state.py",
+          "to": "python/workspace_state_generation.py"
+        },
+        {
+          "from": "python/workspace_qc.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_qc.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_qc.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_qc.py",
+          "to": "python/workspace_api.py"
+        },
+        {
+          "from": "python/workspace_qc.py",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/workspace_service.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_service.py",
+          "to": "python/disco/metadata"
+        },
+        {
+          "from": "python/workspace_service.py",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/workspace_service.py",
+          "to": "python/disco/projects"
+        },
+        {
+          "from": "python/workspace_service.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_service.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_service.py",
+          "to": "python/workspace_h5_attributes.py"
+        },
+        {
+          "from": "python/workspace_service.py",
+          "to": "python/workspace_portability.py"
+        },
+        {
+          "from": "python/workspace_sqlite.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_sqlite.py",
+          "to": "python/disco/navigation"
+        },
+        {
+          "from": "python/workspace_sqlite.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_sqlite.py",
+          "to": "python/workspace_h5_attributes.py"
+        },
+        {
+          "from": "python/workspace_startup_registry.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_startup_registry.py",
+          "to": "python/workspace_projects.py"
+        },
+        {
+          "from": "python/workspace_state_generation.py",
+          "to": "python/disco/backup"
+        },
+        {
+          "from": "python/workspace_state_generation.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_state_snapshot.py",
+          "to": "python/disco/backup"
+        },
+        {
+          "from": "python/workspace_state_snapshot.py",
+          "to": "python/disco/decisions"
+        },
+        {
+          "from": "python/workspace_state_snapshot.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_state_snapshot.py",
+          "to": "python/recording_workspace.py"
+        },
+        {
+          "from": "python/workspace_state_snapshot.py",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/workspace_trace_binary.py",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/workspace_trace_views.py",
+          "to": "python/disco/metadata"
+        },
+        {
+          "from": "python/workspace_trace_views.py",
+          "to": "python/disco/workbench"
+        },
+        {
+          "from": "python/workspace_trace_views.py",
+          "to": "python/workspace_service.py"
+        },
+        {
+          "from": "python/workspace_trace_workers.py",
+          "to": "python/workspace_service.py"
+        }
+      ]
+    }
   }
 }
