@@ -570,11 +570,17 @@ class Acceptance {
     await this.page.getByRole('button',{name:'View tree',exact:true}).click();
     const editor=this.page.locator('.column-tree.is-edit-tree:visible');
     await editor.waitFor({state:'visible'});assert.equal(await editor.count(),1);
-    const cellButton=editor.locator('.tp-group-tag-wrap > button.tp-branch').filter({hasText:'Synthetic cell B'});
-    await cellButton.waitFor({state:'visible'});assert.equal(await cellButton.count(),1);
-    await cellButton.locator('xpath=..').getByRole('button',{name:'Tag this group · 2 matching epochs',exact:true}).click();
+    // The fixed fixture has one two-epoch group; a joint split may display its
+    // start time instead of the cell label. Never choose an arbitrary match.
+    assert.equal(this.oracle.tag_ids.length,2);
+    const group=editor.getByRole('button',{name:'Tag this group · 2 matching epochs',exact:true});
+    await group.waitFor({state:'visible'});assert.equal(await group.count(),1);
+    await group.click();
     const dialog=this.page.getByRole('dialog',{name:'Tag this group',exact:true});
-    await dialog.getByRole('button',{name:'Tag matching epochs · 2 epochs',exact:true}).click();
+    await dialog.waitFor({state:'visible'});
+    // Plain cells offer a target choice; joint groups preview epochs on open.
+    const epochChoice=dialog.getByRole('button',{name:'Tag matching epochs · 2 epochs',exact:true});
+    if(await epochChoice.isVisible())await epochChoice.click();
     await dialog.getByRole('combobox',{name:'Tag 2 selected epochs',exact:true}).fill(this.tag);
     this.assertActive();
     await dialog.getByRole('button',{name:'Add selected tag',exact:true}).click();

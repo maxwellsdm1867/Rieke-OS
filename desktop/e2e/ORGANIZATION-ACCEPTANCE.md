@@ -494,8 +494,12 @@ Diagnostics neither clear the original failure nor establish cleanup or success.
 Inspection enters through the always-visible Inspect tab, whose production handler
 resets inspection navigation even when the prior Inspect panel was retained. Group
 tagging first focuses a cell-B epoch, opens View tree, and uses the visible column
-editor's cell-B branch and exact two-epoch Tag control. The browse-only split tree
-does not provide group-tag controls. One fresh group preview and one group-save
+editor's unique exact two-epoch Tag control. A joint split can label this group by
+start time; cell display labels are not an identity requirement. Missing or
+ambiguous two-epoch controls fail before opening the tag editor. After the dialog
+is visible, a plain-cell epoch choice is used when present; joint groups preview
+epochs automatically. The browse-only split tree does not provide group-tag
+controls. One fresh group preview and one group-save
 response from this session are required, followed by exact UUID/profile readback.
 The controller returns through Back to split tree before opening export controls.
 
