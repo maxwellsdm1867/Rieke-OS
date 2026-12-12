@@ -372,6 +372,37 @@ test('Quit transport observations qualify only after complete actual shutdown pr
     assert.ok(calls.indexOf(step)<calls.indexOf('final-observation'));
   assert.equal(app.quitDelivered,true);assert.equal(a.app,null);assert.ok(!calls.includes('fallback'));
 });
+test('failure cleanup preserves the first failed disconnect when the next observation closes late',async()=>{
+  const {a,app,calls}=quitFixture({fault:'socket-unconfirmed',transportError:false}),writes=[];
+  a.captureFailureDiagnostics=async()=>({status:'unavailable'});
+  a.write=async()=>writes.push(JSON.parse(JSON.stringify(a.receipt)));
+  a.owner.stopObservation=async()=>{};
+  for(const transport of [app.nodeTransport,app.rendererTransport]) {
+    const settle=transport.settleClose.bind(transport);let attempts=0;
+    transport.settleClose=async()=>{
+      attempts++;await settle();
+      if(attempts===1)return false;
+      transport.closeEvidence=()=>({socket_present:true,ready_state:'CLOSED',controller_close_requested:true,close_event_observed:true});
+      return true;
+    };
+  }
+  await a.finishFailure(Error('original workflow failure'));
+  const receipt=writes.at(-1),first=receipt.launcher_failure.first_instrumentation_disconnect;
+  assert.equal(receipt.status,'failed');assert.equal(receipt.failure_cleanup.status,'failed');
+  assert.equal(receipt.process_sessions,undefined);assert.equal(calls.filter(x=>x==='normal-quit').length,1);
+  assert.equal(first.instrumentation_sockets_closed,false);
+  for(const channel of ['node','renderer']) {
+    assert.equal(first.channels[channel].settled_closed,false);
+    assert.equal(first.channels[channel].ready_state,'CLOSING');
+    assert.equal(first.channels[channel].close_event_observed,false);
+    assert.equal(receipt.instrumentation_cleanup.channels[channel].settled_closed,true);
+    assert.equal(receipt.instrumentation_cleanup.channels[channel].ready_state,'CLOSED');
+  }
+  assert.equal(receipt.instrumentation_cleanup.instrumentation_sockets_closed,true);
+  assert.deepEqual(app.evidence().first_instrumentation_disconnect,first);
+  first.channels.node.settled_closed=true;
+  assert.equal(app.evidence().first_instrumentation_disconnect.channels.node.settled_closed,false,'Receipt consumers cannot rewrite the retained first snapshot');
+});
 for(const fault of ['preexisting','protocol','owner-unconfirmed','admission-unretired','native-unclean','runtime-retained','socket-unconfirmed'])
   test('Quit retains failure for '+fault+' despite a transport error and root exit',async()=>{
     const {a,app}=quitFixture({fault});await assert.rejects(a.quit());

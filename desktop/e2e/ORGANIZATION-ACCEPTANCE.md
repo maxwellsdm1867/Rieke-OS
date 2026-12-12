@@ -422,8 +422,10 @@ protocol errors always remain fatal. Socket closure alone never proves applicati
 exit. Disconnect receipts retain each channel's own settled result, socket ready
 state, close-request flag and observed-close-event flag. Launcher snapshots retain
 those current states as well. These fixed fields omit endpoint URLs and close-event
-payloads; a late close cannot rewrite an earlier disconnect receipt. The existing
-one-second socket-close deadline and strict all-channel predicate remain unchanged.
+payloads. Launcher evidence preserves one independent first-disconnect snapshot
+before any caller assertion, so failure cleanup's later disconnect observation
+cannot replace the original failed channels. A late close cannot rewrite an
+earlier disconnect receipt. The existing one-second socket-close deadline and strict all-channel predicate remain unchanged.
 
 Every initial/project/reopen binding checks sandbox, context isolation, disabled
 Node integration and web security on that exact scientific WebContents ID, with

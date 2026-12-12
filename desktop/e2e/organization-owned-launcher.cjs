@@ -170,7 +170,7 @@ class OwnedApplication {
     this.child=null;this.endpoints={};this.errors=[];this.lines=[];this.logBytes=0;this.streamBuffers={stdout:'',stderr:''};
     this.nodeTransport=null;this.rendererTransport=null;this.inspector=null;this.browser=null;this.attached=false;
     this.waitingForDebugger=false;this.quitRequested=false;this.quitDelivered=false;this.exit=null;
-    this.quitTransportErrors=[];this.socketErrorObservations=[];
+    this.quitTransportErrors=[];this.socketErrorObservations=[];this.firstDisconnect=null;
   }
   fail(message){if(this.errors.length<20)this.errors.push(safeMessage(message));}
   assertHealthy(){assert.deepEqual([...this.errors,...this.quitTransportErrors.map(row=>row.message)],[],'Owned launcher observation incomplete');}
@@ -328,13 +328,18 @@ class OwnedApplication {
         const settled_closed=await transport.settleClose();
         return [channel,{settled_closed,...transport.closeEvidence()}];
       }));
-    return {instrumentation_sockets_closed:rows.every(([,row])=>row.settled_closed),
+    const result={instrumentation_sockets_closed:rows.every(([,row])=>row.settled_closed),
       application_exit_not_implied:true,channels:Object.fromEntries(rows)};
+    // Keep one bounded snapshot before a caller can reject failed closure. A
+    // later cleanup observation or receipt consumer cannot rewrite that result.
+    this.firstDisconnect??=JSON.parse(JSON.stringify(result));
+    return result;
   }
   evidence() {return {pid:this.child?.pid,anchored_created:this.rootCreated,
     endpoint_hashes:Object.fromEntries(Object.entries(this.endpoints).map(([kind,value])=>[kind,{sha256:value.sha256,host:value.host,port:value.port}])),
     errors:[...this.errors],quit_requested:this.quitRequested,quit_delivered:this.quitDelivered,
     provisional_quit_transport_errors:this.quitTransportErrors.map(row=>({...row})),socket_error_observations:this.socketErrorObservations.map(row=>({...row})),output_lines:this.lines,output_bytes:this.logBytes,exit:this.exit,
+    first_instrumentation_disconnect:JSON.parse(JSON.stringify(this.firstDisconnect)),
     instrumentation_socket_states:Object.fromEntries(Object.entries({node:this.nodeTransport,renderer:this.rendererTransport})
       .filter(([,transport])=>transport).map(([channel,transport])=>[channel,transport.closeEvidence()])),
     main_attached:!!this.inspector,renderer_attached:this.attached,waiting_for_debugger:this.waitingForDebugger};}
