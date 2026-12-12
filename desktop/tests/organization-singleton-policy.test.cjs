@@ -77,9 +77,12 @@ function exitFixture({verified,exists=false}) {
   const moduleObject={exports:{}},realRequire=createRequire(filename),socket='/external/scoped_dirABC123/SingletonSocket';let reads=0;
   function requireMock(name) {
     if(name==='node:fs/promises')return {lstat:async name=>{assert.equal(name,socket);reads++;if(exists)return {};throw Object.assign(Error('absent'),{code:'ENOENT'});}};
-    if(name==='node:child_process')return {spawn:()=>{
+    if(name==='node:child_process')return {spawn:(_file,_args,{stdio})=>{
       const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.stdin=new EventEmitter();
-      child.stdin.end=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from('[]'));child.emit('close',0);});return child;
+      const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from('[]'));child.emit('close',0);});
+      if(stdio[0]==='ignore'){child.stdin=null;complete();}
+      else child.stdin.end=complete;
+      return child;
     }};
     return realRequire(name);
   }
