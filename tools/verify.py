@@ -17,6 +17,7 @@ import platform
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -29,6 +30,7 @@ import integration_scope
 
 ROOT = Path(__file__).resolve().parents[1]
 FORMAT = 'disco-verification'
+PLAN_BYTE_LIMIT = 4 * 1024 * 1024
 PROFILES = ('diagnostic', 'source', 'pr')
 INPUTS = (
     'tools/verify.py', 'tools/architecture_guard.py', 'tools/architecture_module_policy.py',
@@ -192,9 +194,9 @@ def plan(root, base, head='HEAD', profile='pr'):
             'qualification': 'none', 'independent_review': 'not-performed'}
 
 
-def command_steps(root, selected):
+def command_steps(root, selected, *, python=None):
     """Mirror the existing source workflow; do not replace its policy owners."""
-    py = sys.executable
+    py = python or sys.executable
     guard = [py, '-B', str(root / 'tools/architecture_guard.py')]
     steps = [('architecture-metadata', guard + ['check', '--language', 'metadata'], root, None)]
     if selected['profile'] == 'diagnostic':
@@ -237,6 +239,100 @@ def pending_requirements(selected):
         if required and name != 'pages':
             requirements.append('integration-' + name)
     return requirements
+
+
+def plan_checks(root, selected, *, python=None):
+    return [{'id': name, 'command': command, 'cwd': str(cwd), 'summary_kind': kind}
+            for name, command, cwd, kind in command_steps(root, selected, python=python)]
+
+
+def detailed_plan(root, base, head='HEAD', profile='pr'):
+    selected = plan(root, base, head, profile)
+    selected['checks'] = plan_checks(root, selected)
+    selected['pending_requirements'] = pending_requirements(selected)
+    return selected
+
+
+def read_saved_plan(path, expected_sha256):
+    if not re.fullmatch('[0-9a-f]{64}', expected_sha256):
+        raise ValueError('Plan validation requires an independently supplied lowercase SHA-256')
+    path = path.absolute()
+    if os.path.normpath(path) != str(path):
+        raise ValueError('Saved plan must be a canonical regular file, without symlinks')
+    # Bind each ancestor before opening its child. A pathname precheck cannot
+    # prevent a directory from being replaced by a symlink before a later open.
+    descriptor = None
+    try:
+        descriptor = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for component in path.parts[1:-1]:
+            child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        child = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=descriptor)
+        os.close(descriptor)
+        descriptor = child
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError('Saved plan must be a regular file')
+        with os.fdopen(descriptor, 'rb') as stream:
+            descriptor = None
+            raw = stream.read(PLAN_BYTE_LIMIT + 1)
+    except OSError as error:
+        raise ValueError('Saved plan must be a canonical regular file, without symlinks') from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    if not 0 < len(raw) <= PLAN_BYTE_LIMIT:
+        raise ValueError('Saved plan is empty or exceeds the 4 MiB limit')
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ValueError('Saved plan SHA-256 differs')
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError('Saved plan contains duplicate JSON fields')
+            result[key] = value
+        return result
+    def nonfinite(_value):
+        raise ValueError('Saved plan contains a nonfinite number')
+    try:
+        return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+    except RecursionError as error:
+        raise ValueError('Saved plan JSON nesting exceeds the parser limit') from error
+
+
+def validate_plan(root, base, saved_path, expected_sha256):
+    """Compare retained plan data with current owners; never execute its commands."""
+    if not re.fullmatch('[0-9a-f]{40}', base) or base == '0' * 40:
+        raise ValueError('Plan validation requires an explicit full ancestor SHA')
+    fresh = detailed_plan(root, base, profile='pr')
+    saved = read_saved_plan(saved_path, expected_sha256)
+    try:
+        saved_root = saved['harness']['root']
+        saved_python = saved['checks'][0]['command'][0]
+    except (KeyError, IndexError, TypeError) as error:
+        raise ValueError('Saved plan lacks its harness and complete command descriptions') from error
+    for value in (saved_root, saved_python):
+        if (not isinstance(value, str) or '\0' in value or not Path(value).is_absolute()
+                or str(Path(value)) != value or os.path.normpath(value) != value):
+            raise ValueError('Plan relocation requires canonical absolute paths')
+    if not re.fullmatch(r'python(?:[23](?:\.\d+){0,2})?', Path(saved_python).name):
+        raise ValueError('Plan relocation requires a Python executable path')
+    # Reconstruct descriptions through the existing owner at the recorded
+    # location. These paths are strings only: never resolve/read/execute them.
+    portable = {**fresh, 'harness': {**fresh['harness'], 'root': saved_root},
+                'checks': plan_checks(Path(saved_root), fresh, python=saved_python)}
+    # JSON comparison keeps bool/int and int/float substitutions distinct.
+    if json.dumps(saved, sort_keys=True, allow_nan=False) != json.dumps(portable, sort_keys=True, allow_nan=False):
+        raise ValueError('Saved PR plan differs from the current source, policy or required checks')
+    if snapshot(root) != fresh['source'] or input_hashes(root) != fresh['input_sha256']:
+        raise ValueError('Source or verification policy changed during plan validation')
+    return {'format': FORMAT, 'version': 1, 'mode': 'validate-plan', 'status': 'passed',
+            'profile': 'pr', 'source': fresh['source'], 'base': fresh['base'],
+            'input_sha256': fresh['input_sha256'], 'plan_sha256': expected_sha256,
+            'pending_requirements': fresh['pending_requirements'], 'checks_executed': False,
+            'qualification': 'none', 'independent_review': 'not-performed',
+            'limits': ['Plan identity only; no source checks, native work or performance execution.',
+                       'The supplied digest and review authority must be established independently.']}
 
 
 def exclusive_output(root, output):
@@ -535,16 +631,19 @@ def main(argv=None):
     item.add_argument('--profile', choices=desktop_source_ci.SCIENTIFIC_PROFILES, required=True)
     item.add_argument('--expected', type=Path, required=True, help='Externally reviewed identity and artifact bindings')
     item.add_argument('--output', type=Path, required=True)
+    item = sub.add_parser('validate-plan', help='Read-only validation of a saved PR plan against this checkout')
+    item.add_argument('--base', required=True, help='Independently selected full ancestor SHA')
+    item.add_argument('--plan', type=Path, required=True)
+    item.add_argument('--sha256', required=True, help='Independently supplied SHA-256 of the saved plan bytes')
     args = parser.parse_args(argv)
     try:
         root = args.root.resolve(strict=True)
         if args.mode == 'doctor':
             result = doctor(root)
         elif args.mode == 'plan':
-            result = plan(root, args.base, args.head, args.profile)
-            result['checks'] = [{'id': name, 'command': command, 'cwd': str(cwd), 'summary_kind': kind}
-                                for name, command, cwd, kind in command_steps(root, result)]
-            result['pending_requirements'] = pending_requirements(result)
+            result = detailed_plan(root, args.base, args.head, args.profile)
+        elif args.mode == 'validate-plan':
+            result = validate_plan(root, args.base, args.plan, args.sha256)
         elif args.mode == 'run':
             result = run(root, args.base, args.head, args.profile, args.output)
         elif args.mode == 'scientific':

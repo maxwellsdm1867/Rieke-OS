@@ -27,7 +27,7 @@ an unavailable prerequisite, partial run, skipped case or timeout into success.
 | [benchmark_routes.py](benchmark_routes.py) | `run --source-root --output [--profile NAME]`, `pair --baseline-source --source-root --output`, `compare BASELINE CANDIDATE --output`; million-epoch backend route track (production Flask routes, real sealed metadata index, SQL doubles, no H5/traces/browser). Each case records one cold and three warm samples plus a separate cProfile counting pass (attestations, generation reads, SQLite statements, deep copies, witness/marshal calls, bytes). Profiles 1M/1M, 1M/20k and 100k/100k show flat versus growing work. Diagnostic only; not part of the required CI families. |
 | [benchmark_ci.py](benchmark_ci.py) | `resolve`, `run --family backend|browser`, `aggregate`; resolves immutable source roles, schedules distinct SHAs serially within each family, preserves byte-identical role aliases and requires complete passing family evidence. It orchestrates existing benchmarks without changing their receipts, cases or thresholds. |
 | [benchmark_native.py](benchmark_native.py) | `--evidence-root` with attachment arguments or `--verify`; binds immutable native research evidence and preserves the measured commit. An attachment does not grant release qualification. |
-| [verify.py](verify.py) | Existing source `doctor`, `plan`, `run` and `compare`; `scientific --profile --expected --output` only validates retained scientific coverage. Read [the input and trust contract](../docs/dev/scientific-coverage.md). It never launches native work, qualifies a release or clears the PR adapter's pending requirements. |
+| [verify.py](verify.py) | `doctor`, `plan`, `run` and `compare` orchestrate existing owners. [`validate-plan`](#unified-verification-and-saved-plans) checks saved PR plans without executing checks. [`scientific --profile --expected --output`](../docs/dev/scientific-coverage.md) validates retained coverage without launching native work, qualifying a release or clearing pending PR requirements. |
 
 Mapped Python and frontend test workers have a 600-second limit; desktop workers
 retain 180 seconds. A timeout fails with partial output and the selected command
@@ -94,6 +94,57 @@ tampering and prohibits transferring evidence by moving production into docs.
 The [preload test](../python/tests/test_benchmark_preload.py) covers the existing
 frontend test environment contract. These are evidence-validation tests, not
 instructions to execute benchmarks or native attachments now.
+
+## Unified verification and saved plans
+
+`verify.py plan --base <ancestor> --profile pr` describes the existing architecture,
+integration and release selectors, source/tree identities, policy hashes, command
+descriptions and pending requirements. Its `disco-verification` version-1 output
+is the saved plan consumed by `validate-plan`; there is no separate CI plan schema.
+The older core `plan.json` written by `run` lacks command descriptions and pending
+requirements and is not an accepted saved-plan input.
+
+From a clean committed checkout, retain the plan outside the source tree:
+
+```sh
+python3 -B tools/verify.py plan --base <full-ancestor-sha> --profile pr > /owned/plan.json
+python3 -B tools/verify.py validate-plan --base <full-ancestor-sha> \
+  --plan /owned/plan.json --sha256 <independently-supplied-plan-sha256>
+```
+
+The caller selects the immutable ancestor and expected digest independently.
+Validation requires the current checkout HEAD and tree, clean Git state, identical
+verification inputs, all selectors, the exact ordered checks and pending list,
+and `profile: "pr"`. Unknown/missing fields and type substitutions fail. It
+recomputes through the existing owners; it never runs the artifact's commands,
+imports its code, resolves its harness paths or accesses a scientific project.
+
+Only runner-location differences are permitted: the recorded canonical absolute
+`harness.root`, the command/cwd paths derived from that root by the existing
+command builder, and one consistent canonical absolute Python executable path.
+The executable basename must be `python`, `python2`, `python3`, or a dotted version
+such as `python3.11`. This permits location changes; it does not validate the
+interpreter's version or environment. All other command tokens remain exact.
+The current checkout's own `--root` restriction remains in force.
+
+Plan files must be canonical regular files without symlinks, at most 4 MiB.
+The reader binds every ancestor using a no-follow directory descriptor and opens
+the regular leaf relative to that descriptor. Replacing a not-yet-opened component
+with a link is rejected; replacing an already opened parent cannot redirect its
+child read. Cyclic links return the same JSON failure contract as other bad paths.
+The reader rejects missing/empty files, special files, duplicate JSON fields,
+nonfinite numbers, malformed JSON and digest disagreement. Exit 0 means only
+that plan validation passed; failures return exit 1 with a JSON error. Success
+retains `qualification: "none"`, `independent_review: "not-performed"`, all pending
+requirements and `checks_executed: false`. No source/native/performance or PR
+requirement is discharged. Hash agreement does not establish review authority.
+
+Public CLI controls in [test_verify.py](../python/tests/test_verify.py) cover real
+Git histories, normal/stacked/documentation selections, clone/interpreter
+relocation, tampered commands and policies, stale/dirty source, malformed inputs
+and non-execution. Migration task 04a is this local validation seam. CI workflow
+wiring, authenticated remote evidence and independent current-head review remain
+separate task 04b work; existing publication and integration gates are unchanged.
 
 ## Desktop build, profile, release and diagnostics
 
