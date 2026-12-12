@@ -128,6 +128,10 @@ interpreter's version or environment. All other command tokens remain exact.
 The current checkout's own `--root` restriction remains in force.
 
 Plan files must be canonical regular files without symlinks, at most 4 MiB.
+The reader binds every ancestor using a no-follow directory descriptor and opens
+the regular leaf relative to that descriptor. Replacing a not-yet-opened component
+with a link is rejected; replacing an already opened parent cannot redirect its
+child read. Cyclic links return the same JSON failure contract as other bad paths.
 The reader rejects missing/empty files, special files, duplicate JSON fields,
 nonfinite numbers, malformed JSON and digest disagreement. Exit 0 means only
 that plan validation passed; failures return exit 1 with a JSON error. Success

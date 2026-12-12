@@ -255,13 +255,30 @@ def read_saved_plan(path, expected_sha256):
     if not re.fullmatch('[0-9a-f]{64}', expected_sha256):
         raise ValueError('Plan validation requires an independently supplied lowercase SHA-256')
     path = path.absolute()
-    if path.resolve(strict=True) != path:
+    if os.path.normpath(path) != str(path):
         raise ValueError('Saved plan must be a canonical regular file, without symlinks')
-    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(descriptor, 'rb') as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+    # Bind each ancestor before opening its child. A pathname precheck cannot
+    # prevent a directory from being replaced by a symlink before a later open.
+    descriptor = None
+    try:
+        descriptor = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for component in path.parts[1:-1]:
+            child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        child = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=descriptor)
+        os.close(descriptor)
+        descriptor = child
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
             raise ValueError('Saved plan must be a regular file')
-        raw = stream.read(PLAN_BYTE_LIMIT + 1)
+        with os.fdopen(descriptor, 'rb') as stream:
+            descriptor = None
+            raw = stream.read(PLAN_BYTE_LIMIT + 1)
+    except OSError as error:
+        raise ValueError('Saved plan must be a canonical regular file, without symlinks') from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
     if not 0 < len(raw) <= PLAN_BYTE_LIMIT:
         raise ValueError('Saved plan is empty or exceeds the 4 MiB limit')
     if hashlib.sha256(raw).hexdigest() != expected_sha256:

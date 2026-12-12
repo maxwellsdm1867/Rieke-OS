@@ -219,6 +219,74 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
             self.assertEqual(json.loads(result.stdout)['status'], 'failed')
 
+    def test_saved_plan_cyclic_links_return_json_failures(self):
+        selected = self.cli('plan', '--base', self.base)
+        raw = json.dumps(selected).encode()
+        cyclic = self.temp / 'cyclic-plan.json'
+        cyclic.symlink_to(cyclic.name)
+        loop = self.temp / 'cyclic-directory'
+        loop.symlink_to(loop.name, target_is_directory=True)
+        for path in (cyclic, loop / 'plan.json'):
+            result = subprocess.run([sys.executable, '-B', str(self.root / 'tools/verify.py'),
+                'validate-plan', '--base', self.base, '--plan', str(path),
+                '--sha256', hashlib.sha256(raw).hexdigest()], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout)['status'], 'failed', result.stderr)
+            self.assertNotIn('Traceback', result.stderr)
+
+    def test_saved_plan_rejects_leaf_and_ancestor_replacement_before_open(self):
+        raw = b'{"retained":"owned bytes"}'
+        for target in ('leaf', 'ancestor'):
+            with self.subTest(target=target):
+                parent = self.temp / target
+                parent.mkdir()
+                saved = parent / 'plan.json'
+                saved.write_bytes(raw)
+                outside = self.temp / (target + '-outside')
+                outside.mkdir()
+                (outside / 'plan.json').write_bytes(raw)
+                original_open = os.open
+                swapped = False
+                def replace(name, flags, *args, **kwargs):
+                    nonlocal swapped
+                    component = saved.name if target == 'leaf' else parent.name
+                    if not swapped and str(name) in (str(saved), component):
+                        if target == 'leaf':
+                            saved.rename(parent / 'retained.json')
+                            saved.symlink_to(outside / 'plan.json')
+                        else:
+                            parent.rename(self.temp / (target + '-retained'))
+                            parent.symlink_to(outside, target_is_directory=True)
+                        swapped = True
+                    return original_open(name, flags, *args, **kwargs)
+                with patch.object(os, 'open', side_effect=replace):
+                    with self.assertRaises((ValueError, OSError)):
+                        verify.read_saved_plan(saved, hashlib.sha256(raw).hexdigest())
+                self.assertTrue(swapped, 'Control must replace the path at the actual file-opening boundary')
+
+    def test_saved_plan_pins_opened_ancestor_before_a_late_replacement(self):
+        parent = self.temp / 'pinned-parent'
+        parent.mkdir()
+        saved = parent / 'plan.json'
+        raw = b'{"retained":"original bytes"}'
+        saved.write_bytes(raw)
+        outside = self.temp / 'outside-parent'
+        outside.mkdir()
+        (outside / 'plan.json').write_text('{"retained":"redirected bytes"}')
+        original_open = os.open
+        swapped = False
+        def replace(name, flags, *args, **kwargs):
+            nonlocal swapped
+            if not swapped and str(name) in (str(saved), saved.name):
+                parent.rename(self.temp / 'retained-parent')
+                parent.symlink_to(outside, target_is_directory=True)
+                swapped = True
+            return original_open(name, flags, *args, **kwargs)
+        with patch.object(os, 'open', side_effect=replace):
+            value = verify.read_saved_plan(saved, hashlib.sha256(raw).hexdigest())
+        self.assertTrue(swapped)
+        self.assertEqual(value, {'retained': 'original bytes'})
+
     def test_saved_plan_preserves_existing_owners_for_normal_stacked_and_documentation_changes(self):
         base = self.base
         for stage in ('documentation', 'normal', 'stacked-documentation'):
