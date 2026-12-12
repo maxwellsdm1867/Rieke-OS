@@ -178,7 +178,7 @@ class UnmountTests(unittest.TestCase):
         from workspace_desktop import DesktopBoundary
         from werkzeug.test import Client
         from werkzeug.wrappers import Response
-        app=Flask('desktop');register_project_routes(app,retinanalysis_dir=self.root,project_dir=self.path)
+        app=Flask('desktop',root_path=str(self.root));register_project_routes(app,retinanalysis_dir=self.root,project_dir=self.path)
         app.extensions['desktop_stop_database']=self.stop
         app.extensions['shutdown_project_server']=self.shutdown.set
         pending=[True];app.extensions['project_active_writers']=lambda:pending[0]

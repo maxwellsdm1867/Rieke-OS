@@ -4,7 +4,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import sqlite3
 import zipfile
 
@@ -12,6 +14,49 @@ import zipfile
 def digest(path):
     with Path(path).open('rb') as handle:
         return hashlib.file_digest(handle, 'sha256').hexdigest()
+
+
+def verify_library_source(projects_root, project_root, project_uuid, source_sha256):
+    """Independently admit this fixture's sibling library, never a parent prefix."""
+    uuid = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    assert isinstance(project_uuid, str) and re.fullmatch(uuid, project_uuid), 'Exact project UUID required'
+    assert isinstance(source_sha256, str) and re.fullmatch(r'[0-9a-f]{64}', source_sha256), 'Exact source hash required'
+
+    def canonical(value, directory=False):
+        value = Path(value)
+        assert value.is_absolute() and str(value) == os.path.normpath(str(value)), 'Canonical absolute path required'
+        assert value.resolve(strict=True) == value and not value.is_symlink(), 'Linked library path refused'
+        assert value.is_dir() if directory else value.is_file(), 'Expected regular directory or file'
+        return value
+
+    projects_root = canonical(projects_root, True)
+    project_root = canonical(project_root, True)
+    assert project_root.parent == projects_root, 'Project must be an immediate owned child'
+    library = canonical(projects_root / 'recordings', True)
+    directory = canonical(library / source_sha256, True)
+    source = canonical(directory / 'synthetic.h5')
+    assert source.stat().st_nlink == 1, 'Synthetic source must not be hard-linked'
+
+    def read(filename):
+        filename = canonical(filename)
+        assert filename.stat().st_size <= 1024 * 1024, 'Bounded library metadata required'
+        return json.loads(filename.read_text())
+
+    project = read(project_root / 'project.json')
+    assert project['format'] == 'recording-project' and type(project['version']) is int and project['version'] == 1
+    assert project['project_uuid'] == project_uuid, 'Project manifest identity differs'
+    marker = read(library / '.disco-library.json')
+    assert marker['format'] == 'disco-recording-library' and type(marker['version']) is int and marker['version'] == 1
+    assert isinstance(marker['library_uuid'], str) and re.fullmatch(uuid, marker['library_uuid'])
+    registry = read(projects_root / '.disco-recordings.json')
+    assert registry['format'] == 'disco-managed-recordings' and type(registry['version']) is int and registry['version'] == 2
+    assert list(registry['recordings']) == [source_sha256], 'Only the synthetic recording may be registered'
+    entry = registry['recordings'][source_sha256]
+    assert entry['path'] == 'recordings/' + source_sha256 + '/synthetic.h5', 'Library locator differs'
+    assert entry['owner_kind'] == 'library' and entry['owner_library_uuid'] == marker['library_uuid'], 'Library owner differs'
+    assert entry['consumers'] == [{'project_uuid': project_uuid, 'project_directory': project_root.name}], 'Library consumer differs'
+    assert digest(source) == source_sha256, 'Managed source differs from sealed input'
+    return source, marker['library_uuid']
 
 
 def check(args):
@@ -22,7 +67,8 @@ def check(args):
     assert oracle['format'] == 'disco-organization-oracle' and oracle['version'] == 1
     expected = {e['uuid']: e for e in oracle['epochs']}
     assert len(expected) == 63
-    root = args.project_root.resolve(strict=True)
+    managed_source, library_uuid = verify_library_source(args.projects_root, args.project_root,
+                                                       args.project_uuid, args.source_sha256)
     checked = set()
 
     def root_check(meta):
@@ -40,8 +86,8 @@ def check(args):
         assert meta['epoch']['attributes']['endTimeDotNetDateTimeOffsetTicks']==row['end_ticks']
 
     def stream_check(source, pointer, rate, units, row):
-        source = Path(source).resolve(strict=True)
-        assert source.is_relative_to(root), 'Export H5 pointer escaped owned project'
+        assert source == str(managed_source), 'Export H5 pointer differs from owned library source'
+        source = Path(source)
         assert pointer == row['stream_path'] and float(rate) == oracle['sample_rate'] and units == oracle['units']
         if source not in checked:
             assert digest(source) == args.source_sha256, 'Managed source differs from sealed input'
@@ -104,6 +150,7 @@ def check(args):
     experiment=experiments[0]
     assert experiment['h5_uuid']==oracle['experiment_uuid'] and experiment['label']==oracle['root_label']
     assert experiment['source_sha256']==args.source_sha256
+    assert experiment['h5_file']==str(managed_source), 'MAT experiment source differs from owned library'
     root_check(json.loads(experiment['source_metadata_json']))
     observed={kind:[] for kind in ('cells','groups','blocks','epochs','responses')}
     for cell in structs(experiment['cells']):
@@ -122,7 +169,7 @@ def check(args):
                     assert (cell_id,group_id,block_id)==(row['cell_uuid'],row['group_uuid'],row['block_uuid'])
                     assert epoch['source_sha256']==args.source_sha256
                     assert epoch['start_time']==row['start_time'] and epoch['end_time']==row['end_time']
-                    assert Path(epoch['h5_file']).resolve()==Path(experiment['h5_file']).resolve()
+                    assert epoch['h5_file']==str(managed_source), 'MAT epoch source differs from owned library'
                     detail_check(json.loads(epoch['source_metadata_json']),row)
                     assert structs(epoch['stimuli'])==[], 'Unexpected MAT stimuli'
                     responses=structs(epoch['responses']);assert len(responses)==1
@@ -140,14 +187,15 @@ def check(args):
             'sqlite_group_tag_membership':True,'mat_group_tag_membership':True,
             'mat_plain_file':True,'exported_identity_time_units_count_source_and_parameters_exact':True,
             'complete_mat_hierarchy_exact':True,'zero_stimuli':True,'mat_chronological_sequence_exact':True,
-            'managed_sources_checked':len(checked), 'sqlite_sha256':digest(args.sqlite), 'mat_sha256':digest(args.mat)}
+            'managed_sources_checked':len(checked), 'managed_library_uuid':library_uuid,
+            'project_uuid':args.project_uuid, 'sqlite_sha256':digest(args.sqlite), 'mat_sha256':digest(args.mat)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ('oracle','sqlite','mat','project-root','output'):
+    for name in ('oracle','sqlite','mat','project-root','projects-root','output'):
         parser.add_argument('--'+name,type=Path,required=True)
-    for name in ('source-sha256','tag','profile-uuid'):
+    for name in ('source-sha256','project-uuid','tag','profile-uuid'):
         parser.add_argument('--'+name,required=True)
     args = parser.parse_args()
     assert not args.output.exists() and not args.output.is_symlink(), 'Refuse receipt overwrite'

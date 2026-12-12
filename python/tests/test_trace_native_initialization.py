@@ -192,6 +192,7 @@ class NativeInitializationTests(unittest.TestCase):
 class DesktopInitializationOrderingTests(unittest.TestCase):
     def run_main(self, failure=None):
         import workspace_desktop as desktop
+        from disco.projects import staging
         from flask import Flask
         events = []
         with tempfile.TemporaryDirectory() as folder:
@@ -218,6 +219,7 @@ class DesktopInitializationOrderingTests(unittest.TestCase):
                 finally:
                     events.append('probe-closed')
             def launcher(*args, **kwargs):
+                sweep.assert_called_once_with()
                 events.append('launcher')
                 return Flask(__name__)
             def run():
@@ -229,7 +231,10 @@ class DesktopInitializationOrderingTests(unittest.TestCase):
             modules = {'workspace_bootstrap': bootstrap,
                        'workspace_launcher': types.SimpleNamespace(create_launcher=launcher),
                        'waitress': types.SimpleNamespace(create_server=lambda *a, **kw: server)}
+            # The real sweep can create preferences/staging-registry.lock after
+            # this synchronous server returns and its temporary state is gone.
             with patch.dict(sys.modules, modules), patch.dict(os.environ, {'RIEKE_DESKTOP_CAPABILITY': 'x' * 48}), \
+                    patch.object(staging, 'sweep_in_background', autospec=True) as sweep, \
                     patch.object(native, 'initialize_desktop_helper', side_effect=initialize), \
                     patch.object(desktop, 'DesktopServices'), patch.object(desktop, 'DesktopBoundary'), \
                     patch.object(desktop, '_SERVICES', None):
@@ -240,6 +245,10 @@ class DesktopInitializationOrderingTests(unittest.TestCase):
                         desktop.main(arguments)
                 else:
                     desktop.main(arguments)
+                if failure in ('validation', 'configuration'):
+                    sweep.assert_not_called()
+                else:
+                    sweep.assert_called_once_with()
         return events
 
     def test_after_runtime_validation_before_launcher_and_closed_after_normal_server(self):
