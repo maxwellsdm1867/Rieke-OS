@@ -343,7 +343,10 @@ function quitFixture({fault,transportError=true,exitCode=0,signal=null}={}) {
   const a=acceptance({filesystem,timer:(fn,ms)=>setTimeout(fn,Math.min(ms,25))}),app=new OwnedApplication({});
   const processHandle=new EventEmitter();processHandle.exitCode=null;a.process=processHandle;app.child=processHandle;
   a.app=app;a.project='project-id';a.projectPath=project;a.userData=state;a.session='owned-session';
-  const socket=channel=>({closed:false,close(){if(this.closed)return;this.closed=true;calls.push('disconnect-'+channel);},async settleClose(){this.close();return fault!=='socket-unconfirmed';}});
+  const socket=channel=>({closed:false,close(){if(this.closed)return;this.closed=true;calls.push('disconnect-'+channel);},
+    async settleClose(){this.close();return fault!=='socket-unconfirmed';},
+    closeEvidence(){return {socket_present:true,ready_state:this.closed?(fault==='socket-unconfirmed'?'CLOSING':'CLOSED'):'OPEN',
+      controller_close_requested:this.closed,close_event_observed:this.closed&&fault!=='socket-unconfirmed'};}});
   app.nodeTransport=socket('node');app.rendererTransport=socket('renderer');
   app.evaluate=async()=>{calls.push('fallback');throw Error('Fallback must not run for an available bridge');};
   a.page={evaluate:async()=>{

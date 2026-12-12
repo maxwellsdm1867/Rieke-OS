@@ -35,7 +35,7 @@ class SocketTransport {
   constructor(endpoint,onFailure,onSocketError=()=>{}) {
     this.endpoint=endpoint;this.onFailure=onFailure;this.onSocketError=onSocketError;this.socket=null;this.closed=false;this.closeRequested=false;
     this.queue=[];this.queuedBytes=0;this._onmessage=null;this._onclose=null;this.closeNotified=false;
-    this.protocolFailure=null;
+    this.protocolFailure=null;this.closeEventObserved=false;
   }
   set onmessage(handler) {
     this._onmessage=handler;
@@ -62,7 +62,7 @@ class SocketTransport {
         else {this.queuedBytes+=bytes;assert.ok(this.queue.length<128&&this.queuedBytes<=MAX_MESSAGE,'Protocol queue bound exceeded');this.queue.push(value);}
       }catch(_error){this.fail('Owned protocol message rejected');}
     });
-    this.socket.addEventListener('close',()=>{this.closed=true;this.notifyClose();});
+    this.socket.addEventListener('close',()=>{this.closeEventObserved=true;this.closed=true;this.notifyClose();});
     this.socket.addEventListener('error',()=>{
       // Retain even deliberate-close errors as observations. Only this actual
       // socket event has the transport category; protocol failures never do.
@@ -90,6 +90,13 @@ class SocketTransport {
     // Native WebSocket.close is a client socket handshake, never an app command.
     try {this.socket?.close(1000,'Controller disconnect');}catch(_error){/* retain blocked close evidence */}
     this.notifyClose();
+  }
+  closeEvidence() {
+    // Only fixed state/boolean facts: no endpoint, close reason or event payload.
+    // Adapter closure can precede the actual WebSocket handshake.
+    return {socket_present:!!this.socket,
+      ready_state:this.socket?(['CONNECTING','OPEN','CLOSING','CLOSED'][this.socket.readyState]||'UNKNOWN'):null,
+      controller_close_requested:this.closeRequested,close_event_observed:this.closeEventObserved};
   }
   async settleClose(timeout=1000) {
     this.close();
@@ -316,13 +323,20 @@ class OwnedApplication {
     this.quitDelivered=true;this.nodeTransport?.close();this.rendererTransport?.close();
   }
   async disconnect() {
-    const closed=await Promise.all([this.nodeTransport,this.rendererTransport].filter(Boolean).map(transport=>transport.settleClose()));
-    return {instrumentation_sockets_closed:closed.every(Boolean),application_exit_not_implied:true};
+    const rows=await Promise.all(Object.entries({node:this.nodeTransport,renderer:this.rendererTransport})
+      .filter(([,transport])=>transport).map(async([channel,transport])=>{
+        const settled_closed=await transport.settleClose();
+        return [channel,{settled_closed,...transport.closeEvidence()}];
+      }));
+    return {instrumentation_sockets_closed:rows.every(([,row])=>row.settled_closed),
+      application_exit_not_implied:true,channels:Object.fromEntries(rows)};
   }
   evidence() {return {pid:this.child?.pid,anchored_created:this.rootCreated,
     endpoint_hashes:Object.fromEntries(Object.entries(this.endpoints).map(([kind,value])=>[kind,{sha256:value.sha256,host:value.host,port:value.port}])),
     errors:[...this.errors],quit_requested:this.quitRequested,quit_delivered:this.quitDelivered,
     provisional_quit_transport_errors:this.quitTransportErrors.map(row=>({...row})),socket_error_observations:this.socketErrorObservations.map(row=>({...row})),output_lines:this.lines,output_bytes:this.logBytes,exit:this.exit,
+    instrumentation_socket_states:Object.fromEntries(Object.entries({node:this.nodeTransport,renderer:this.rendererTransport})
+      .filter(([,transport])=>transport).map(([channel,transport])=>[channel,transport.closeEvidence()])),
     main_attached:!!this.inspector,renderer_attached:this.attached,waiting_for_debugger:this.waitingForDebugger};}
 }
 module.exports={OwnedApplication,safeMessage,preparedRuntimeArguments};

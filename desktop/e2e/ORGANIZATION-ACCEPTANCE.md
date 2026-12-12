@@ -419,7 +419,11 @@ A controller close is not an application Quit: errors before the explicit Quit
 request remain permanent, including errors following controller-requested closure.
 During requested Quit, observations follow the complete shutdown proof above;
 protocol errors always remain fatal. Socket closure alone never proves application
-exit.
+exit. Disconnect receipts retain each channel's own settled result, socket ready
+state, close-request flag and observed-close-event flag. Launcher snapshots retain
+those current states as well. These fixed fields omit endpoint URLs and close-event
+payloads; a late close cannot rewrite an earlier disconnect receipt. The existing
+one-second socket-close deadline and strict all-channel predicate remain unchanged.
 
 Every initial/project/reopen binding checks sandbox, context isolation, disabled
 Node integration and web security on that exact scientific WebContents ID, with

@@ -50,6 +50,47 @@ test('instrumentation disconnect does not imply app exit or change its result',a
   const result=await app.disconnect();assert.equal(result.application_exit_not_implied,true);assert.equal(app.exit.code,7);
 });
 
+function plain(value){return JSON.parse(JSON.stringify(value));}
+test('close evidence separates adapter closure from an unresponsive socket',async()=>{
+  const f=fixture({finishes:false,closeError:false});await f.transport.connect(50);
+  const before=plain(f.transport.closeEvidence());
+  assert.deepEqual(before,{socket_present:true,ready_state:'OPEN',controller_close_requested:false,close_event_observed:false});
+  assert.equal(await f.transport.settleClose(5),false);
+  assert.deepEqual(plain(f.transport.closeEvidence()),{
+    socket_present:true,ready_state:'CLOSING',controller_close_requested:true,close_event_observed:false,
+  });
+  assert.deepEqual(before,{socket_present:true,ready_state:'OPEN',controller_close_requested:false,close_event_observed:false},'Earlier snapshots remain unchanged');
+});
+test('close diagnostics keep each channel outcome and exclude endpoint or event payloads',async()=>{
+  const good=fixture({closeError:false}),stalled=fixture({finishes:false,closeError:false});
+  await good.transport.connect(50);await stalled.transport.connect(50);
+  const app=new good.OwnedApplication({});app.nodeTransport=good.transport;app.rendererTransport=stalled.transport;
+  app.exit={code:0,signal:null};
+  const result=plain(await app.disconnect());
+  assert.equal(result.instrumentation_sockets_closed,false,'Successful app exit cannot qualify the stalled socket');
+  assert.equal(result.application_exit_not_implied,true);
+  assert.deepEqual(result.channels,{
+    node:{settled_closed:true,socket_present:true,ready_state:'CLOSED',controller_close_requested:true,close_event_observed:true},
+    renderer:{settled_closed:false,socket_present:true,ready_state:'CLOSING',controller_close_requested:true,close_event_observed:false},
+  });
+  const event=new Event('close');event.reason='ws://127.0.0.1/secret-endpoint';event.code=1006;
+  stalled.transport.socket.readyState=3;stalled.transport.socket.dispatchEvent(event);
+  assert.equal(result.channels.renderer.close_event_observed,false,'Late close cannot rewrite the failed receipt');
+  assert.deepEqual(plain(app.evidence().instrumentation_socket_states),{
+    node:{socket_present:true,ready_state:'CLOSED',controller_close_requested:true,close_event_observed:true},
+    renderer:{socket_present:true,ready_state:'CLOSED',controller_close_requested:true,close_event_observed:true},
+  });
+  assert.ok(!JSON.stringify(result).includes('ws://'));assert.ok(!JSON.stringify(app.evidence()).includes('secret-endpoint'));
+});
+test('close evidence distinguishes a missing socket from a real closed connection',async()=>{
+  const f=fixture(),app=new f.OwnedApplication({});app.nodeTransport=f.transport;
+  const result=plain(await app.disconnect());
+  assert.deepEqual(result.channels,{
+    node:{settled_closed:true,socket_present:false,ready_state:null,controller_close_requested:true,close_event_observed:false},
+  });
+  assert.equal(result.instrumentation_sockets_closed,true);
+});
+
 function startupFixture({budget=45000,spawnElapsed=0,anchorElapsed=0,announce=true,anchorError=null,announceOnDelay=false,delayOvershoot=0}={}) {
   const {EventEmitter}=require('node:events'),calls={spawn:0,anchor:[],listeners:0,budgets:[],delays:[],signals:0};let now=0,app;
   const announceEndpoints=()=>{app.endpoints={node:{host:'127.0.0.1',port:1111},renderer:{host:'127.0.0.1',port:2222}};};
