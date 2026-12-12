@@ -209,9 +209,10 @@ class OwnedApplication {
     assert.ok(Date.now()<end,'Owned startup deadline reached after process proof');
     while(!this.endpoints.node||!this.endpoints.renderer) {
       this.assertHealthy();assert.ok(!this.exit,'Owned process exited before attach');
-      assert.ok(Date.now()<end,'Both owned debug listeners unavailable; normal recovery required');await delay(25);
+      const remaining=end-Date.now();
+      assert.ok(remaining>0,'Both owned debug listeners unavailable; normal recovery required');await delay(Math.min(25,remaining));
     }
-    this.assertHealthy();
+    this.assertHealthy();assert.ok(Date.now()<end,'Owned startup deadline reached before listener proof');
     await this.owner.verifyDebugListeners([this.endpoints.node,this.endpoints.renderer].map(({host,port})=>({host,port})));
     this.nodeTransport=new SocketTransport(this.endpoints.node,message=>this.fail(message));
     await this.nodeTransport.connect(this.budget(10000));

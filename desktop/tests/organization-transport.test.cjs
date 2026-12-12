@@ -50,18 +50,19 @@ test('instrumentation disconnect does not imply app exit or change its result',a
   const result=await app.disconnect();assert.equal(result.application_exit_not_implied,true);assert.equal(app.exit.code,7);
 });
 
-function startupFixture({budget=45000,spawnElapsed=0,anchorElapsed=0,announce=true,anchorError=null}={}) {
-  const {EventEmitter}=require('node:events'),calls={spawn:0,anchor:[],listeners:0,budgets:[],signals:0};let now=0,app;
+function startupFixture({budget=45000,spawnElapsed=0,anchorElapsed=0,announce=true,anchorError=null,announceOnDelay=false,delayOvershoot=0}={}) {
+  const {EventEmitter}=require('node:events'),calls={spawn:0,anchor:[],listeners:0,budgets:[],delays:[],signals:0};let now=0,app;
+  const announceEndpoints=()=>{app.endpoints={node:{host:'127.0.0.1',port:1111},renderer:{host:'127.0.0.1',port:2222}};};
   const child=new EventEmitter();Object.assign(child,{pid:123,stdout:new EventEmitter(),stderr:new EventEmitter(),kill:()=>{calls.signals++;}});
   const owner={rootCreated:456,start:async(pid,options)=>{
     calls.anchor.push({pid,timeout:options?.timeout});now+=anchorElapsed;if(anchorError)throw anchorError;
-    if(announce)app.endpoints={node:{host:'127.0.0.1',port:1111},renderer:{host:'127.0.0.1',port:2222}};
+    if(announce)announceEndpoints();
   },verifyDebugListeners:async()=>{calls.listeners++;throw Error('stop after verified startup budget');}};
   const filename=path.resolve(__dirname,'../e2e/organization-owned-launcher.cjs'),realRequire=createRequire(filename),moduleObject={exports:{}};
   new vm.Script(fs.readFileSync(filename,'utf8'),{filename}).runInNewContext({
     require:name=>name==='node:child_process'?{spawn:()=>{calls.spawn++;now+=spawnElapsed;return child;}}:realRequire(name),
     module:moduleObject,process,Buffer,URL,Date:{now:()=>now},
-    setTimeout:(fn,ms)=>{queueMicrotask(()=>{now+=ms;fn();});return 1;},clearTimeout:()=>{}});
+    setTimeout:(fn,ms)=>{calls.delays.push(ms);queueMicrotask(()=>{now+=ms+delayOvershoot;if(announceOnDelay)announceEndpoints();fn();});return 1;},clearTimeout:()=>{}});
   app=new moduleObject.exports.OwnedApplication({bundle:'/owned/Disco.app',userData:'/owned/profile',env:{},owner,
     budget:cap=>{calls.budgets.push(cap);return budget;}});
   return {app,calls,now:()=>now};
@@ -76,6 +77,17 @@ for(const budget of [45000,1250])test(`anchor and announcements share the same $
   const f=startupFixture({budget,anchorElapsed:budget-25,announce:false});
   await assert.rejects(f.app.start(),/Both owned debug listeners unavailable/);
   assert.equal(f.now(),budget);assert.equal(f.calls.anchor[0].timeout,budget);assert.equal(f.calls.listeners,0);assert.equal(f.calls.signals,0);
+});
+for(const delayOvershoot of [0,24])test(`announcements arriving ${delayOvershoot?'after':'at'} expiry cannot start listener proof`,async()=>{
+  const f=startupFixture({budget:1250,anchorElapsed:1249,announce:false,announceOnDelay:true,delayOvershoot});
+  await assert.rejects(f.app.start(),/Owned startup deadline reached before listener proof/);
+  assert.deepEqual(f.calls.delays,[1]);assert.equal(f.now(),1250+delayOvershoot);
+  assert.equal(f.calls.listeners,0);assert.equal(f.calls.spawn,1);assert.equal(f.calls.anchor.length,1);assert.equal(f.calls.signals,0);
+});
+test('announcements arriving before expiry still proceed to exact listener proof',async()=>{
+  const f=startupFixture({budget:1250,anchorElapsed:1224,announce:false,announceOnDelay:true});
+  await assert.rejects(f.app.start(),/stop after verified startup budget/);
+  assert.deepEqual(f.calls.delays,[25]);assert.equal(f.now(),1249);assert.equal(f.calls.listeners,1);
 });
 test('late anchor completion cannot pass an expired startup budget with ready announcements',async()=>{
   const f=startupFixture({budget:1250,anchorElapsed:1251});
