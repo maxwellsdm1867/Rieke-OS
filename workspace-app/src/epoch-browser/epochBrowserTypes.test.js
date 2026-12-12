@@ -14,7 +14,7 @@ const implementations=[
   'src/annotations/annotationReceipts.js',
 ];
 const invalid={
-  'frozen-selection':2322, 'predicate-selection':2322, 'missing-revision':2322,
+  'frozen-selection':2322, 'mixed-selection':2322, 'predicate-selection':2322, 'missing-revision':2322,
   'missing-binding':2322, 'string-binding':2322, 'missing-root':2345,
   'missing-scope':2345, presentation:2345, 'unknown-source':2322,
   'predicate-context':2345, 'invalid-json':2322,
@@ -105,5 +105,6 @@ test('strict checkJs covers epoch request implementations and refuses mixed auth
   // These independent in-memory programs must lose their refusal when the
   // production parameter or required context property is weakened.
   check('frozen-selection',{owner:0,from:'source:LiveProtocolSelectionSource',to:'source:EpochBrowserSource'});
+  check('mixed-selection',{owner:0,from:'readContext?:null',to:'readContext?:FrozenCandidateReadContext|null'});
   check('missing-root',{owner:1,from:'root:string',to:'root?:string'});
 });
