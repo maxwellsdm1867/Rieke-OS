@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -744,6 +745,75 @@ class VerificationTests(unittest.TestCase):
         with patch.object(verify, 'group_alive', side_effect=stale_first_probe):
             self.assertTrue(verify.stop_source_group(child))
         self.assertFalse(original(child.pid))
+
+    def test_timeout_reaps_before_probing_and_never_seals_on_permission_denial(self):
+        for permanent in (False, True):
+            with self.subTest(permanent=permanent):
+                output = self.temp / f'probe-denied-{permanent}'
+                output.mkdir()
+                events = []
+                def signal_group(pid, sig):
+                    self.assertEqual(pid, 123)
+                    if sig:
+                        events.append(sig)
+                    elif events:
+                        events.append('probe')
+                        if permanent or 'reaped' not in events:
+                            raise PermissionError('cannot inspect group')
+                        raise ProcessLookupError('group exited')
+
+                def wait(timeout):
+                    if not events:
+                        raise subprocess.TimeoutExpired('owned', timeout)
+                    self.assertGreaterEqual(timeout, 0)
+                    self.assertLessEqual(timeout, 1)
+                    events.append('reaped')
+                    return -signal.SIGTERM
+
+                with patch.object(verify.subprocess, 'Popen') as spawn, patch.object(
+                        verify.os, 'killpg', side_effect=signal_group):
+                    spawn.return_value.pid = 123
+                    spawn.return_value.wait.side_effect = wait
+                    row = verify.execute('owned', ['owned'], self.root, output)
+                self.assertEqual(events, [signal.SIGTERM, 'reaped', 'probe'])
+                self.assertEqual(row['status'], 'failed')
+                if permanent:
+                    self.assertEqual(row['cleanup'], 'unconfirmed')
+                    self.assertTrue(row['log_unsealed'])
+                    self.assertNotIn('log_sha256', row)
+                else:
+                    self.assertEqual(row['cleanup'], 'process-group-exited')
+                    self.assertEqual(row['log_sha256'], hashlib.sha256(b'').hexdigest())
+
+    def test_reaped_leader_does_not_hide_an_owned_group_member_ignoring_term(self):
+        # Both children belong to this test so it can reap the survivor itself.
+        command = [sys.executable, '-B', '-c', 'import time; time.sleep(10)']
+        leader = subprocess.Popen(command, process_group=0)
+        def finish(child):
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=5)
+        self.addCleanup(finish, leader)
+        ready = self.temp / 'ignoring-term'
+        script = ('import pathlib, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                  'pathlib.Path(sys.argv[1]).touch(); time.sleep(10)')
+        survivor = subprocess.Popen([*command[:3], script, str(ready)], process_group=leader.pid)
+        self.addCleanup(finish, survivor)
+        deadline = time.monotonic() + 5
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertTrue(ready.exists())
+        signal_group = os.killpg
+        def send(group, sig):
+            self.assertEqual(group, leader.pid)
+            signal_group(group, sig)
+            if sig == signal.SIGKILL:
+                self.assertEqual(survivor.wait(timeout=1), -signal.SIGKILL)
+        with patch.object(verify.os, 'killpg', side_effect=send):
+            self.assertTrue(verify.stop_source_group(leader))
+        self.assertEqual(leader.returncode, -signal.SIGTERM)
+        self.assertEqual(survivor.returncode, -signal.SIGKILL)
+        self.assertFalse(verify.group_alive(leader.pid))
 
     def test_real_timeout_cannot_erase_partial_output_or_claim_cleanup(self):
         output = self.temp / 'timeout'

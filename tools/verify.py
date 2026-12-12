@@ -413,20 +413,23 @@ def stop_source_group(child):
         for sig in (signal.SIGTERM, signal.SIGKILL):
             if not group_alive(child.pid):
                 child.wait(timeout=1)
-                return True
+                return not group_alive(child.pid)
             os.killpg(child.pid, sig)
             deadline = time.monotonic() + 1
-            while time.monotonic() < deadline:
-                child.poll()
-                if not group_alive(child.pid):
-                    child.wait(timeout=1)
-                    return True
-                time.sleep(.02)
-        child.poll()
-        if not group_alive(child.pid):
-            child.wait(timeout=1)
-            return True
-        return False
+            # A dying leader can make a signal-0 probe ambiguous on Darwin.
+            # Reap within the same grace period, then prove the whole group gone.
+            try:
+                child.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                continue  # Escalate a surviving leader just like any other member.
+            while group_alive(child.pid):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(.02, remaining))
+            else:
+                return True
+        return child.poll() is not None and not group_alive(child.pid)
     except ProcessLookupError:
         # The group can disappear between its liveness check and killpg.
         # Reap the owned leader and recheck; other signaling errors stay unknown.
