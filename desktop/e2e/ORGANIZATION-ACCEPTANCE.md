@@ -425,6 +425,20 @@ single shared 30-second bound requires the error and loading state to clear and
 the hierarchy to become visible. Unknown errors, repeated stale results, missing
 controls or ambiguous owners fail. No React state or controller API resets are used.
 
+Subsequent branch traversal waits for the unique visible hierarchy's `aria-busy`
+and loading states to clear and its leaf/branch controls to be enabled. A retained
+page without loading text does not prove readiness. Expansion follows actual
+expanded-state controls and exact epoch UUIDs, independent of saved split labels.
+On reopen, the page containing the first selected oracle UUID owns its Next Epochs
+pager. The harness requires the exact first 60 UUIDs before that click and the
+exact final UUID afterward, with current-session renderer page evidence, matching
+branch path/revision and a fresh request after paging. Already restored final
+pages require the same native membership proof. One shared 30-second page bound
+fails missing, duplicate, disabled, stale, foreign or wrong-offset evidence;
+no other branch is clicked while the requested page is still loading.
+The reopen receipt retains this page identity in addition to existing tag,
+export, trace, project/session and ownership checks.
+
 The controller records each instrumentation socket-close request and socket error.
 A controller close is not an application Quit: errors before the explicit Quit
 request remain permanent, including errors following controller-requested closure.

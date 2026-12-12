@@ -516,17 +516,72 @@ class Acceptance {
     if(this.reopened)await this.waitForReopenedHierarchy();
     await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
   }
-  async expandTo(identity) {
-    // Fixture has one date, two cells, one block each. Expand actual controls,
-    // bounded by this known tiny topology, never inspect or mutate React state.
-    const tree=this.page.getByRole('tree',{name:'Recording hierarchy',exact:true});
+  async waitForHierarchyReady({timeout=30000}={}) {
+    const owner=this.page.locator('.hierarchy-tree:visible');
+    return this.poll(async()=>{
+      const count=await owner.count();if(!count)return false;
+      assert.equal(count,1,'One visible hierarchy owner required');
+      assert.equal(await owner.locator('.ht-error:visible, .ht-preparation:visible').count(),0,'Hierarchy has unresolved error or preparation');
+      // Existing pages remain mounted during reads: loading text alone is not a
+      // readiness witness, and disabled leaves must never authorize navigation.
+      if(await owner.locator('.ht-scroll[aria-busy="true"]').count()||await owner.locator('.ht-loading:visible').count()||
+         await owner.locator('[data-epoch-uuid]:disabled, li.ht-branch > button:disabled').count())return false;
+      const tree=owner.getByRole('tree',{name:'Recording hierarchy',exact:true});
+      return await tree.isVisible()?tree:false;
+    },{timeout:this.budget(timeout)});
+  }
+  async expandTo(identity,{timeout=30000}={}) {
+    const end=Date.now()+this.budget(timeout);
+    const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Synthetic tree navigation deadline');return Math.min(left,this.budget(timeout));};
+    // Follow real expanded-state controls, not names or a prior split layout.
+    // Every read settles before deciding that an exact UUID is absent.
     for(let n=0;n<8;n++) {
-      if(await tree.locator(`[data-epoch-uuid="${identity}"]`).count())return;
-      const closed=tree.locator('li.ht-branch > button[aria-expanded="false"]');
-      assert.ok(await closed.count(),'Expected synthetic tree branch is absent');await closed.first().click();
-      await this.poll(async()=>!(await tree.locator('.ht-loading').count()));
+      const tree=await this.waitForHierarchyReady({timeout:remaining()}),leaf=tree.locator(`[data-epoch-uuid="${identity}"]`);
+      const matches=await leaf.count();assert.ok(matches<=1,'Synthetic epoch is duplicated in the visible tree');
+      if(matches) {assert.ok(await leaf.isVisible()&&await leaf.isEnabled(),'Synthetic epoch is not ready');remaining();return;}
+      const branches=tree.locator('li.ht-branch > button[aria-expanded]');
+      const index=await branches.evaluateAll(nodes=>nodes.findIndex(node=>node.getAttribute('aria-expanded')==='false'));
+      assert.ok(index>=0,'Expected synthetic tree branch is absent after readiness');
+      const branch=branches.nth(index);await branch.click({timeout:remaining()});
+      await this.poll(async()=>await branch.getAttribute('aria-expanded')==='true',{timeout:remaining()});
     }
     throw Error('Synthetic branch expansion exceeded known topology');
+  }
+  async restoreReopenedEpochPage() {
+    const end=Date.now()+this.budget(30000);
+    const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Reopened epoch page deadline');return Math.min(left,this.budget(30000));};
+    const [first,last]=this.oracle.selection_ids,expected=this.oracle.cells[0].epoch_ids;
+    const pageFor=async(identity,after=0)=>this.poll(async()=>{
+      const tree=await this.waitForHierarchyReady({timeout:remaining()}),leaf=tree.locator(`[data-epoch-uuid="${identity}"]`);
+      const count=await leaf.count();assert.ok(count<=1,'Reopened epoch is duplicated');
+      if(!count||!await leaf.isVisible()||!await leaf.isEnabled())return false;
+      const page=leaf.locator('xpath=../..'),ids=await page.locator('[data-epoch-uuid]').evaluateAll(nodes=>nodes.map(node=>node.dataset.epochUuid));
+      const observed=this.responses.filter(row=>row.path==='/api/tree-pages'&&row.session_id===this.session&&row.status===200&&
+        !row.controller_read&&row.request_id>after&&row.value?.kind==='epochs'&&
+        JSON.stringify(row.value.epochs?.map(epoch=>epoch.epoch_uuid))===JSON.stringify(ids)).sort((a,b)=>b.request_id-a.request_id)[0];
+      if(!observed)return false;
+      assert.ok(Array.isArray(observed.value.path)&&observed.value.path.length&&typeof observed.value.revision==='string'&&observed.value.revision,
+        'Current native epoch page requires branch path and revision');
+      return {page,ids,observed};
+    },{timeout:remaining()});
+    let tree=await this.waitForHierarchyReady({timeout:remaining()}),before=null,after=0;
+    if(!await tree.locator(`[data-epoch-uuid="${last}"]`).count()) {
+      await this.expandTo(first,{timeout:remaining()});before=await pageFor(first);
+      assert.equal(before.observed.value.offset,0);assert.equal(before.observed.value.total,expected.length);
+      assert.equal(JSON.stringify(before.ids),JSON.stringify(expected.slice(0,60)),'Reopened first page membership differs');
+      const next=before.page.getByRole('button',{name:'Next Epochs page',exact:true});
+      assert.equal(await next.count(),1,'One pager in the exact epoch page required');assert.ok(await next.isEnabled());
+      after=this.requestSequence;await next.click({timeout:remaining()});
+    }
+    const target=await pageFor(last,after);remaining();
+    assert.equal(target.observed.value.offset,60);assert.equal(target.observed.value.total,expected.length);
+    assert.equal(JSON.stringify(target.ids),JSON.stringify([last]),'Reopened target page membership differs');
+    if(before) {
+      assert.deepEqual(target.observed.value.path,before.observed.value.path,'Reopened paging changed branch identity');
+      assert.equal(target.observed.value.revision,before.observed.value.revision,'Reopened paging changed revision');
+    }
+    return {epoch_uuid:last,epoch_ids:target.ids,path:target.observed.value.path,revision:target.observed.value.revision,
+      offset:target.observed.value.offset,renderer_request_id:target.observed.request_id};
   }
   async selectedOnPage() {
     return this.page.locator('.hierarchy-tree [data-epoch-uuid].selected').evaluateAll(nodes=>nodes.map(n=>n.dataset.epochUuid));
@@ -771,11 +826,8 @@ class Acceptance {
     const profiles=await this.api('/api/annotation-profiles');assert.equal(profiles.selected_profile_uuid,this.profile);
     await this.verifyTags();const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
     this.reopened=true;await this.openInspection();
-    if(!await this.page.locator(`[data-epoch-uuid="${this.oracle.selection_ids[1]}"]`).count()) {
-      await this.expandTo(this.oracle.selection_ids[0]);
-      await this.page.getByRole('button',{name:'Next Epochs page',exact:true}).click();
-    }
-    await this.trace();await this.projectOwnership();return {same_project_uuid:true,new_session:true,tags_and_exports_persisted:true,trace_exact:true};
+    const reopened_epoch_page=await this.restoreReopenedEpochPage();
+    await this.trace();await this.projectOwnership();return {same_project_uuid:true,new_session:true,tags_and_exports_persisted:true,trace_exact:true,reopened_epoch_page};
   }
   async projectOwnership() {
     const processes=await this.owner.capture();

@@ -135,6 +135,7 @@ function reopenFixture({restored=true,sidebarHidden=true,failure=null,missingSel
   a.verifyTags=async()=>{assert.ok(calls.includes('ownership'));calls.push('tags');};
   a.openInspection=async()=>{assert.ok(calls.includes('ownership'));calls.push('inspection');};
   a.expandTo=async id=>{assert.equal(id,'a');assert.ok(calls.includes('inspection'));calls.push('expand-saved');};
+  a.restoreReopenedEpochPage=async()=>{assert.ok(calls.includes('inspection'));if(missingSelection){await a.expandTo('a');await page.getByRole('button',{name:'Next Epochs page',exact:true}).click();}return {epoch_uuid:'b'};};
   a.trace=async()=>{if(missingSelection)assert.ok(calls.includes('next-page'));calls.push('trace');};a.oracle={selection_ids:['a','b']};
   return {a,calls};
 }
@@ -157,6 +158,86 @@ test('cold reopen restores the saved selection page before the exact trace check
   const {a,calls}=reopenFixture({missingSelection:true});await a.reopen();
   assert.deepEqual(calls.slice(-5),['inspection','expand-saved','next-page','trace','ownership']);
 });
+function hierarchyNavigationFixture({mode='loaded',busy=2}={}) {
+  const a=acceptance(),calls=[];let ticks=busy,expanded=mode!=='branch',targetVisible=mode!=='branch';
+  const leaf={count:async()=>targetVisible?1:0,isVisible:async()=>targetVisible,isEnabled:async()=>ticks===0&&mode!=='disabled'};
+  const button={click:async options=>{assert.ok(options?.timeout>0);assert.equal(ticks,0,'No branch navigation while the owner is busy');expanded=true;targetVisible=false;ticks=2;calls.push('expand');},getAttribute:async()=>expanded?'true':'false'};
+  const branches={evaluateAll:async fn=>fn([{getAttribute:()=>expanded?'true':'false'}]),nth:index=>{assert.equal(index,0);return button;}};
+  const tree={isVisible:async()=>true,locator:selector=>{
+    if(selector==='[data-epoch-uuid="target"]')return leaf;
+    if(selector==='li.ht-branch > button[aria-expanded]')return branches;
+    if(selector==='li.ht-branch > button[aria-expanded="false"]')return {count:async()=>expanded?0:1,first:()=>button};
+    if(selector==='.ht-loading')return {count:async()=>0}; // Retained pages have no loading text.
+    throw Error('Unexpected tree selector '+selector);
+  }};
+  const owner={count:async()=>mode==='duplicate-owner'?2:1,getByRole:()=>tree,locator:selector=>({count:async()=>{
+    if(selector==='.ht-error:visible, .ht-preparation:visible')return mode==='error'?1:0;
+    if(selector==='.ht-scroll[aria-busy="true"]'){calls.push('observe-busy');if(mode==='never-ready')return 1;if(ticks>0){ticks--;return 1;}if(expanded)targetVisible=true;return 0;}
+    if(selector==='.ht-loading:visible')return 0;
+    if(selector==='[data-epoch-uuid]:disabled, li.ht-branch > button:disabled')return mode==='disabled'?1:0;
+    throw Error('Unexpected owner selector '+selector);
+  }})};
+  a.page={locator:selector=>{assert.equal(selector,'.hierarchy-tree:visible');return owner;},getByRole:()=>tree};
+  a.poll=async fn=>{for(let n=0;n<8;n++){const value=await fn();if(value)return value;}throw Error('Hierarchy did not become ready');};
+  return {a,calls,ticks:()=>ticks};
+}
+for(const mode of ['loaded','branch'])test('tree expansion waits for retained-page busy state before '+mode+' target admission',async()=>{
+  const f=hierarchyNavigationFixture({mode});await f.a.expandTo('target');
+  assert.equal(f.ticks(),0);assert.ok(f.calls.includes('observe-busy'));
+  assert.equal(f.calls.filter(x=>x==='expand').length,mode==='branch'?1:0);
+});
+for(const mode of ['duplicate-owner','error','never-ready','disabled'])test('tree traversal refuses '+mode+' owner without another branch click',async()=>{
+  const f=hierarchyNavigationFixture({mode});await assert.rejects(f.a.expandTo('target'));assert.ok(!f.calls.includes('expand'));
+});
+
+function reopenEpochPageFixture({alreadyVisible=false,failure=null,clock=Date}={}) {
+  const a=acceptance({clock}),calls=[],ids=Array.from({length:61},(_,n)=>'epoch-'+n);
+  a.oracle={selection_ids:[ids[59],ids[60]],cells:[{epoch_ids:ids}]};a.session='new-session';a.requestSequence=1;
+  let pageIds=alreadyVisible?[ids[60]]:ids.slice(0,60),busy=0;
+  const makeResponse=offset=>({path:'/api/tree-pages',session_id:failure==='old-session'?'old-session':a.session,
+    request_id:++a.requestSequence,status:200,controller_read:false,value:{kind:'epochs',total:61,offset,
+      path:['cell-type-key','joint-cell-start-time-key'],revision:'same-revision',epochs:(offset?[ids[60]]:ids.slice(0,60)).map(epoch_uuid=>({epoch_uuid}))}});
+  a.responses=[makeResponse(alreadyVisible?60:0)];
+  const next={count:async()=>failure==='duplicate-pager'?2:failure==='missing-pager'?0:1,isEnabled:async()=>true,
+    click:async options=>{assert.ok(options.timeout>0);assert.equal(options.force,undefined);calls.push('next-page');busy=2;}};
+  const epochPage={locator:selector=>{assert.equal(selector,'[data-epoch-uuid]');return {evaluateAll:async fn=>fn(pageIds.map(epochUuid=>({dataset:{epochUuid}})))};},
+    getByRole:(role,{name,exact})=>{assert.equal(role,'button');assert.equal(name,'Next Epochs page');assert.equal(exact,true);return next;}};
+  const leaf=identity=>({count:async()=>pageIds.includes(identity)?1:0,isVisible:async()=>pageIds.includes(identity),isEnabled:async()=>busy===0,
+    locator:selector=>{assert.equal(selector,'xpath=../..');return epochPage;}});
+  const tree={locator:selector=>{const identity=selector.match(/^\[data-epoch-uuid="([^"]+)"\]$/)?.[1];assert.ok(identity);return leaf(identity);}};
+  a.waitForHierarchyReady=async()=>{
+    calls.push('ready-owner');
+    if(busy){busy--;if(!busy){pageIds=[ids[60]];const row=makeResponse(60);
+      if(failure==='wrong-path')row.value.path=['other-branch'];if(failure==='wrong-revision')row.value.revision='changed';
+      if(failure==='wrong-page')row.value.offset=0;if(failure==='old-response')row.request_id=1;
+      if(failure==='wrong-membership')row.value.epochs=[{epoch_uuid:'foreign'}];a.responses.push(row);}}
+    return tree;
+  };
+  a.expandTo=async identity=>{assert.equal(identity,ids[59]);assert.equal(busy,0);calls.push('expand-first');};
+  a.poll=async fn=>{for(let n=0;n<8;n++){const value=await fn();if(value)return value;}throw Error('Expected current native epoch page did not become ready');};
+  a.page={locator:()=>{throw Error('Global epoch or pager lookup is forbidden');},getByRole:()=>{throw Error('Global pager lookup is forbidden');}};
+  return {a,calls,ids};
+}
+for(const alreadyVisible of [false,true])test('reopened target page uses exact native UUID membership and a scoped pager '+alreadyVisible,async()=>{
+  const f=reopenEpochPageFixture({alreadyVisible});const evidence=await f.a.restoreReopenedEpochPage();
+  assert.equal(evidence.epoch_uuid,f.ids[60]);assert.equal(evidence.offset,60);
+  assert.deepEqual(Array.from(evidence.epoch_ids),[f.ids[60]]);
+  assert.equal(f.calls.filter(x=>x==='next-page').length,alreadyVisible?0:1);
+});
+for(const failure of ['old-session','duplicate-pager','missing-pager','wrong-path','wrong-revision','wrong-page','old-response','wrong-membership'])test('reopened target page refuses '+failure+' native membership evidence',async()=>{
+  const f=reopenEpochPageFixture({failure});await assert.rejects(f.a.restoreReopenedEpochPage());
+  assert.ok(f.calls.filter(x=>x==='next-page').length<=1);
+});
+
+for(const stage of ['before-page','after-page'])test('reopened epoch page rejects the shared deadline '+stage,async()=>{
+  let now=0;class Clock extends Date {static now(){return now;}}
+  const f=reopenEpochPageFixture({clock:Clock});
+  if(stage==='before-page') {const ready=f.a.waitForHierarchyReady;f.a.waitForHierarchyReady=async(...args)=>{const value=await ready(...args);now=30000;return value;};}
+  else {const poll=f.a.poll;f.a.poll=async(...args)=>{const value=await poll(...args);if(value?.observed?.value.offset===60)now=30000;return value;};}
+  await assert.rejects(f.a.restoreReopenedEpochPage(),/Reopened epoch page deadline/);
+  assert.equal(f.calls.filter(x=>x==='next-page').length,stage==='before-page'?0:1);
+});
+
 function reopenedTreeFixture(mode,{clock=Date}={}) {
   const a=acceptance({clock}),calls=[];a.reopened=true;
   let error=mode!=='fresh',clicks=0,loading=mode==='fresh'?1:0;
