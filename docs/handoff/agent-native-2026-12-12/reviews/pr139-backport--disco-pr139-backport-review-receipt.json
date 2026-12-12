@@ -1,0 +1,139 @@
+{
+  "format": "disco-pr139-contained-ci-retry-preparation",
+  "version": 1,
+  "status": "ready-for-independent-review-not-pushed",
+  "base": "2f4216d88fdc3a95bf115aa0c46c52ce1e8db910",
+  "head": "7e610fb4b1d317d2c1555581cdfd19a76e0d183b",
+  "clean": true,
+  "branch": "codex/reconcile-disco-0.2.17",
+  "worktree": "/Users/maxwellsdm/.codex/worktrees/agent-native-reconcile/Rieke-OS",
+  "source_reference": "9d4db1f2f6c3a6a6a1d42cc6b580742714a8d1f4",
+  "commit_mapping": [
+    {
+      "reviewed": "09c19e9df5fb65ee7fdbd78951c0ba1ffba55b65",
+      "backport": "d21289649a38558297936ee40bc220a7bae9639f",
+      "patch_sha256": "3e815ee50f0b8daca70d09458074a8337c4eeb8b544d0e2fe65e62fc3427e4ab"
+    },
+    {
+      "reviewed": "59a291e7b970c830e0a4544213584c7c2d70b9a3",
+      "backport": "1a7c6f8f03c2c92b31ac2818fdb834f0e7d8d898",
+      "patch_sha256": "2ea22c886d8697df1356876b5d70b2d9971bf27c6bd6d80b6d95d12ffbaf487e"
+    },
+    {
+      "reviewed": "b010b734541fa88eeee650928785f68ad503d51e",
+      "backport": "a9dbae7aba299a5816d7ab3d304d359289707598",
+      "patch_sha256": "c04a044f343fb28b3362e9d345408346c5d09fb95d00fbf8cf07550555402d1a"
+    },
+    {
+      "reviewed": "ca290b1dc4c9ac2f1337b2cc0e3f5ae8a95958bb",
+      "backport": "239d916f952b01ed159307a3b1280abdc08439e3",
+      "patch_sha256": "4f47e05a831d356b4d41c6e067df7d44cc0e6507189fbd8f4506e720c04484df"
+    },
+    {
+      "reviewed": "49f3578dfbb8245822a1014e85739eb27940019c",
+      "backport": "e7530a31aa5b8df87275144689b16bdf21f3dfd1",
+      "patch_sha256": "d4b9270dca8ff35b78bce429583c94dd9f547990445f0e9daf06226c04ce8c91"
+    },
+    {
+      "reviewed": "b70ea33eb8f7e776ce1c29605afd7c2cda9acaa8",
+      "backport": "25574a00152545808a1e198b4a687134f2f68a5f",
+      "patch_sha256": "7f08b8d6409c810db1845e4971a28a29e48e1af1de65d73da57de0c4ccc9f33f"
+    },
+    {
+      "reviewed": "b643acd34582e3ecda1e0f79eb0000ec8d17d5ea",
+      "backport": "02b4aa3683733de93fe37164404819d9594ed1f4",
+      "patch_sha256": "6f2f2d4978440b142c23f685d9bee73203db977520a21cc609631716ab052483"
+    },
+    {
+      "reviewed": "6ee1eefe9ff148fd56d1b88bcdca2ce4bb03cc5d",
+      "backport": "77e8d5123eca638d35f6b7b003e8e89cad83ad3f",
+      "patch_sha256": "a86d922610dd894c9693b941db6bb281a8d65dce0721366e872120f9fada6e7b"
+    },
+    {
+      "reviewed": "9d4db1f2f6c3a6a6a1d42cc6b580742714a8d1f4",
+      "backport": "7e610fb4b1d317d2c1555581cdfd19a76e0d183b",
+      "patch_sha256": "7be37410af3f9132aea5b46b278398bb400f7ff6e9aceef6cede6665b6df7286"
+    }
+  ],
+  "all_commit_patches_byte_identical": true,
+  "aggregate_patch_byte_identical": true,
+  "changes": {
+    "files": 13,
+    "insertions": 792,
+    "deletions": 18,
+    "production_application_files_changed": false,
+    "packaged_python_modules_unchanged": 129,
+    "all_other_tracked_blobs_unchanged": true
+  },
+  "validation": {
+    "python_passed": 51,
+    "node_passed": 18,
+    "failed": 0,
+    "skipped": 0,
+    "todo": 0,
+    "driver_syntax": "passed",
+    "ownership_guard": [
+      "metadata",
+      "python",
+      "javascript"
+    ],
+    "explicit_base_plan": "passed; conservative source/python/desktop requirements and fixture test selection retained",
+    "static_application_closure": "passed",
+    "diff_check": "passed",
+    "python": "3.11.13 provisioned venv",
+    "node": "24.13.0 pinned"
+  },
+  "artifacts": {
+    "python.log": {
+      "path": "/private/tmp/disco-pr139-backport-python.log",
+      "sha256": "f9167fed7a05f060e515d591fec074ac1a71c083d4c2836b135f4ccaa739e6b8"
+    },
+    "node.log": {
+      "path": "/private/tmp/disco-pr139-backport-node.log",
+      "sha256": "4366bac97ded4f0e0cdd10732afb8c56657e3c397a8f7b9422c908307ed8c620"
+    },
+    "syntax.log": {
+      "path": "/private/tmp/disco-pr139-backport-syntax.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "architecture.json": {
+      "path": "/private/tmp/disco-pr139-backport-architecture.json",
+      "sha256": "637b6902e22be08582c7f9a2409a076857d3abd7876828521e33803b4b5faab1"
+    },
+    "plan.json": {
+      "path": "/private/tmp/disco-pr139-backport-plan.json",
+      "sha256": "19da9d4fd28377f2bb54e660fa3b3348b72ad92fa8209c76e896cc37c219ae24"
+    },
+    "source-closure.json": {
+      "path": "/private/tmp/disco-pr139-backport-source-closure.json",
+      "sha256": "939c69bbb78606733aca7ab3eda7b819a9e178b05569013692895e50e4aec0a3"
+    }
+  },
+  "original_failure": {
+    "url": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48858256858/job/150256250932",
+    "status": "failed; preserved",
+    "error": "Synthetic import ended interrupted",
+    "cause": "undetermined from original retained evidence",
+    "change_purpose": "known fixture conformance plus safe diagnostics for an exact-head CI retry; not a proven causal fix"
+  },
+  "frozen_candidate": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+  "frozen_candidate_changed": false,
+  "installed_app_changed": false,
+  "native_execution": false,
+  "database_execution": false,
+  "performance_execution": false,
+  "workflow_run_triggered": false,
+  "pushed": false,
+  "qualification": "none",
+  "review_requirements": [
+    "independent Standards on finalcleanHEAD",
+    "independent Spec on finalcleanHEAD",
+    "root to push reviewedHEAD and monitor new exactheadCI"
+  ],
+  "cleanup": {
+    "temporary_dependency_link_removed": true,
+    "owned_unit_fixture_cleanup": "test teardown",
+    "retained": "compact logs, plan, closure proof, review receipt; original failure evidence untouched",
+    "free_space_change": "not measured"
+  }
+}

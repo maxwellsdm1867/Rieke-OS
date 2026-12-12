@@ -1,0 +1,45 @@
+{
+  "task": "04a review corrections",
+  "base": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+  "reviewed_before": "d68e5f6d5e50fb7a10d006a4b501d78dcb042181",
+  "head": "dbd612365b8d22ef30e912550122047fba257a5f",
+  "source_clean": true,
+  "status": "ready-for-independent-re-review",
+  "findings_addressed": [
+    "No-follow descriptor traversal rejects ancestor replacement before admission and pins original bytes after admission.",
+    "Cyclic leaf and ancestor links produce JSON failures without traceback."
+  ],
+  "tests": {
+    "passed": 72,
+    "failed": 0,
+    "red_controls_before_fix": 3,
+    "focused_green_controls": 4
+  },
+  "architecture": {
+    "status": "passed",
+    "checked": [
+      "metadata",
+      "python"
+    ],
+    "prior_full_javascript_check": "/private/tmp/disco-ci-plan-architecture-final.json"
+  },
+  "exact_head_saved_plan_validation": "passed",
+  "native_execution": false,
+  "performance_execution": false,
+  "qualification": "none",
+  "artifacts": {
+    "/private/tmp/disco-ci-plan-reader-red.log": "84ccb6c76dec9f602812e36da4f8850a48bf9eb9bae5b81f502b7fabdafd6659",
+    "/private/tmp/disco-ci-plan-reader-green.log": "dbf6126d4909a5dbd12cc64753a3dc9147e3074541515d3948b3d1d697c05081",
+    "/private/tmp/disco-ci-plan-reader-regression.log": "79de22ccc9d6b01c477f5d684cf3ba291212489aa48c87efda0b53c9a966e61d",
+    "/private/tmp/disco-ci-plan-reader-architecture.json": "5227183504e9d812b910ecbeec16f601e7d7ab33888a5d1c1e1a3e694e000a4c",
+    "/private/tmp/disco-ci-plan-reader-plan.json": "526cbe6be30fcec1f14ca5d3a6683fe978b4022b4f609fa3089fccab0a2212f9",
+    "/private/tmp/disco-ci-plan-reader-validation.json": "0054c71454b069fd80ae1a061cbd837dd4171bbfbaccf67cc78f937ede217cf6"
+  },
+  "cleanup": {
+    "test_fixtures": "removed after dependent-worktree enumeration",
+    "resource_warning_pid": 67275,
+    "warning_child_followup": "absent in targeted ps check",
+    "installed_app": "unchanged",
+    "additional_managed_removals": 0
+  }
+}

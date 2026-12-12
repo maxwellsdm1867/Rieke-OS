@@ -1,0 +1,120 @@
+{
+  "id": 49010420263,
+  "head_sha": "dbd612365b8d22ef30e912550122047fba257a5f",
+  "status": "completed",
+  "conclusion": "success",
+  "run_attempt": 2,
+  "event": "pull_request",
+  "html_url": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263",
+  "updated_at": "2026-12-12T19:01:00Z",
+  "checked_at": "2026-12-12T19:03:19.015175+00:00",
+  "jobs": [
+    {
+      "id": 150754430071,
+      "name": "Select integration checks",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754470766,
+      "name": "source / Adopted architecture contract discovery",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754470804,
+      "name": "performance / Select performance check scope",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754471642,
+      "name": "pages",
+      "status": "completed",
+      "conclusion": "skipped",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754472475,
+      "name": "native",
+      "status": "completed",
+      "conclusion": "skipped",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754472493,
+      "name": "install",
+      "status": "completed",
+      "conclusion": "skipped",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754705578,
+      "name": "performance / Backend million query regression",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754705615,
+      "name": "performance / Browser million workflow regression",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754705639,
+      "name": "performance / macOS foreground trace regression",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754712225,
+      "name": "source / python",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754712229,
+      "name": "source / frontend",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754712242,
+      "name": "source / Apple Silicon native project lifecycle and transfer",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150754712256,
+      "name": "source / Scoped desktop lifecycle contracts",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150757934034,
+      "name": "performance / Actual million metadata query regression",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    },
+    {
+      "id": 150758013803,
+      "name": "Disco integration verdict",
+      "status": "completed",
+      "conclusion": "success",
+      "run_id": 49010420263
+    }
+  ],
+  "qualification": "Selected hosted workflows only; no organization native pair or release qualification",
+  "earlier_failures_preserved": true
+}

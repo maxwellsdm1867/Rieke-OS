@@ -1,0 +1,1010 @@
+{
+  "format": "disco-organization-acceptance",
+  "version": 1,
+  "status": "failed",
+  "started_at": "2026-12-12T18:51:59.298Z",
+  "checks": [
+    {
+      "name": "preflight",
+      "status": "passed",
+      "evidence": {
+        "source_clean": true,
+        "source_package_fixture_bound": true,
+        "prerequisite_evidence_verified": true
+      }
+    },
+    {
+      "name": "clone",
+      "status": "passed",
+      "evidence": {
+        "fresh_owned_home": true,
+        "clone_inventory_equal": true,
+        "managed_generation_prepared": true
+      }
+    },
+    {
+      "name": "launch",
+      "status": "passed",
+      "evidence": {
+        "packaged": true,
+        "version": "0.2.17",
+        "session_id": "21143f39-4283-44c9-9bfb-5eb60a654cc8",
+        "isolation_verified": true,
+        "runtime_admission_verified": true
+      }
+    },
+    {
+      "name": "project",
+      "status": "passed",
+      "evidence": {
+        "project_uuid": "bdd88959-6413-4aff-927e-f16a8620dd9c",
+        "project_path": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/projects/synthetic-project",
+        "existing_default_author_selected": true
+      }
+    },
+    {
+      "name": "import",
+      "status": "passed",
+      "evidence": {
+        "source_sha256": "14db92bf5470552e2ccd0a1f1125d89ca1ff38a2943934dc84718549054233e9",
+        "epochs": 63,
+        "cells": 2,
+        "protocols": 1,
+        "managed_library_uuid": "0a8f3bb6-4703-442b-8a99-f43fb461dee7",
+        "expected_restoration_warning": [
+          {
+            "code": "experiment_identity_restored",
+            "parser_uuid": "7303cabc-2bad-5760-b821-331c4bd35bb3",
+            "source_uuid": "f9b52dce-2d76-5a3a-b5c1-511cf6b2022a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pages",
+      "status": "passed",
+      "evidence": {
+        "actual_pages": [
+          "Project overview",
+          "Data stores",
+          "Logs",
+          "protocol inspection"
+        ]
+      }
+    },
+    {
+      "name": "tree-selection",
+      "status": "passed",
+      "evidence": {
+        "exact_ids": [
+          "68caef28-b8fd-522b-bf3b-0808e64944db",
+          "68a6213f-968c-52c3-bd25-07659f0eaad4"
+        ],
+        "first_page_selected": [
+          "68caef28-b8fd-522b-bf3b-0808e64944db"
+        ],
+        "second_page_selected": [
+          "68a6213f-968c-52c3-bd25-07659f0eaad4"
+        ],
+        "branch_revision": "4ab50fba3603c46a46ed4a4788891f78757a58a495e1f247aebeddc542079d68",
+        "off_page_rows_not_assumed_present": true
+      }
+    },
+    {
+      "name": "trace",
+      "status": "passed",
+      "evidence": {
+        "rendered_canvas": true,
+        "actual_cursor_readout": {
+          "sample": 17,
+          "time_seconds": 0.0017,
+          "value": 60.06640625,
+          "units": "pA"
+        },
+        "observed_renderer_trace": {
+          "session_id": "21143f39-4283-44c9-9bfb-5eb60a654cc8",
+          "request_id": 11,
+          "url": "http://127.0.0.1:56709/api/epochs/68a6213f-968c-52c3-bd25-07659f0eaad4/trace?stream_uuid=8df5e095-6261-597c-a8dd-afdb15dceffc&start=0&count=256"
+        },
+        "analytic_exact": true,
+        "supplemental_raw_window": {
+          "start": 17,
+          "count": 127
+        },
+        "epoch_uuid": "68a6213f-968c-52c3-bd25-07659f0eaad4"
+      }
+    },
+    {
+      "name": "group-save",
+      "status": "passed",
+      "evidence": {
+        "tag": "organization-3112bbd8-2bfd-4996-824d-7f7477f34312",
+        "profile_uuid": "67ce4ed2-78b2-5213-9646-21ef88b53954",
+        "exact_targets": [
+          "1f7611ba-0bc3-5959-ab0e-c59f0c3e3c48",
+          "8a3baee6-1672-5c36-b4ed-8e0f0551431b"
+        ],
+        "negative_control": "69c5bd82-9a66-5b6e-85d0-0da92eec46b3",
+        "operation_uuid": "864932e5-8993-4d62-8ab3-00535ea06ac1",
+        "opaque_group_save_observed": true,
+        "actual_tree_editor": true
+      }
+    },
+    {
+      "name": "export",
+      "status": "passed",
+      "evidence": {
+        "all_protocol_epochs": 63,
+        "formats": {
+          "wheeler-sqlite": {
+            "sha256": "37fc2bd509a472b07c5470e0b75bdd384cf9129521ba38f0c037e98a4922d9ad",
+            "size": 2646016,
+            "dataset_uuid": "c57bcbed-bb9f-40ba-b92d-6ae7e8c26581",
+            "event_uuid": "9597b742-4c74-46c8-a75c-f91b5c5c34da",
+            "epoch_count": 63,
+            "automatic_download": true
+          },
+          "matlab-mat": {
+            "sha256": "349df9ac50cf6449ddba15eee930b1ca6bdfe58e669c596c403cd77e8d9fe90a",
+            "size": 69164,
+            "dataset_uuid": "0168ed76-c404-4c4f-b12d-331f4663e781",
+            "event_uuid": "e7c3a839-2acb-42f4-b9f2-342ff7a264ed",
+            "epoch_count": 63,
+            "automatic_download": true
+          }
+        }
+      }
+    },
+    {
+      "name": "readback",
+      "status": "passed",
+      "evidence": {
+        "status": "passed",
+        "epochs": 63,
+        "all_samples_exact": true,
+        "sqlite_integrity": true,
+        "sqlite_group_tag_membership": true,
+        "mat_group_tag_membership": true,
+        "mat_plain_file": true,
+        "exported_identity_time_units_count_source_and_parameters_exact": true,
+        "complete_mat_hierarchy_exact": true,
+        "zero_stimuli": true,
+        "mat_chronological_sequence_exact": true,
+        "managed_sources_checked": 1,
+        "managed_library_uuid": "0a8f3bb6-4703-442b-8a99-f43fb461dee7",
+        "project_uuid": "bdd88959-6413-4aff-927e-f16a8620dd9c",
+        "sqlite_sha256": "37fc2bd509a472b07c5470e0b75bdd384cf9129521ba38f0c037e98a4922d9ad",
+        "mat_sha256": "349df9ac50cf6449ddba15eee930b1ca6bdfe58e669c596c403cd77e8d9fe90a"
+      }
+    },
+    {
+      "name": "first-quit",
+      "status": "passed",
+      "evidence": {
+        "recorded_processes": 19,
+        "ports": [
+          56697,
+          56698,
+          56701,
+          56709,
+          56718
+        ],
+        "listeners": [
+          {
+            "host": "127.0.0.1",
+            "port": 56697
+          },
+          {
+            "host": "127.0.0.1",
+            "port": 56698
+          },
+          {
+            "host": "127.0.0.1",
+            "port": 56701
+          },
+          {
+            "host": "127.0.0.1",
+            "port": 56709
+          },
+          {
+            "host": "127.0.0.1",
+            "port": 56718
+          }
+        ],
+        "sockets_removed": 4,
+        "pid_creation_time_verified": true,
+        "actual_child_preferences_verified": true,
+        "runtime_admission_retired": true,
+        "exit_code": 0,
+        "root_service_record_removed": true,
+        "quit_transport_errors": []
+      }
+    },
+    {
+      "name": "reopen",
+      "status": "failed",
+      "message": "Expected synthetic tree branch is absent"
+    },
+    {
+      "name": "reopened-readback",
+      "status": "unrun"
+    },
+    {
+      "name": "final-quit",
+      "status": "unrun"
+    },
+    {
+      "name": "immutability",
+      "status": "unrun"
+    }
+  ],
+  "failures": [
+    {
+      "kind": "workflow",
+      "message": "Expected synthetic tree branch is absent"
+    }
+  ],
+  "limits": [
+    "Synthetic correctness only; no performance or release qualification.",
+    "Only owned native project-folder chooser return is substituted; no HTTP or scientific mocks.",
+    "No paused legacy/Ovation/newH5port/nativeexport experiment."
+  ],
+  "launcher_dependency_hashes": {
+    "lib/coreBundle.js": "549070af3acabb3efcc4f55bfe6210f9f7c2fcf633cf7eaa59bfe60719969171",
+    "types/types.d.ts": "2806f6d7810fba0306066d500cd716a6d1128d90af2c3cf71723e3ea0a8904c4"
+  },
+  "harness_commit": "3ce9f0daf49e1e68b8bf45b53f3771eaee8b5e55",
+  "candidate_commit": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+  "harness_source_root": "/Users/maxwellsdm/.codex/worktrees/agent-native-foundation/Rieke-OS",
+  "candidate_source_root": "/Users/maxwellsdm/.codex/worktrees/agent-native-baseline/Rieke-OS",
+  "execution_gate_version": 2,
+  "gate_sha256": "cb0a56cbcb71f86725fadb331a1619e5eadd5ae33b7b88bebbff7ea44726d15d",
+  "bundle_inventory_sha256": "0a76756a1afe1cf63e786c25be8d3c67dbacb2e1a133f500c19111393684d386",
+  "fixture_receipt_sha256": "7307d1c90a38d77717f305c68f7a43024d57cc24578368834fb91f6ecc4918c0",
+  "runtime_generation": {
+    "id": "00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a",
+    "bundle": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app",
+    "source_commit": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+    "inventory_sha256": "0a76756a1afe1cf63e786c25be8d3c67dbacb2e1a133f500c19111393684d386"
+  },
+  "fixture_root": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp",
+  "process_sessions": [
+    {
+      "session_id": "21143f39-4283-44c9-9bfb-5eb60a654cc8",
+      "records": [
+        {
+          "pid": 95480,
+          "ppid": 94808,
+          "created": 1797101609.278054,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/MacOS/Disco",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+          },
+          "ports": [
+            56697,
+            56698
+          ],
+          "listeners": [
+            {
+              "host": "127.0.0.1",
+              "port": 56697
+            },
+            {
+              "host": "127.0.0.1",
+              "port": 56698
+            }
+          ],
+          "sockets": [
+            "/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/scoped_dirBxn665/SingletonSocket"
+          ],
+          "chromium_singleton_sockets": [
+            {
+              "socket": "/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/scoped_dirBxn665/SingletonSocket",
+              "canonical_socket": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/scoped_dirBxn665/SingletonSocket",
+              "profile_link": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/state/SingletonSocket"
+            }
+          ]
+        },
+        {
+          "pid": 95538,
+          "ppid": 95480,
+          "created": 1797101618.326724,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper.app/Contents/MacOS/Disco Helper",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95539,
+          "ppid": 95480,
+          "created": 1797101618.336211,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper.app/Contents/MacOS/Disco Helper",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95546,
+          "ppid": 95480,
+          "created": 1797101618.784567,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper (Renderer).app/Contents/MacOS/Disco Helper (Renderer)",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95547,
+          "ppid": 95480,
+          "created": 1797101618.85035,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [
+            56701
+          ],
+          "listeners": [
+            {
+              "host": "127.0.0.1",
+              "port": 56701
+            }
+          ],
+          "sockets": []
+        },
+        {
+          "pid": 95567,
+          "ppid": 95480,
+          "created": 1797101619.576562,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper (Renderer).app/Contents/MacOS/Disco Helper (Renderer)",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95568,
+          "ppid": 95547,
+          "created": 1797101619.584581,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95592,
+          "ppid": 95547,
+          "created": 1797101620.514115,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95593,
+          "ppid": 95547,
+          "created": 1797101620.526799,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [
+            56709
+          ],
+          "listeners": [
+            {
+              "host": "127.0.0.1",
+              "port": 56709
+            }
+          ],
+          "sockets": []
+        },
+        {
+          "pid": 95598,
+          "ppid": 95480,
+          "created": 1797101621.105019,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper (Renderer).app/Contents/MacOS/Disco Helper (Renderer)",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95616,
+          "ppid": 95593,
+          "created": 1797101621.475099,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95626,
+          "ppid": 95593,
+          "created": 1797101621.777193,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/mysql/bin/mysqld",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95635,
+          "ppid": 95593,
+          "created": 1797101623.557009,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/mysql/bin/mysqld",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95654,
+          "ppid": 95593,
+          "created": 1797101625.107872,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/mysql/bin/mysqld",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [
+            56718
+          ],
+          "listeners": [
+            {
+              "host": "127.0.0.1",
+              "port": 56718
+            }
+          ],
+          "sockets": [
+            "/tmp/rieke-mysql-501-71a267755e74ba037d79ddd6/mysql.sock"
+          ]
+        },
+        {
+          "pid": 95711,
+          "ppid": 95593,
+          "created": 1797101629.077391,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95825,
+          "ppid": 95593,
+          "created": 1797101638.519576,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95826,
+          "ppid": 95593,
+          "created": 1797101638.526259,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95827,
+          "ppid": 95593,
+          "created": 1797101638.531077,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": null
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        },
+        {
+          "pid": 95947,
+          "ppid": 95480,
+          "created": 1797101645.527357,
+          "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+          "isolation": {
+            "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+            "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+          },
+          "ports": [],
+          "listeners": [],
+          "sockets": []
+        }
+      ],
+      "launcher": {
+        "pid": 95480,
+        "anchored_created": 1797101609.278054,
+        "endpoint_hashes": {
+          "node": {
+            "sha256": "5bc622444e41bfded02ec6785f0f0dcbe55b4cf4ab369d3643bc30a5d25303c7",
+            "host": "127.0.0.1",
+            "port": 56697
+          },
+          "renderer": {
+            "sha256": "e7e05a320b87a28c9a4fe747d8f881d494474b5b6c1fe059f011123afe6e31bc",
+            "host": "127.0.0.1",
+            "port": 56698
+          }
+        },
+        "errors": [],
+        "quit_requested": true,
+        "quit_delivered": true,
+        "provisional_quit_transport_errors": [],
+        "socket_error_observations": [
+          {
+            "channel": "renderer",
+            "phase": "delivered",
+            "controller_close_requested": true
+          }
+        ],
+        "output_lines": [
+          {
+            "stream": "stderr",
+            "bytes": 79,
+            "content": "[owned app output withheld]"
+          },
+          {
+            "stream": "stderr",
+            "bytes": 65,
+            "content": "[owned app output withheld]"
+          },
+          {
+            "stream": "stderr",
+            "bytes": 0,
+            "content": "[owned app output withheld]"
+          },
+          {
+            "stream": "stderr",
+            "bytes": 96,
+            "content": "[owned app output withheld]"
+          },
+          {
+            "stream": "stderr",
+            "bytes": 18,
+            "content": "[owned app output withheld]"
+          },
+          {
+            "stream": "stderr",
+            "bytes": 76,
+            "content": "[owned app output withheld]"
+          },
+          {
+            "stream": "stderr",
+            "bytes": 65,
+            "content": "[owned app output withheld]"
+          }
+        ],
+        "output_bytes": 399,
+        "exit": {
+          "code": 0,
+          "signal": null
+        },
+        "first_instrumentation_disconnect": {
+          "instrumentation_sockets_closed": true,
+          "application_exit_not_implied": true,
+          "channels": {
+            "node": {
+              "settled_closed": true,
+              "socket_present": true,
+              "ready_state": "CLOSED",
+              "controller_close_requested": true,
+              "close_event_observed": true
+            },
+            "renderer": {
+              "settled_closed": true,
+              "socket_present": true,
+              "ready_state": "CLOSING",
+              "controller_close_requested": true,
+              "close_event_observed": true
+            }
+          }
+        },
+        "instrumentation_socket_states": {
+          "node": {
+            "socket_present": true,
+            "ready_state": "CLOSED",
+            "controller_close_requested": true,
+            "close_event_observed": true
+          },
+          "renderer": {
+            "socket_present": true,
+            "ready_state": "CLOSING",
+            "controller_close_requested": true,
+            "close_event_observed": true
+          }
+        },
+        "main_attached": true,
+        "renderer_attached": true,
+        "waiting_for_debugger": false
+      },
+      "exit_code": 0
+    }
+  ],
+  "failure_diagnostics": {
+    "status": "captured",
+    "renderer_id": 2,
+    "dom": {
+      "path": "failure-visible-page.json",
+      "sha256": "06512743f0742ea55fa03dee7caddfb97941b551145f71641414ac841fb554ef"
+    },
+    "screenshot_withheld": true,
+    "screenshot_policy": "Failure diagnostics collect sanitized DOM only"
+  },
+  "failure_cleanup": {
+    "status": "failed",
+    "message": "Process observation incomplete\n+ actual - expected\n\n+ [\n+   'Owned helper exited 1: Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/lib/python3.11/site-packages/psutil/_psosx.py\", line 347, in wrapper\\n' +\n+     '    return fun(self, *args, **kwargs)\\n' +\n+     '           ^^^^^^^^^^^^^^^^^^^^^^^^^^\\n' +\n+     '  File \"/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/lib/python3.11/site-packages/psutil/_psosx.py\", line 409, in environ\\n' +\n+     '    return parse_environ_block(cext.proc_environ(self.pid))\\n' +\n+     '                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^\\n' +\n+     'Permis",
+    "fixture_retained": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp"
+  },
+  "launcher_failure": {
+    "pid": 95978,
+    "anchored_created": 1797101646.594888,
+    "endpoint_hashes": {
+      "node": {
+        "sha256": "d7706c8b49d14925e6b244072a82ec56e3b0bf7c267c43d95697756117113c12",
+        "host": "127.0.0.1",
+        "port": 56752
+      },
+      "renderer": {
+        "sha256": "a4aa5d6f3fef54785d2b54b8450fd01bc996423eea98361282231ad145505df2",
+        "host": "127.0.0.1",
+        "port": 56753
+      }
+    },
+    "errors": [],
+    "quit_requested": true,
+    "quit_delivered": true,
+    "provisional_quit_transport_errors": [],
+    "socket_error_observations": [
+      {
+        "channel": "renderer",
+        "phase": "delivered",
+        "controller_close_requested": true
+      }
+    ],
+    "output_lines": [
+      {
+        "stream": "stderr",
+        "bytes": 79,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 65,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 0,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 96,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 18,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 76,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 65,
+        "content": "[owned app output withheld]"
+      }
+    ],
+    "output_bytes": 399,
+    "exit": {
+      "code": 0,
+      "signal": null
+    },
+    "first_instrumentation_disconnect": {
+      "instrumentation_sockets_closed": true,
+      "application_exit_not_implied": true,
+      "channels": {
+        "node": {
+          "settled_closed": true,
+          "socket_present": true,
+          "ready_state": "CLOSED",
+          "controller_close_requested": true,
+          "close_event_observed": true
+        },
+        "renderer": {
+          "settled_closed": true,
+          "socket_present": true,
+          "ready_state": "CLOSING",
+          "controller_close_requested": true,
+          "close_event_observed": true
+        }
+      }
+    },
+    "instrumentation_socket_states": {
+      "node": {
+        "socket_present": true,
+        "ready_state": "CLOSED",
+        "controller_close_requested": true,
+        "close_event_observed": true
+      },
+      "renderer": {
+        "socket_present": true,
+        "ready_state": "CLOSING",
+        "controller_close_requested": true,
+        "close_event_observed": true
+      }
+    },
+    "main_attached": true,
+    "renderer_attached": true,
+    "waiting_for_debugger": false
+  },
+  "instrumentation_cleanup": {
+    "instrumentation_sockets_closed": true,
+    "application_exit_not_implied": true,
+    "channels": {
+      "node": {
+        "settled_closed": true,
+        "socket_present": true,
+        "ready_state": "CLOSED",
+        "controller_close_requested": true,
+        "close_event_observed": true
+      },
+      "renderer": {
+        "settled_closed": true,
+        "socket_present": true,
+        "ready_state": "CLOSING",
+        "controller_close_requested": true,
+        "close_event_observed": true
+      }
+    }
+  },
+  "last_owned_processes": [
+    {
+      "pid": 95978,
+      "ppid": 94808,
+      "created": 1797101646.594888,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/MacOS/Disco",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+      },
+      "ports": [
+        56752,
+        56753
+      ],
+      "listeners": [
+        {
+          "host": "127.0.0.1",
+          "port": 56752
+        },
+        {
+          "host": "127.0.0.1",
+          "port": 56753
+        }
+      ],
+      "sockets": [
+        "/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/scoped_dirX0WF1T/SingletonSocket"
+      ],
+      "chromium_singleton_sockets": [
+        {
+          "socket": "/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/scoped_dirX0WF1T/SingletonSocket",
+          "canonical_socket": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/scoped_dirX0WF1T/SingletonSocket",
+          "profile_link": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/state/SingletonSocket"
+        }
+      ]
+    },
+    {
+      "pid": 95999,
+      "ppid": 95978,
+      "created": 1797101647.264807,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper.app/Contents/MacOS/Disco Helper",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    },
+    {
+      "pid": 96000,
+      "ppid": 95978,
+      "created": 1797101647.266145,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper.app/Contents/MacOS/Disco Helper",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    },
+    {
+      "pid": 96004,
+      "ppid": 95978,
+      "created": 1797101647.445012,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper (Renderer).app/Contents/MacOS/Disco Helper (Renderer)",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    },
+    {
+      "pid": 96005,
+      "ppid": 95978,
+      "created": 1797101647.489593,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": null
+      },
+      "ports": [
+        56757
+      ],
+      "listeners": [
+        {
+          "host": "127.0.0.1",
+          "port": 56757
+        }
+      ],
+      "sockets": []
+    },
+    {
+      "pid": 96011,
+      "ppid": 96005,
+      "created": 1797101648.062635,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": null
+      },
+      "ports": [
+        56761
+      ],
+      "listeners": [
+        {
+          "host": "127.0.0.1",
+          "port": 56761
+        }
+      ],
+      "sockets": []
+    },
+    {
+      "pid": 96014,
+      "ppid": 95978,
+      "created": 1797101648.619213,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Frameworks/Disco Helper (Renderer).app/Contents/MacOS/Disco Helper (Renderer)",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    },
+    {
+      "pid": 96017,
+      "ppid": 95978,
+      "created": 1797101648.820026,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/.rieke-os"
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    },
+    {
+      "pid": 96018,
+      "ppid": 96011,
+      "created": 1797101648.846233,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": null
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    },
+    {
+      "pid": 96046,
+      "ppid": 96011,
+      "created": 1797101649.237892,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/mysql/bin/mysqld",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": null
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    },
+    {
+      "pid": 96076,
+      "ppid": 96011,
+      "created": 1797101652.441385,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": null
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    },
+    {
+      "pid": 96079,
+      "ppid": 96011,
+      "created": 1797101652.942561,
+      "executable": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home/Library/Application Support/Rieke OS/application-versions/unsigned-testing/darwin-arm64/generations/00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a/Disco.app/Contents/Resources/runtime/python/bin/python3.11",
+      "isolation": {
+        "HOME": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-ON1xJp/home",
+        "RIEKE_PREFERENCES_DIR": null
+      },
+      "ports": [],
+      "listeners": [],
+      "sockets": []
+    }
+  ]
+}

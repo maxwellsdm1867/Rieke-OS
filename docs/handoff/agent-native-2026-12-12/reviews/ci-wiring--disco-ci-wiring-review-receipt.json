@@ -1,0 +1,61 @@
+{
+  "task": "04b shared CI plan wiring",
+  "base": "dbd612365b8d22ef30e912550122047fba257a5f",
+  "head": "cd0a2148d57dd59acc38af5f24044b67ced2494f",
+  "branch": "codex/agent-native-ci-wiring",
+  "source_clean": true,
+  "status": "ready-for-independent-review",
+  "tests": {
+    "passed": 125,
+    "failed": 0,
+    "log": "/private/tmp/disco-ci-wiring-regression-final.log"
+  },
+  "architecture": {
+    "status": "passed",
+    "checked": [
+      "metadata",
+      "python",
+      "javascript"
+    ]
+  },
+  "exact_head_plan_roundtrip": "passed",
+  "mapped_checks_present": true,
+  "attempt_policy": "Fresh integration requires the same run and attempt; old scope outputs explicitly require rerun all jobs; future/other runs fail. Existing exact-tree reuse remains separate.",
+  "workflow_execution": "Only planning blocks executed against owned Git fixtures; no hosted workflows, source checks from artifact commands, native or performance work.",
+  "qualification": "none",
+  "independent_review": "pending",
+  "push_or_pr": false,
+  "repository_protections_changed": false,
+  "artifacts": {
+    "/private/tmp/disco-ci-wiring-context-red.log": "69da60f4d253012f941c8d54c47fad0cc346ae08619b827cde7e1d661f559db2",
+    "/private/tmp/disco-ci-wiring-outputs-red.log": "1dd6f9d8746f666abbc66cfab6207afb4efe7648080b82d6a7f6d7c180a92d1b",
+    "/private/tmp/disco-ci-wiring-verdict-red.log": "d6aa7bc40e7763c7b05bbb16885213845a60e818bc16907703c0a87c2068f9f0",
+    "/private/tmp/disco-ci-wiring-callers-red.log": "b9c6c1b22fa84b0d524b7937bcf197f61d3d5bb77486e8f0f50cff73cb864db2",
+    "/private/tmp/disco-ci-wiring-context-green.log": "69751d04c55cdff918acabfdc1749ad7bfd2e34e704848d5e854a90db40ed8b2",
+    "/private/tmp/disco-ci-wiring-callers-green.log": "589f4183412b10e4e58a54dea3f6caa7a09a7c226d4ccde3431a98bfefc78a85",
+    "/private/tmp/disco-ci-wiring-workflow-steps-full.log": "0cc45fe19623494f063948c9cedc555c42f7514094c1eb2432e5a65dfa693a5f",
+    "/private/tmp/disco-ci-wiring-regression.log": "c1ca4ba4ab73df3f430b44f77da457eb348aa588f3f2e7f072e620d581c37f59",
+    "/private/tmp/disco-ci-wiring-regression-final.log": "a4046dfe7c1289bcca64ac1fd3f3742619e62a56f83bb1fafc0a3af793dc7b24",
+    "/private/tmp/disco-ci-wiring-architecture.json": "1bc8b21eb765bb9dbda376d5a2194d1f1f01587fb0d18b6de7f138c866141f95",
+    "/private/tmp/disco-ci-wiring-architecture-final.json": "dd7a5ad8f5dca55e96a0bce1619da75a4b2065f039bced82185f42d46bb2fbbb",
+    "/private/tmp/disco-ci-wiring-final-plan.json": "64fb04de6c953b23c41986e0a554d7c24173a1ef316b559684e7524de4f4847d",
+    "/private/tmp/disco-ci-wiring-final-validation.json": "43e7d373f3c98d790592d8678f7c90a35943b04f4c1d89f5fda556949dcba470",
+    "/private/tmp/disco-ci-wiring-final-outputs.txt": "75a49c53087c98c7ef144dc63805123ebcad408dc6f296b955ccb03815e11a82"
+  },
+  "cleanup": {
+    "owned_test_fixtures": "removed after dependent-worktree enumeration",
+    "temporary_dependency_link": "removed",
+    "managed_removed": 0,
+    "retained_app": "/Users/maxwellsdm/Applications/Disco.app",
+    "retained_app_version": "0.2.14",
+    "free_space_change": "not measured",
+    "retained": [
+      "clean source branch",
+      "compact logs and receipts"
+    ]
+  },
+  "history": [
+    "Initial red tests prove absent caller/validator-output/wiring gates.",
+    "First architecture guard rejected relative tooling import; explicit package/script owner imports fixed before final passing checks."
+  ]
+}

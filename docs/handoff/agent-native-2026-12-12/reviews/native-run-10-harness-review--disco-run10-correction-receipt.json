@@ -1,0 +1,77 @@
+{
+  "format": "disco-native10-harness-correction",
+  "version": 1,
+  "status": "ready-for-independent-review",
+  "base": "5e0e49f81ffe58b1240ab5798d5b610a625f7e0a",
+  "head": "df2aa583059f278739e280aaa0f075f64453d133",
+  "clean": true,
+  "changed_files": {
+    "desktop/e2e/ORGANIZATION-ACCEPTANCE.md": "d72b7848d01584cda1fa455145c3199d40fa4d7c2e920476ff057dbf1d1d13d1",
+    "desktop/e2e/organization-acceptance.e2e.cjs": "04193e4dfd878af231a485e9369d5cef5622873f689c690f57acd4571ae9ad03",
+    "desktop/tests/organization-renderer.test.cjs": "85b43cf57b8d47a765f69e049c5a7b34495f83da6ddcbb30e600e77291a2966b"
+  },
+  "failure_evidence": {
+    "receipt.json": "a94c48a211d06b1af61d6fa6df5bd41244006a19c7086e7b8801064a2c99d4c5",
+    "failure-visible-page.json": "06512743f0742ea55fa03dee7caddfb97941b551145f71641414ac841fb554ef"
+  },
+  "diagnosis": "Original expandTo treats missing UUID during a pending retained-page read as missing branch; it checks loading text only. Run10 snapshot retains first60 A and2 B leaves disabled. Original next-page click did not wait for target UUID/readiness before trace expansion.",
+  "correction": [
+    "unique visible hierarchy; aria-busy/loading/disabled controls clear before branch decision",
+    "actual expanded-state controls rather than saved split labels",
+    "exact oracle first60 page owns next pager; no global Next",
+    "last UUID page has current-session renderer response, expected offset/total/ordered IDs, same branch and revision, and request newer than paging click",
+    "shared30-second page/navigation bounds; existing exact tags,exports,trace,cursor,project,session,health,ownership preserved"
+  ],
+  "validation": {
+    "initial_red_controls": 16,
+    "note": "first6 exercise existing traversal failure; subsequent10 target the newly introduced page helper",
+    "focused_passed": 241,
+    "failed": 0,
+    "skipped": 0,
+    "todo": 0,
+    "metadata_guard": "passed",
+    "syntax": "passed",
+    "diff_check": "passed",
+    "node": "24.13.0 pinned"
+  },
+  "artifacts": {
+    "navigation-red.log": {
+      "path": "/private/tmp/disco-run10-navigation-red.log",
+      "sha256": "4bbb5ded3cb0862b5527a5db227e3ff85adab15e9bd34c5419488d4140943506"
+    },
+    "navigation-green.log": {
+      "path": "/private/tmp/disco-run10-navigation-green.log",
+      "sha256": "4fa458ad5d781514d7887116b9ddf7115435cd9fdcbacd09c4410a1a0def2d32"
+    },
+    "focused-green.log": {
+      "path": "/private/tmp/disco-run10-focused-green.log",
+      "sha256": "5e7ef4de3422702282a468ab4295e295f894252736f027371810c89166b25e63"
+    },
+    "metadata-guard-final.json": {
+      "path": "/private/tmp/disco-run10-metadata-guard-final.json",
+      "sha256": "c35122905e59b7ee7866c57b26c87a419dbdc2b7e658e771d82a507036e8fe1d"
+    }
+  },
+  "observer": {
+    "changed": false,
+    "original_failure_preserved": true,
+    "diagnosis": "PROBE catches NoSuchProcess only. PermissionError from environ after stable identity remains a failed observation. Compact error lacks affectedPID and contemporaneous disappearance proof; cannot distinguish exiting-child race from real access denial.",
+    "future_requirement": "separate reviewed exact-identity disappearance proof; never suppress AccessDenied blindly"
+  },
+  "native_execution": false,
+  "database_execution": false,
+  "application_changed": false,
+  "installed_app_changed": false,
+  "qualification": "none",
+  "remaining": [
+    "independent Standards review",
+    "independent root Spec review",
+    "fresh native run only after reviewed integration"
+  ],
+  "cleanup": {
+    "helper_scripts_removed": 2,
+    "managed_artifacts_removed": 0,
+    "retained": "committedsource, compactlogs/receipts, originalfailednative10evidence",
+    "free_space_change": "not measured"
+  }
+}

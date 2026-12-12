@@ -1,0 +1,185 @@
+{
+  "format": "disco-organization-acceptance",
+  "version": 1,
+  "status": "failed",
+  "started_at": "2026-12-11T19:40:26.908Z",
+  "checks": [
+    {
+      "name": "preflight",
+      "status": "passed",
+      "evidence": {
+        "source_clean": true,
+        "source_package_fixture_bound": true,
+        "prerequisite_evidence_verified": true
+      }
+    },
+    {
+      "name": "clone",
+      "status": "passed",
+      "evidence": {
+        "fresh_owned_home": true,
+        "clone_inventory_equal": true
+      }
+    },
+    {
+      "name": "launch",
+      "status": "failed",
+      "message": "Ownership observation incomplete; no new mutations\n+ actual - expected\n\n+ [\n+   'Owned helper exited 1: Traceback (most recent call last):\\n' +\n+     '  File \"<string>\", line 32, in <module>\\n' +\n+     'AssertionError: Unexpected descendant executable; environment not read\\n'\n+ ]\n- []\n"
+    },
+    {
+      "name": "project",
+      "status": "unrun"
+    },
+    {
+      "name": "import",
+      "status": "unrun"
+    },
+    {
+      "name": "pages",
+      "status": "unrun"
+    },
+    {
+      "name": "tree-selection",
+      "status": "unrun"
+    },
+    {
+      "name": "trace",
+      "status": "unrun"
+    },
+    {
+      "name": "group-save",
+      "status": "unrun"
+    },
+    {
+      "name": "export",
+      "status": "unrun"
+    },
+    {
+      "name": "readback",
+      "status": "unrun"
+    },
+    {
+      "name": "first-quit",
+      "status": "unrun"
+    },
+    {
+      "name": "reopen",
+      "status": "unrun"
+    },
+    {
+      "name": "reopened-readback",
+      "status": "unrun"
+    },
+    {
+      "name": "final-quit",
+      "status": "unrun"
+    },
+    {
+      "name": "immutability",
+      "status": "unrun"
+    }
+  ],
+  "failures": [
+    {
+      "kind": "workflow",
+      "message": "Ownership observation incomplete; no new mutations\n+ actual - expected\n\n+ [\n+   'Owned helper exited 1: Traceback (most recent call last):\\n' +\n+     '  File \"<string>\", line 32, in <module>\\n' +\n+     'AssertionError: Unexpected descendant executable; environment not read\\n'\n+ ]\n- []\n"
+    }
+  ],
+  "limits": [
+    "Synthetic correctness only; no performance or release qualification.",
+    "Only owned native project-folder chooser return is substituted; no HTTP or scientific mocks.",
+    "No paused legacy/Ovation/newH5port/nativeexport experiment."
+  ],
+  "launcher_dependency_hashes": {
+    "lib/coreBundle.js": "549070af3acabb3efcc4f55bfe6210f9f7c2fcf633cf7eaa59bfe60719969171",
+    "types/types.d.ts": "2806f6d7810fba0306066d500cd716a6d1128d90af2c3cf71723e3ea0a8904c4"
+  },
+  "harness_commit": "d134dbf636a981f5871cbf48b544bc1607a90021",
+  "candidate_commit": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+  "harness_source_root": "/Users/maxwellsdm/.codex/worktrees/agent-native-foundation/Rieke-OS",
+  "candidate_source_root": "/Users/maxwellsdm/.codex/worktrees/agent-native-baseline/Rieke-OS",
+  "execution_gate_version": 2,
+  "gate_sha256": "79a3e85fca01ff979d1b9ef38fcdc0adf6420d9dec9e0df069f7724f02a53fb7",
+  "bundle_inventory_sha256": "0a76756a1afe1cf63e786c25be8d3c67dbacb2e1a133f500c19111393684d386",
+  "fixture_receipt_sha256": "7307d1c90a38d77717f305c68f7a43024d57cc24578368834fb91f6ecc4918c0",
+  "fixture_root": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-4e92tD",
+  "failure_cleanup": {
+    "status": "failed",
+    "message": "Owned launcher observation incomplete\n+ actual - expected\n\n+ [\n+   'Owned socket transport failed'\n+ ]\n- []\n",
+    "fixture_retained": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-4e92tD"
+  },
+  "launcher_failure": {
+    "pid": 9715,
+    "anchored_created": 1797018055.394081,
+    "endpoint_hashes": {
+      "node": {
+        "sha256": "ff02f60a51f2c7bd317ac7b4bc95730497cb232b731653a5cd5725da153fd80d",
+        "host": "127.0.0.1",
+        "port": 49757
+      },
+      "renderer": {
+        "sha256": "968633deb8c0ac17836df587a3cf1540ac614aec0c6727cad7032958b3cf31ea",
+        "host": "127.0.0.1",
+        "port": 49758
+      }
+    },
+    "errors": [
+      "Owned socket transport failed"
+    ],
+    "output_lines": [
+      {
+        "stream": "stderr",
+        "bytes": 79,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 65,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 0,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 96,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 18,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 246,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 76,
+        "content": "[owned app output withheld]"
+      },
+      {
+        "stream": "stderr",
+        "bytes": 65,
+        "content": "[owned app output withheld]"
+      }
+    ],
+    "output_bytes": 645,
+    "exit": {
+      "code": 0,
+      "signal": null
+    },
+    "main_attached": true,
+    "renderer_attached": true,
+    "waiting_for_debugger": false
+  },
+  "instrumentation_cleanup": {
+    "instrumentation_sockets_closed": true,
+    "application_exit_not_implied": true
+  },
+  "last_owned_processes": []
+}

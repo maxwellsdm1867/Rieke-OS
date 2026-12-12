@@ -1,0 +1,30 @@
+{
+  "axis": "Standards",
+  "reviewer": "resume_verification_review",
+  "status": "passed",
+  "base": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+  "correction_base": "d68e5f6d5e50fb7a10d006a4b501d78dcb042181",
+  "head": "dbd612365b8d22ef30e912550122047fba257a5f",
+  "source_clean_before_after": true,
+  "prior_finding": "Closed: ancestor substitution before open rejects; substitution after parent admission cannot redirect child bytes.",
+  "hard_violations": [],
+  "judgment_calls": [],
+  "independent_probe": "/private/tmp/disco-ci-plan-standards-ancestor-fixed-probe.json",
+  "focused_tests": {
+    "passed": 6,
+    "log": "/private/tmp/disco-ci-plan-standards-rereview-tests.log",
+    "coverage": [
+      "leaf and ancestor replacement",
+      "late replacement uses original opened parent",
+      "cyclic leaf and ancestor JSON failure",
+      "digest and bounded regular file refusals",
+      "no qualification or command execution",
+      "clone and interpreter relocation"
+    ]
+  },
+  "diff_check": "passed",
+  "native_execution": false,
+  "database_access": false,
+  "performance_execution": false,
+  "qualification": "none"
+}

@@ -1,0 +1,1465 @@
+{
+  "observed_at": "2026-12-12T19:42:42.700134+00:00",
+  "pull_requests": [
+    {
+      "baseRefName": "codex/agent-native-ci-plan",
+      "headRefName": "codex/agent-native-ci-wiring",
+      "headRefOid": "cd0a2148d57dd59acc38af5f24044b67ced2494f",
+      "isDraft": true,
+      "mergeCommit": null,
+      "number": 147,
+      "state": "OPEN",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:11:24Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761374606",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-12T19:11:04Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:11:58Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761496699",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-12T19:11:26Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:18:57Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761682834",
+          "name": "source / frontend",
+          "startedAt": "2026-12-12T19:12:00Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:12:42Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761682920",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-12T19:12:00Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:19:22Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761682958",
+          "name": "source / python",
+          "startedAt": "2026-12-12T19:12:01Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:16:14Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761683714",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-12T19:12:03Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:12:07Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761496674",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-12T19:11:26Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:21:10Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761735303",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-12T19:12:09Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:20:08Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761735216",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-12T19:12:09Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:13:37Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761735374",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-12T19:12:10Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:21:24Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150764756434",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-12T19:21:12Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:21:47Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761496726",
+          "name": "native / startup-quit",
+          "startedAt": "2026-12-12T19:11:27Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:31:14Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761496737",
+          "name": "install / macos",
+          "startedAt": "2026-12-12T19:11:26Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:11:30Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150761496350",
+          "name": "pages",
+          "startedAt": "2026-12-12T19:11:26Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:31:22Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49014522976/job/150768103257",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-12T19:31:16Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Bind CI source and performance jobs to one verified plan"
+    },
+    {
+      "baseRefName": "codex/agent-native-verifier",
+      "headRefName": "codex/agent-native-ci-plan",
+      "headRefOid": "dbd612365b8d22ef30e912550122047fba257a5f",
+      "isDraft": true,
+      "mergeCommit": null,
+      "number": 146,
+      "state": "OPEN",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:49:59Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754430071",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-12T18:49:53Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:50:40Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754470766",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-12T18:50:02Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:57:56Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754712229",
+          "name": "source / frontend",
+          "startedAt": "2026-12-12T18:50:42Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:51:18Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754712256",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-12T18:50:43Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:55:38Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754712225",
+          "name": "source / python",
+          "startedAt": "2026-12-12T18:50:44Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:54:00Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754712242",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-12T18:50:46Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:50:39Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754470804",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-12T18:50:01Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:59:01Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754705578",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-12T18:50:41Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:00:36Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754705615",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-12T18:50:42Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:52:07Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754705639",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-12T18:50:42Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:00:50Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150757934034",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-12T19:00:39Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:49:59Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754472475",
+          "name": "native",
+          "startedAt": "2026-12-12T18:49:59Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:49:59Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754472493",
+          "name": "install",
+          "startedAt": "2026-12-12T18:49:59Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:49:59Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150754471642",
+          "name": "pages",
+          "startedAt": "2026-12-12T18:49:59Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:01:00Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49010420263/job/150758013803",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-12T19:00:52Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Validate saved verification plans against current source and policy"
+    },
+    {
+      "baseRefName": "codex/agent-native-verifier",
+      "headRefName": "codex/agent-native-scientific-scenarios",
+      "headRefOid": "85afe9765d10659eaa8c066da6ce14aa429b4818",
+      "isDraft": true,
+      "mergeCommit": null,
+      "number": 145,
+      "state": "OPEN",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:06:27Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739568578",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-12T18:06:23Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:07:02Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739606945",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-12T18:06:29Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:16:38Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739805135",
+          "name": "source / frontend",
+          "startedAt": "2026-12-12T18:07:04Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:07:36Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739805166",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-12T18:07:04Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:11:56Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739805156",
+          "name": "source / python",
+          "startedAt": "2026-12-12T18:07:04Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:10:56Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739805201",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-12T18:07:05Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:07:03Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739606985",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-12T18:06:29Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:15:48Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739810520",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-12T18:07:05Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:18:21Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739810544",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-12T18:07:05Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:08:33Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739810533",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-12T18:07:07Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:18:44Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150743597348",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-12T18:18:24Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:06:28Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739608016",
+          "name": "native",
+          "startedAt": "2026-12-12T18:06:28Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:06:28Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739607757",
+          "name": "install",
+          "startedAt": "2026-12-12T18:06:28Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:06:28Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150739608582",
+          "name": "pages",
+          "startedAt": "2026-12-12T18:06:28Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:18:55Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49007849378/job/150743727875",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-12T18:18:47Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Validate retained scientific coverage without granting qualification"
+    },
+    {
+      "baseRefName": "codex/agent-native-verifier",
+      "headRefName": "codex/agent-native-cycle-guard",
+      "headRefOid": "ccc0597c012c50e4927191a19949b51ce894741c",
+      "isDraft": true,
+      "mergeCommit": null,
+      "number": 144,
+      "state": "OPEN",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:51:57Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734770665",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-12T17:51:50Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:52:29Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734815525",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-12T17:51:59Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:00:21Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734992171",
+          "name": "source / frontend",
+          "startedAt": "2026-12-12T17:52:31Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:53:10Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734992176",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-12T17:52:31Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:59:30Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734992145",
+          "name": "source / python",
+          "startedAt": "2026-12-12T17:52:31Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:56:20Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734992192",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-12T17:52:33Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:52:31Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734815448",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-12T17:51:58Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:05:42Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150735002938",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-12T17:52:32Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:01:11Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150735002872",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-12T17:52:32Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:54:19Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150735003157",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-12T17:52:33Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:05:55Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150739347452",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-12T18:05:44Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:51:57Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734816644",
+          "name": "native",
+          "startedAt": "2026-12-12T17:51:57Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:51:57Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734817049",
+          "name": "install",
+          "startedAt": "2026-12-12T17:51:57Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:51:57Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150734817392",
+          "name": "pages",
+          "startedAt": "2026-12-12T17:51:57Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:06:03Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49006358509/job/150739421318",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-12T18:05:57Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Reject new cross-owner Python dependency cycles"
+    },
+    {
+      "baseRefName": "codex/agent-native-stack-ci",
+      "headRefName": "codex/agent-native-ci-diagnostics",
+      "headRefOid": "9d4db1f2f6c3a6a6a1d42cc6b580742714a8d1f4",
+      "isDraft": true,
+      "mergeCommit": null,
+      "number": 143,
+      "state": "OPEN",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:36:59Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150729796909",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-12T17:36:51Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:37:36Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150729852459",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-12T17:37:01Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:45:23Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150730057567",
+          "name": "source / frontend",
+          "startedAt": "2026-12-12T17:37:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:38:07Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150730057608",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-12T17:37:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:43:29Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150730057623",
+          "name": "source / python",
+          "startedAt": "2026-12-12T17:37:38Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:41:45Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150730057663",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-12T17:37:38Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:37:34Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150729852414",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-12T17:37:01Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:46:34Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150730048978",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-12T17:37:36Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:49:24Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150730048977",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-12T17:37:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:38:58Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150730049008",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-12T17:37:36Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:49:39Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150733970675",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-12T17:49:26Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:48:34Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150729852408",
+          "name": "native / startup-quit",
+          "startedAt": "2026-12-12T17:37:02Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:36:59Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150729854604",
+          "name": "install",
+          "startedAt": "2026-12-12T17:37:00Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:36:59Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150729854562",
+          "name": "pages",
+          "startedAt": "2026-12-12T17:37:00Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T17:49:46Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49004817846/job/150734052558",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-12T17:49:41Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Preserve native import failure diagnostics and validate synthetic fixtures"
+    },
+    {
+      "baseRefName": "codex/agent-native-stack-ci",
+      "headRefName": "codex/agent-native-verifier",
+      "headRefOid": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+      "isDraft": true,
+      "mergeCommit": null,
+      "number": 142,
+      "state": "OPEN",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:28:59Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150280869421",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-11T20:28:53Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:29:35Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150280948422",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-11T20:29:01Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:36:32Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150281311622",
+          "name": "source / frontend",
+          "startedAt": "2026-12-11T20:29:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:30:13Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150281311657",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-11T20:29:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:34:24Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150281311654",
+          "name": "source / python",
+          "startedAt": "2026-12-11T20:29:38Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:33:54Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150281311677",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-11T20:29:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:29:33Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150280948495",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-11T20:29:01Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:39:53Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150281295848",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-11T20:29:35Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:39:56Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150281295773",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-11T20:29:35Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:31:13Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150281295826",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-11T20:29:36Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:40:09Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150287783929",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-11T20:39:58Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:28:59Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150280951485",
+          "name": "native",
+          "startedAt": "2026-12-11T20:28:59Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:28:59Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150280949895",
+          "name": "install",
+          "startedAt": "2026-12-11T20:28:59Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:28:59Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150280950275",
+          "name": "pages",
+          "startedAt": "2026-12-11T20:28:59Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:40:17Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48869222830/job/150287919241",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-11T20:40:11Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Add one source verification command with explicit qualification gaps"
+    },
+    {
+      "baseRefName": "codex/reconcile-disco-0.2.17",
+      "headRefName": "codex/agent-native-stack-ci",
+      "headRefOid": "472451cb186e7e0f730488865b11bbbf73df10ae",
+      "isDraft": true,
+      "mergeCommit": null,
+      "number": 141,
+      "state": "OPEN",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:50:40Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150256726767",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-11T19:50:34Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:51:19Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150256818530",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-11T19:50:43Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:58:34Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150257215774",
+          "name": "source / frontend",
+          "startedAt": "2026-12-11T19:51:22Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:52:04Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150257215842",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-11T19:51:22Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:56:03Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150257215985",
+          "name": "source / python",
+          "startedAt": "2026-12-11T19:51:22Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:58:05Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150257216198",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-11T19:53:53Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:51:17Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150256818645",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-11T19:50:43Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:01:57Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150257188721",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-11T19:51:19Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:59:56Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150257188606",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-11T19:51:19Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:53:40Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150257188605",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-11T19:52:12Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:02:25Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150263896598",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-11T20:02:00Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:00:09Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150256818466",
+          "name": "native / startup-quit",
+          "startedAt": "2026-12-11T19:50:44Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:10:05Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150256818507",
+          "name": "install / macos",
+          "startedAt": "2026-12-11T19:50:45Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T19:50:50Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150256817404",
+          "name": "pages",
+          "startedAt": "2026-12-11T19:50:43Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:10:13Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48862448737/job/150269028990",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-11T20:10:08Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Run the existing integration verdict for stacked pull requests"
+    },
+    {
+      "baseRefName": "codex/agent-native-stack-ci",
+      "headRefName": "codex/agent-native-test-isolation",
+      "headRefOid": "cad288f55e6737d32b6e7f5d894dd29f16c57b6a",
+      "isDraft": true,
+      "mergeCommit": null,
+      "number": 140,
+      "state": "OPEN",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:21:29Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276172269",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-11T20:21:24Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:22:04Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276240371",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-11T20:21:31Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:31:55Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276610658",
+          "name": "source / frontend",
+          "startedAt": "2026-12-11T20:22:06Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:22:47Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276610866",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-11T20:22:06Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:27:30Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276610675",
+          "name": "source / python",
+          "startedAt": "2026-12-11T20:22:07Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:26:03Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276610736",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-11T20:22:10Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:21:59Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276240406",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-11T20:21:31Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:35:14Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276557391",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-11T20:22:01Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:33:48Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276557369",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-11T20:22:01Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:23:35Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276557371",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-11T20:22:02Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:35:35Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150284863046",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-11T20:35:16Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:21:29Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276242989",
+          "name": "native",
+          "startedAt": "2026-12-11T20:21:29Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:21:29Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276243105",
+          "name": "install",
+          "startedAt": "2026-12-11T20:21:29Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:21:29Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150276242564",
+          "name": "pages",
+          "startedAt": "2026-12-11T20:21:29Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-11T20:35:43Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/48867915216/job/150285079535",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-11T20:35:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Isolate annotation group tests from saved author preferences"
+    },
+    {
+      "baseRefName": "main",
+      "headRefName": "codex/reconcile-disco-0.2.17",
+      "headRefOid": "7e610fb4b1d317d2c1555581cdfd19a76e0d183b",
+      "isDraft": false,
+      "mergeCommit": {
+        "oid": "dcbbcade98c04ddd0e1f0ef838d39989067b75db"
+      },
+      "number": 139,
+      "state": "MERGED",
+      "statusCheckRollup": [
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:50:57Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754752748",
+          "name": "Select integration checks",
+          "startedAt": "2026-12-12T18:50:50Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:51:34Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754805287",
+          "name": "source / Adopted architecture contract discovery",
+          "startedAt": "2026-12-12T18:51:00Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:00:10Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150755006571",
+          "name": "source / frontend",
+          "startedAt": "2026-12-12T18:51:36Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:52:08Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150755006532",
+          "name": "source / Scoped desktop lifecycle contracts",
+          "startedAt": "2026-12-12T18:51:36Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:56:19Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150755006606",
+          "name": "source / python",
+          "startedAt": "2026-12-12T18:51:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:55:51Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150755006581",
+          "name": "source / Apple Silicon native project lifecycle and transfer",
+          "startedAt": "2026-12-12T18:51:37Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:51:31Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754805336",
+          "name": "performance / Select performance check scope",
+          "startedAt": "2026-12-12T18:50:59Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:00:17Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754986084",
+          "name": "performance / Backend million query regression",
+          "startedAt": "2026-12-12T18:51:32Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:02:17Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754986118",
+          "name": "performance / Browser million workflow regression",
+          "startedAt": "2026-12-12T18:51:33Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:52:58Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754986105",
+          "name": "performance / macOS foreground trace regression",
+          "startedAt": "2026-12-12T18:51:33Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:02:33Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150758502389",
+          "name": "performance / Actual million metadata query regression",
+          "startedAt": "2026-12-12T19:02:19Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:00:53Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754805335",
+          "name": "native / startup-quit",
+          "startedAt": "2026-12-12T18:51:00Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:50:57Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754806826",
+          "name": "install",
+          "startedAt": "2026-12-12T18:50:58Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T18:50:57Z",
+          "conclusion": "SKIPPED",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150754807242",
+          "name": "pages",
+          "startedAt": "2026-12-12T18:50:58Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        },
+        {
+          "__typename": "CheckRun",
+          "completedAt": "2026-12-12T19:02:42Z",
+          "conclusion": "SUCCESS",
+          "detailsUrl": "https://github.com/maxwellsdm1867/Rieke-OS/actions/runs/49012459619/job/150758581899",
+          "name": "Disco integration verdict",
+          "startedAt": "2026-12-12T19:02:35Z",
+          "status": "COMPLETED",
+          "workflowName": "Disco integration"
+        }
+      ],
+      "title": "Reconcile main with the published Disco 0.2.17 application"
+    }
+  ]
+}

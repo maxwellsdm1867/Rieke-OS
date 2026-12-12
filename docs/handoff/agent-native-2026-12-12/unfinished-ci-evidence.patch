@@ -1,0 +1,645 @@
+diff --git a/docs/architecture/0.1.8-first-port-slices.md b/docs/architecture/0.1.8-first-port-slices.md
+index cfccdfcf..ecb43730 100644
+--- a/docs/architecture/0.1.8-first-port-slices.md
++++ b/docs/architecture/0.1.8-first-port-slices.md
+@@ -484,6 +484,10 @@ explicit runner-path relocation. It grants no execution or review qualification;
+ the existing source/performance workflows now consume one attempt-bound plan.
+ Their local workflow controls establish wiring, not hosted execution or independent
+ current-head evidence. Those authority checks remain separate work.
++The existing publication evidence owner now offers bounded GET/pagination and an
++exact-run raw-member seam, documented in [CI evidence transport](../../tools/AGENTS.md#bounded-ci-evidence-transport).
++This step preserves publication/reuse behavior and does not yet consume current-PR
++CI evidence or authenticate independent reviews.
+ 
+ The [executable index](adopted-port-checks.json) is the single mapping of these
+ adopted contracts to direct dependency rules and existing public behavior tests.
+diff --git a/docs/architecture/adopted-port-checks.json b/docs/architecture/adopted-port-checks.json
+index 7ae7de7f..3c76d381 100644
+--- a/docs/architecture/adopted-port-checks.json
++++ b/docs/architecture/adopted-port-checks.json
+@@ -456,7 +456,9 @@
+         ".github/workflows/workspace-ci.yml",
+         ".github/workflows/everyday-million.yml",
+         "tools/desktop_release_plan.py",
+-        "tools/AGENTS.md"
++        "tools/AGENTS.md",
++        "tools/desktop_source_ci.py",
++        "python/tests/test_desktop_source_ci.py"
+       ],
+       "rules": [
+         {
+@@ -496,13 +498,38 @@
+             "integration_reuse",
+             "tools.integration_reuse"
+           ]
++        },
++        {
++          "language": "python",
++          "file": "tools/desktop_source_ci.py",
++          "allow": [
++            "__future__",
++            "contextlib",
++            "contextvars",
++            "hashlib",
++            "io",
++            "json",
++            "math",
++            "os",
++            "pathlib",
++            "re",
++            "selectors",
++            "subprocess",
++            "tempfile",
++            "time",
++            "urllib.parse",
++            "zipfile",
++            "tools.benchmark_prepared_geometry",
++            "benchmark_prepared_geometry"
++          ]
+         }
+       ],
+       "tests": {
+         "python": [
+           "python/tests/test_verify.py",
+           "python/tests/test_integration_scope.py",
+-          "python/tests/test_integration_reuse.py"
++          "python/tests/test_integration_reuse.py",
++          "python/tests/test_desktop_source_ci.py"
+         ],
+         "javascript": []
+       }
+diff --git a/python/tests/test_desktop_source_ci.py b/python/tests/test_desktop_source_ci.py
+index 85247588..d7e4ba9d 100644
+--- a/python/tests/test_desktop_source_ci.py
++++ b/python/tests/test_desktop_source_ci.py
+@@ -1,10 +1,13 @@
+ """Exact-source publication refuses missing, stale, skipped and failed evidence."""
++import contextlib
+ import copy
+ import hashlib
+ import io
+ import json
++import os
+ from pathlib import Path
+ import sys
++import time
+ import tempfile
+ import unittest
+ import zipfile
+@@ -20,6 +23,33 @@ REPO = 'maxwellsdm1867/Rieke-OS'
+ ROOT = Path(__file__).resolve().parents[2]
+ 
+ 
++@contextlib.contextmanager
++def github_cli(raw, *, status=0, errors=b'', mode='complete'):
++    """Exercise the real pipe/deadline code with an owned executable, never GitHub."""
++    with tempfile.TemporaryDirectory(prefix='disco-ci-transport-') as directory:
++        root = Path(directory)
++        payloads = raw if isinstance(raw, dict) else {'*': raw}
++        routes = {}
++        for index, (endpoint, payload) in enumerate(payloads.items()):
++            target = root / ('body-' + str(index))
++            target.write_bytes(payload); routes[endpoint] = str(target)
++        (root / 'errors').write_bytes(errors)
++        invocation = root / 'invocations.jsonl'
++        script = root / 'gh'
++        script.write_text('#!' + sys.executable + '\n' +
++            'import json,os,sys,time\nfrom pathlib import Path\n' +
++            f'with Path({str(invocation)!r}).open("a") as out: out.write(json.dumps({{"pid":os.getpid(),"args":sys.argv[1:]}})+"\\n")\n' +
++            f'routes={routes!r}\nbody=Path(routes.get(sys.argv[-1],routes.get("*","missing"))).read_bytes()\n' +
++            'sys.stdout.buffer.write(body);sys.stdout.buffer.flush()\n' +
++            f'sys.stderr.buffer.write(Path({str(root / "errors")!r}).read_bytes());sys.stderr.buffer.flush()\n' +
++            ('os.close(1);os.close(2)\n' if mode == 'closed-pipes' else '') +
++            ('time.sleep(10)\n' if mode != 'complete' else '') +
++            f'raise SystemExit({status!r})\n')
++        script.chmod(0o700)
++        with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ.get('PATH', '')}):
++            yield invocation
++
++
+ class SourceCITests(unittest.TestCase):
+     def setUp(self):
+         module_path = patch.object(sys, 'path', [str(ROOT / 'tools'), str(ROOT), *sys.path])
+@@ -414,12 +444,13 @@ class ArtifactProofTests(unittest.TestCase):
+         row = {'id': 7, 'name': name, 'expired': False,
+                'size_in_bytes': len(raw) if declared is None else declared}
+         if digest is not None: row['digest'] = digest
+-        process = unittest.mock.Mock()
+-        process.stdout = io.BytesIO(raw)
+-        process.wait.return_value = status
+-        process.poll.return_value = status
+-        return patch.object(gate, 'api', return_value={'artifacts': [row]}), \
+-            patch.object(gate.subprocess, 'Popen', return_value=process)
++        @contextlib.contextmanager
++        def transport():
++            with github_cli(raw, status=status) as invocation, patch.object(gate, '_gh_get', wraps=gate._gh_get) as download:
++                download.invocation = invocation
++                yield download
++        return patch.object(gate, 'api', return_value={'artifacts': [row]}), transport()
++
+ 
+     def test_digest_binds_original_member_bytes_not_reserialized_json(self):
+         raw = b'{ "status" : "passed" }\n'; archive = self.archive()
+@@ -460,14 +491,13 @@ class ArtifactProofTests(unittest.TestCase):
+         raw = self.archive()
+         api, process = self.ports(raw, declared=1)
+         with api, process as download, patch.object(gate, 'SMALL_ARCHIVE_LIMIT', len(raw) - 1):
+-            download.return_value.poll.return_value = None
+             with self.assertRaisesRegex(ValueError, 'actual-byte transport bound'):
+                 with gate._artifact_scope():
+                     folder = gate._ARTIFACT_CACHE.get()[0]
+                     gate.artifact(REPO, {'id': 2}, 'proof', 'candidate/receipt.json')
+-            download.return_value.kill.assert_called_once()
+-            download.return_value.wait.assert_called_once()
+-            self.assertTrue(download.return_value.stdout.closed)
++            download.assert_called_once()
++            process = json.loads(download.invocation.read_text().splitlines()[0])['pid']
++            with self.assertRaises(ProcessLookupError): os.kill(process, 0)
+             self.assertFalse(folder.exists())
+         api, process = self.ports(raw, declared=1)
+         with api, process, patch.object(gate, 'SMALL_ARCHIVE_LIMIT', len(raw) - 1):
+@@ -513,6 +543,152 @@ class ArtifactProofTests(unittest.TestCase):
+                 fresh.assert_called_once()
+ 
+ 
++class EvidenceTransportTests(unittest.TestCase):
++    endpoint = f'repos/{REPO}/actions/runs/701'
++
++    def test_real_gh_shape_uses_only_explicit_github_get_and_original_json(self):
++        with github_cli(b'{ "id": 701 }\n') as invocation:
++            self.assertEqual(gate.api(self.endpoint), {'id': 701})
++            call = json.loads(invocation.read_text())
++            self.assertEqual(call['args'], ['api', '--hostname', 'github.com', '--method', 'GET', self.endpoint])
++            with self.assertRaises(ProcessLookupError): os.kill(call['pid'], 0)
++
++    def test_api_refuses_ambiguous_malformed_and_nonfinite_json(self):
++        for raw in (b'{"id":1,"id":2}', b'{"value":NaN}', b'{"value":Infinity}', b'{"value":-Infinity}', b'{"value":1e999}', b'{', b''):
++            with self.subTest(raw=raw), github_cli(raw), self.assertRaises(ValueError):
++                gate.api(self.endpoint)
++
++    def test_stdout_stderr_and_failed_requests_are_bounded_without_error_disclosure(self):
++        for raw, errors, status, pattern in ((b' ' * 33, b'', 0, 'actual-byte'),
++                (b'{}', b'x' * 33, 0, 'error output'), (b'{}', b'SENSITIVE ERROR', 1, 'request failed')):
++            with self.subTest(pattern=pattern), github_cli(raw, errors=errors, status=status) as invocation, \
++                    patch.object(gate, 'API_BYTE_LIMIT', 32), patch.object(gate, 'ERROR_BYTE_LIMIT', 32):
++                with self.assertRaisesRegex(ValueError, pattern) as failure: gate.api(self.endpoint)
++                self.assertNotIn('SENSITIVE ERROR', str(failure.exception))
++                process = json.loads(invocation.read_text())['pid']
++                with self.assertRaises(ProcessLookupError): os.kill(process, 0)
++
++    def test_deadline_covers_open_pipes_and_wait_after_both_pipes_close(self):
++        for mode in ('open-pipes', 'closed-pipes'):
++            with self.subTest(mode=mode), github_cli(b'{}', mode=mode) as invocation:
++                start = time.monotonic()
++                with self.assertRaisesRegex(ValueError, 'timed out'): gate.api(self.endpoint, timeout=0.75)
++                self.assertLess(time.monotonic() - start, 3)
++                process = json.loads(invocation.read_text())['pid']
++                with self.assertRaises(ProcessLookupError): os.kill(process, 0)
++
++    def test_invalid_deadlines_do_not_start_a_process(self):
++        for timeout in (0, -1, True, float('nan'), float('inf')):
++            with self.subTest(timeout=timeout), patch.object(gate.subprocess, 'Popen') as process:
++                with self.assertRaises(ValueError): gate.api(self.endpoint, timeout=timeout)
++                process.assert_not_called()
++
++    def test_untrusted_api_paths_are_refused_before_starting_a_process(self):
++        for path in ('https://example.invalid/steal', '/repos/o/r/actions', 'repos/o/r/../secrets',
++                     'repos/o/r/%2e%2e/secrets', 'repos/o/r/actions#fragment', 'repos/o/r/actions\nGET'):
++            with self.subTest(path=path), patch.object(gate.subprocess, 'Popen') as process:
++                with self.assertRaises(ValueError): gate.api(path)
++                process.assert_not_called()
++
++    def test_complete_collection_reads_every_page_with_a_single_total_deadline(self):
++        all_rows = [{'id': index + 1} for index in range(201)]
++        values = [{'total_count': 201, 'jobs': all_rows[start:start+100]} for start in (0, 100, 200)]
++        with patch.object(gate, 'api', side_effect=values) as api:
++            self.assertEqual(gate.api_pages(self.endpoint + '/attempts/2/jobs?filter=all', 'jobs'), all_rows)
++        self.assertEqual([call.args[0] for call in api.call_args_list],
++            [self.endpoint + f'/attempts/2/jobs?filter=all&per_page=100&page={page}' for page in (1, 2, 3)])
++        self.assertTrue(all(0 < call.kwargs['timeout'] <= gate.API_TIMEOUT for call in api.call_args_list))
++
++    def test_collection_refuses_truncation_duplicates_count_drift_and_shape_substitution(self):
++        hundred = [{'id': value} for value in range(1, 101)]
++        bad_pages = [
++            [{'jobs': []}], [{'total_count': True, 'jobs': []}], [{'total_count': 0, 'jobs': {}}],
++            [{'total_count': 1001, 'jobs': []}], [{'total_count': 1, 'jobs': hundred}],
++            [{'total_count': 101, 'jobs': hundred[:1]}], [{'total_count': 1, 'jobs': [{'id': True}]}],
++            [{'total_count': 2, 'jobs': [{'id': 1}, {'id': 1}]}],
++            [{'total_count': 101, 'jobs': hundred}, {'total_count': 101, 'jobs': []}],
++            [{'total_count': 101, 'jobs': hundred}, {'total_count': 101, 'jobs': [{'id': 1}]}],
++            [{'total_count': 101, 'jobs': hundred}, {'total_count': 102, 'jobs': [{'id': 101}]}],
++        ]
++        for pages in bad_pages:
++            with self.subTest(pages=pages), patch.object(gate, 'api', side_effect=pages), self.assertRaises(ValueError):
++                gate.api_pages(self.endpoint + '/attempts/2/jobs', 'jobs')
++        with patch.object(gate, 'api', return_value={'total_count': 0, 'jobs': []}), \
++                patch.object(gate.time, 'monotonic', side_effect=[0, 0, 61]):
++            with self.assertRaisesRegex(ValueError, 'timed out'):
++                gate.api_pages(self.endpoint + '/attempts/2/jobs', 'jobs')
++        for suffix, field in (('?page=2', 'jobs'), ('?per_page=1', 'jobs'), ('', 'reviews')):
++            with patch.object(gate, 'api') as api, self.assertRaises(ValueError):
++                gate.api_pages(self.endpoint + suffix, field)
++            api.assert_not_called()
++
++
++class ExactArtifactBytesTests(unittest.TestCase):
++    def setUp(self):
++        self.run = {'id': 701, 'run_attempt': 2, 'head_sha': SHA,
++                    'repository': {'id': 10, 'full_name': REPO}, 'head_repository': {'id': 10}}
++        self.name = 'disco-verification-plan-701-2'
++        # These bytes deliberately need the caller's strict decoder. The raw
++        # transport must not silently collapse duplicate fields or reserialize.
++        self.raw = b'{ "same": 1, "same": 2, "value": NaN }\n'
++        self.archive = ArtifactProofTests().archive([('plan.json', self.raw)])
++        self.row = {'id': 17, 'name': self.name, 'expired': False, 'size_in_bytes': len(self.archive),
++                    'digest': 'sha256:' + hashlib.sha256(self.archive).hexdigest(),
++                    'workflow_run': {'id': 701, 'repository_id': 10, 'head_repository_id': 10, 'head_sha': SHA}}
++
++    def test_actual_cli_api_and_zip_preserve_exact_original_member_bytes(self):
++        endpoint = f'repos/{REPO}/actions/runs/701/artifacts?per_page=100&page=1'
++        routes = {endpoint: json.dumps({'total_count': 1, 'artifacts': [self.row]}).encode(),
++                  f'repos/{REPO}/actions/artifacts/17/zip': self.archive}
++        with github_cli(routes) as invocation:
++            raw, metadata = gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
++            self.assertEqual(raw, self.raw); self.assertEqual(metadata, self.row)
++            self.assertEqual(len(invocation.read_text().splitlines()), 2)
++        self.assertIsNone(gate._ARTIFACT_CACHE.get())
++
++    def test_origin_digest_and_attempt_name_must_match_before_download(self):
++        variants = [dict(digest=None), dict(digest='bad'), dict(expired=True), dict(expired=0)]
++        for key in self.row['workflow_run']:
++            origin = {**self.row['workflow_run'], key: 'b' * 40 if key == 'head_sha' else 11}
++            variants.append(dict(workflow_run=origin))
++        variants += [dict(workflow_run=None), dict(workflow_run={**self.row['workflow_run'], 'id': True})]
++        for change in variants:
++            with self.subTest(change=change), patch.object(gate, 'api', return_value={
++                    'total_count': 1, 'artifacts': [{**self.row, **change}]}), patch.object(gate, '_gh_get') as download:
++                with self.assertRaises(ValueError): gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
++                download.assert_not_called()
++        for run, name in ((self.run, 'disco-verification-plan-701-1'), ({**self.run, 'id': True}, self.name),
++                ({**self.run, 'repository': []}, self.name), ({**self.run, 'run_attempt': '2'}, self.name)):
++            with patch.object(gate, 'api') as api, self.assertRaises(ValueError):
++                gate.artifact_bytes(REPO, run, name, 'plan.json')
++            api.assert_not_called()
++
++    def test_raw_reader_sees_duplicate_artifact_names_on_later_pages(self):
++        first = [{**self.row, 'id': index, 'name': 'unrelated-' + str(index)} for index in range(1, 101)]
++        first[0] = {**self.row, 'id': 1}
++        pages = [{'total_count': 101, 'artifacts': first},
++                 {'total_count': 101, 'artifacts': [{**self.row, 'id': 101}]}]
++        with patch.object(gate, 'api', side_effect=pages), patch.object(gate, '_gh_get') as download:
++            with self.assertRaisesRegex(ValueError, 'ambiguous'):
++                gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
++            download.assert_not_called()
++
++    def test_raw_reader_rejects_digest_and_archive_timeout_and_discards_partial_cache(self):
++        for mode, digest, pattern in (('complete', 'sha256:' + '0' * 64, 'digest differs'),
++                                     ('open-pipes', self.row['digest'], 'timed out')):
++            with self.subTest(mode=mode), github_cli(self.archive, mode=mode) as invocation, \
++                    patch.object(gate, 'ARCHIVE_TIMEOUT', 0.75 if mode != 'complete' else 5), patch.object(gate, 'api', return_value={
++                        'total_count': 1, 'artifacts': [{**self.row, 'digest': digest}]}):
++                with self.assertRaisesRegex(ValueError, pattern):
++                    with gate._artifact_scope():
++                        folder = gate._ARTIFACT_CACHE.get()[0]
++                        gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
++                        self.fail('Unverified bytes cannot return')
++                self.assertFalse(folder.exists()); self.assertIsNone(gate._ARTIFACT_CACHE.get())
++                process = json.loads(invocation.read_text())['pid']
++                with self.assertRaises(ProcessLookupError): os.kill(process, 0)
++
++
+ class PublicationBoundaryTests(unittest.TestCase):
+     def setUp(self):
+         temporary = tempfile.TemporaryDirectory(); self.addCleanup(temporary.cleanup)
+diff --git a/tools/AGENTS.md b/tools/AGENTS.md
+index 6037cfef..c087eed2 100644
+--- a/tools/AGENTS.md
++++ b/tools/AGENTS.md
+@@ -203,6 +203,48 @@ exact-tree proof controls. These local tests do not establish hosted CI executio
+ or independent approval. No repository protection is changed, and no pending PR
+ requirement in `verify.py` is cleared by shared-plan validation.
+ 
++## Bounded CI evidence transport
++
++`desktop_source_ci.py` retains the existing publication/reuse transport owner.
++`api(path)` runs only an explicit GitHub.com GET, with a 30-second deadline,
++4 MiB response limit and 64 KiB error-output limit. It refuses duplicate JSON
++fields and nonfinite numbers without exposing stderr or credentials. Archive
++GETs have a 120-second deadline; the existing 16 MiB archive, 256 MiB exact
++million-diagnostic archive and 8 MiB member bounds remain. A timeout fails and
++reaps the owned `gh` process; unconfirmed cleanup remains a failure. Both pipe
++reads and process exit are bounded, including a process that closes its pipes
++before exiting. This transport does not run candidate code or artifact commands.
++
++`api_pages(path, field)` accepts an unpaged endpoint and `artifacts`, `jobs` or
++`workflow_runs`. It requires the GitHub `total_count`/array shape, reads complete
++100-row pages within one 60-second deadline and at most ten pages, and rejects
++missing/duplicate IDs, changed totals, truncation and oversized collections.
++It cannot turn a partial collection into a successful result.
++
++`artifact_bytes(repository, run, name, member)` is the additive raw-member seam.
++It requires a complete expected run ID/attempt, repository IDs/name and head SHA;
++uses complete artifact pagination; verifies the artifact's originating run,
++repository/head identities and mandatory archive digest; and returns `(bytes,
++artifact_metadata)` without extracting files or decoding the member JSON.
++The returned bytes still need the existing strict saved-plan decoder and source
++comparison. An attempt-suffixed artifact name is required but does not prove the
++producer job's attempt or current PR identity. Those checks belong to the next
++adapter, not this transport. No reviewed code may treat returned bytes as approval.
++
++Existing `artifact(..., with_digest=...)` retains its parsed return shape,
++optional digest compatibility, original member-byte digest and scoped archive
++cache. Existing publication/reuse selection and qualification rules are unchanged;
++they receive bounded GETs but do not implicitly adopt the new exact-run raw seam.
++No new remote verification mode, reviewer authority or repository enforcement is
++introduced by this transport step. Independent-current-head, native, scientific
++and performance requirements remain pending in `verify.py`.
++
++The [source-CI tests](../python/tests/test_desktop_source_ci.py) exercise real
++owned fake-`gh` processes, exact command arguments and API/ZIP shapes, open/closed
++pipe timeouts, transport bounds, pagination faults, artifact provenance and original
++member bytes. Existing publication/reuse regression controls remain separate from
++hosted qualification; these tests make no network requests or release mutations.
++
+ ## Desktop build, profile, release and diagnostics
+ 
+ The root names remain stable because workflows and other tools call them directly.
+diff --git a/tools/desktop_source_ci.py b/tools/desktop_source_ci.py
+index 687d4237..5d8af9f9 100644
+--- a/tools/desktop_source_ci.py
++++ b/tools/desktop_source_ci.py
+@@ -4,11 +4,17 @@ from __future__ import annotations
+ import contextlib
+ import contextvars
+ import hashlib
++import io
+ import json
++import math
++import os
+ import re
++import selectors
+ import subprocess
+ import zipfile
+ import tempfile
++import time
++from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
+ from pathlib import Path
+ 
+ 
+@@ -30,16 +36,146 @@ def matching_verification_plan(original, verified):
+     return normalized == original
+ 
+ 
+-def api(path):
+-    return json.loads(subprocess.check_output(['gh', 'api', path], text=True))
+-
+-
+ SMALL_ARCHIVE_LIMIT = 16 * 1024 * 1024
+ DIAGNOSTIC_ARCHIVE_LIMIT = 256 * 1024 * 1024
+ MEMBER_LIMIT = 8 * 1024 * 1024
++API_BYTE_LIMIT = 4 * 1024 * 1024
++ERROR_BYTE_LIMIT = 64 * 1024
++API_TIMEOUT = 30
++ARCHIVE_TIMEOUT = 120
++COLLECTION_TIMEOUT = 60
++COLLECTION_PAGE_LIMIT = 10
+ _ARTIFACT_CACHE = contextvars.ContextVar('publication_artifact_cache', default=None)
+ 
+ 
++def _api_path(path):
++    if not isinstance(path, str) or any(char.isspace() or ord(char) < 32 for char in path):
++        raise ValueError('Expected a repository-relative GitHub API path')
++    parsed = urlsplit(path)
++    if (parsed.scheme or parsed.netloc or parsed.fragment
++            or not re.fullmatch(r'repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[^?]+', parsed.path)
++            or any(part in ('.', '..') for part in unquote(parsed.path).split('/'))):
++        raise ValueError('Expected a repository-relative GitHub API path')
++    return parsed
++
++
++def _gh_get(path, output, *, limit, timeout, label='CI evidence request'):
++    """Bound one GET's wall time and both pipes; never emit credential/error text."""
++    _api_path(path)
++    if (type(limit) is not int or limit <= 0 or type(timeout) not in (int, float)
++            or not math.isfinite(timeout) or timeout <= 0):
++        raise ValueError('CI transport requires positive finite byte and time bounds')
++    deadline = time.monotonic() + timeout
++    process = subprocess.Popen(['gh', 'api', '--hostname', 'github.com', '--method', 'GET', path],
++                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
++    size, errors, digest = 0, 0, hashlib.sha256()
++    try:
++        with selectors.DefaultSelector() as pending:
++            pending.register(process.stdout, selectors.EVENT_READ, 'stdout')
++            pending.register(process.stderr, selectors.EVENT_READ, 'stderr')
++            while pending.get_map():
++                remaining = deadline - time.monotonic()
++                if remaining <= 0:
++                    raise ValueError(label + ' timed out')
++                for key, _ in pending.select(remaining):
++                    block = os.read(key.fd, 64 * 1024)
++                    if not block:
++                        pending.unregister(key.fileobj)
++                    elif key.data == 'stdout':
++                        size += len(block)
++                        if size > limit:
++                            raise ValueError('CI evidence response exceeds its actual-byte transport bound')
++                        output.write(block)
++                        digest.update(block)
++                    else:
++                        errors += len(block)
++                        if errors > ERROR_BYTE_LIMIT:
++                            raise ValueError('CI evidence error output exceeds its transport bound')
++            remaining = deadline - time.monotonic()
++            if remaining <= 0:
++                raise ValueError(label + ' timed out')
++            try:
++                status = process.wait(timeout=remaining)
++            except subprocess.TimeoutExpired as error:
++                raise ValueError(label + ' timed out') from error
++            if status != 0:
++                raise ValueError(label + ' failed')
++    finally:
++        try:
++            if process.poll() is None:
++                process.kill()
++                try:
++                    process.wait(timeout=5)
++                except subprocess.TimeoutExpired as error:
++                    raise ValueError('CI evidence transport cleanup unconfirmed') from error
++        finally:
++            process.stdout.close()
++            process.stderr.close()
++    return size, digest.hexdigest()
++
++
++def api(path, *, timeout=None):
++    output = io.BytesIO()
++    _gh_get(path, output, limit=API_BYTE_LIMIT, timeout=API_TIMEOUT if timeout is None else timeout)
++    def unique(pairs):
++        value = {}
++        for key, item in pairs:
++            if key in value:
++                raise ValueError('GitHub response contains duplicate JSON fields')
++            value[key] = item
++        return value
++    def nonfinite(_value):
++        raise ValueError('GitHub response contains a nonfinite number')
++    def finite_float(value):
++        number = float(value)
++        if not math.isfinite(number):
++            nonfinite(value)
++        return number
++    try:
++        return json.loads(output.getvalue(), object_pairs_hook=unique,
++                          parse_constant=nonfinite, parse_float=finite_float)
++    except RecursionError as error:
++        raise ValueError('GitHub response nesting exceeds the parser limit') from error
++
++
++def api_pages(path, field):
++    """Read a complete bounded GitHub collection with total_count and stable IDs."""
++    parsed = _api_path(path)
++    query = parse_qsl(parsed.query, keep_blank_values=True)
++    if (any(key in ('page', 'per_page') for key, _ in query)
++            or field not in ('artifacts', 'jobs', 'workflow_runs')):
++        raise ValueError('Collection reader requires an unpaged supported endpoint')
++    deadline = time.monotonic() + COLLECTION_TIMEOUT
++    rows, seen, total = [], set(), None
++    for page in range(1, COLLECTION_PAGE_LIMIT + 1):
++        remaining = deadline - time.monotonic()
++        if remaining <= 0:
++            raise ValueError('GitHub collection timed out')
++        suffix = urlencode([*query, ('per_page', 100), ('page', page)])
++        value = api(parsed.path + '?' + suffix, timeout=min(API_TIMEOUT, remaining))
++        count = value.get('total_count') if isinstance(value, dict) else None
++        batch = value.get(field) if isinstance(value, dict) else None
++        if (type(count) is not int or not 0 <= count <= COLLECTION_PAGE_LIMIT * 100
++                or not isinstance(batch, list) or len(batch) > 100):
++            raise ValueError('Malformed or oversized GitHub collection')
++        if total is not None and count != total:
++            raise ValueError('GitHub collection changed during pagination')
++        total = count
++        for row in batch:
++            identity = row.get('id') if isinstance(row, dict) else None
++            if type(identity) is not int or identity <= 0 or identity in seen:
++                raise ValueError('Missing or duplicate GitHub collection identity')
++            seen.add(identity)
++        rows.extend(batch)
++        if len(rows) == total:
++            if time.monotonic() >= deadline:
++                raise ValueError('GitHub collection timed out')
++            return rows
++        if len(rows) > total or len(batch) < 100:
++            raise ValueError('GitHub collection is truncated or inconsistent')
++    raise ValueError('GitHub collection exceeds its page bound')
++
++
+ @contextlib.contextmanager
+ def _artifact_scope():
+     # Each publication check obtains fresh evidence; no cache survives a recheck.
+@@ -59,46 +195,51 @@ def _download_archive(repository, row, target, limit):
+     if expected is not None and (not isinstance(expected, str) or
+             not re.fullmatch(r'sha256:[0-9a-f]{64}', expected)):
+         raise ValueError('Malformed CI artifact digest')
+-    size, digest = 0, hashlib.sha256()
+-    with tempfile.TemporaryFile() as errors, target.open('wb') as output:
+-        process = subprocess.Popen(['gh', 'api',
+-            f'repos/{repository}/actions/artifacts/{row["id"]}/zip'],
+-            stdout=subprocess.PIPE, stderr=errors)
+-        try:
+-            while True:
+-                block = process.stdout.read(1024 * 1024)
+-                if not block:
+-                    break
+-                size += len(block)
+-                if size > limit:
+-                    raise ValueError('CI proof artifact exceeds its actual-byte transport bound')
+-                digest.update(block)
+-                output.write(block)
+-            if process.wait() != 0:
+-                raise ValueError('CI proof artifact download failed')
+-        finally:
+-            if process.poll() is None:
+-                process.kill()
+-                process.wait()
+-            process.stdout.close()
++    with target.open('wb') as output:
++        size, digest = _gh_get(f'repos/{repository}/actions/artifacts/{row["id"]}/zip', output,
++                              limit=limit, timeout=ARCHIVE_TIMEOUT, label='CI proof artifact download')
+     if size != declared:
+         raise ValueError('CI proof artifact size differs from its declared bytes')
+-    if expected is not None and expected != 'sha256:' + digest.hexdigest():
++    if expected is not None and expected != 'sha256:' + digest:
+         raise ValueError('CI proof artifact digest differs')
+ 
+ 
+-def artifact(repository, run, name, filename, *, with_digest=False):
++def _expected_artifact_origin(repository, run, name):
++    if not isinstance(run, dict) or not all(isinstance(run.get(key), dict) for key in ('repository', 'head_repository')):
++        raise ValueError('Exact artifact reading requires complete expected run identity')
++    expected = {'id': run.get('id'), 'repository_id': run['repository'].get('id'),
++                'head_repository_id': run['head_repository'].get('id'), 'head_sha': run.get('head_sha')}
++    if (any(type(expected[key]) is not int or expected[key] <= 0
++            for key in ('id', 'repository_id', 'head_repository_id'))
++            or type(run.get('run_attempt')) is not int or run['run_attempt'] <= 0
++            or not isinstance(expected['head_sha'], str) or not re.fullmatch('[0-9a-f]{40}', expected['head_sha'])
++            or run['repository'].get('full_name') != repository
++            or not isinstance(name, str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,199}', name)
++            or not name.endswith(f'-{run["id"]}-{run["run_attempt"]}')):
++        raise ValueError('Exact artifact reading requires complete expected run identity and attempt name')
++    return expected
++
++
++def _artifact_member(repository, run, name, filename, *, exact):
++    expected = _expected_artifact_origin(repository, run, name) if exact else None
+     if _ARTIFACT_CACHE.get() is None:
+         with _artifact_scope():
+-            return artifact(repository, run, name, filename, with_digest=with_digest)
+-    rows = api(f'repos/{repository}/actions/runs/{run["id"]}/artifacts?per_page=100')['artifacts']
+-    found = [row for row in rows if row['name'] == name and not row['expired']]
++            return _artifact_member(repository, run, name, filename, exact=exact)
++    endpoint = f'repos/{repository}/actions/runs/{run["id"]}/artifacts'
++    rows = api_pages(endpoint, 'artifacts') if exact else api(endpoint + '?per_page=100')['artifacts']
++    found = [row for row in rows if row.get('name') == name and row.get('expired') is False]
+     if len(found) != 1:
+         raise ValueError(f'Missing or ambiguous CI artifact: {name}')
++    row = found[0]
++    if exact:
++        origin = row.get('workflow_run')
++        if (not isinstance(origin, dict)
++                or any(type(origin.get(key)) is not type(value) or origin.get(key) != value for key, value in expected.items())
++                or not isinstance(row.get('digest'), str) or not re.fullmatch('sha256:[0-9a-f]{64}', row['digest'])):
++            raise ValueError('CI artifact does not bind the exact expected run, repository, head and digest')
+     # Only the exact aggregate diagnostic family receives the larger disk budget.
+     diagnostic = name == f'everyday-million-{run["id"]}-{run.get("run_attempt")}'
+     limit = DIAGNOSTIC_ARCHIVE_LIMIT if diagnostic else SMALL_ARCHIVE_LIMIT
+-    row = found[0]
+     folder, cache = _ARTIFACT_CACHE.get()
+     key = (repository, row['id'], row.get('size_in_bytes'), row.get('digest'), limit)
+     if key not in cache:
+@@ -116,8 +257,23 @@ def artifact(repository, run, name, filename, *, with_digest=False):
+             raw = stream.read(MEMBER_LIMIT + 1)
+         if len(raw) > MEMBER_LIMIT:
+             raise ValueError('CI proof member exceeds its actual-byte metadata bound')
+-        parsed = json.loads(raw)
+-        return (parsed, hashlib.sha256(raw).hexdigest()) if with_digest else parsed
++        return raw, row
++
++
++def artifact_bytes(repository, run, name, filename):
++    """Return exact member bytes and authenticated metadata, without decoding JSON.
++
++    The caller still owns current-PR/attempt selection and strict payload validation.
++    An attempt-suffixed artifact name is not independent proof of its producer job.
++    """
++    return _artifact_member(repository, run, name, filename, exact=True)
++
++
++def artifact(repository, run, name, filename, *, with_digest=False):
++    # Preserve the existing publication/reuse reader's parsed return contract.
++    raw, _ = _artifact_member(repository, run, name, filename, exact=False)
++    parsed = json.loads(raw)
++    return (parsed, hashlib.sha256(raw).hexdigest()) if with_digest else parsed
+ 
+ 
+ def successful(run, path, source=None):

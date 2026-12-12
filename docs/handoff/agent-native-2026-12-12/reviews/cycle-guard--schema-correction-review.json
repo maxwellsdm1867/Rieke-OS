@@ -1,0 +1,12 @@
+{
+  "head": "ccc0597c012c50e4927191a19949b51ce894741c",
+  "standards_findings": [],
+  "spec_findings": [],
+  "reviewer": "cycle_standards_review",
+  "focused_tests": 24,
+  "failures": 0,
+  "skips": 0,
+  "mapped_in_final_plan": true,
+  "hosted": "pending",
+  "change": "schema tests only; 4/5/6 compatible,7 future rejected"
+}

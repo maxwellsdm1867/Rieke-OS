@@ -1,0 +1,73 @@
+{
+  "format": "disco-independent-standards-review",
+  "version": 1,
+  "task": "04b shared CI plan wiring",
+  "reviewer": "dependency_ratchet_design",
+  "base": "dbd612365b8d22ef30e912550122047fba257a5f",
+  "head": "cd0a2148d57dd59acc38af5f24044b67ced2494f",
+  "source_clean": true,
+  "verdict": "passed",
+  "findings": [],
+  "standards_sources": [
+    "AGENTS.md",
+    "python/AGENTS.md",
+    "tools/AGENTS.md",
+    "ARCHITECTURE.md",
+    "docs/architecture/0.1.8-first-port-slices.md",
+    "code-review skill smell baseline"
+  ],
+  "standards_assessment": [
+    "Existing selectors and execution owners remain authoritative; no saved command is executed.",
+    "Adoption contract, dependency allowlist and mapped tests evolve together.",
+    "Fixed output names are emitted only after successful exact-source validation; missing or mismatched bindings cannot select standalone execution.",
+    "Task-local owned Git fixtures enumerate dependent worktrees before cleanup; raw logs and qualification limits are retained."
+  ],
+  "smell_judgments": {
+    "findings": [],
+    "assessed": "Workflow input tuples and parallel consumer shell blocks are deliberate GitHub interface wiring; authorization remains one named owner. No speculative abstraction, unrelated owner change, hidden facade, or actionable naming issue found."
+  },
+  "validation": {
+    "tests": 63,
+    "passed": 63,
+    "failed": 0,
+    "host_capable": true,
+    "real_timeout_cleanup_control": "passed in this independent run",
+    "architecture_metadata": "passed",
+    "architecture_python": "passed",
+    "javascript_guard": "not rerun by this reviewer; no JavaScript changes",
+    "diff_check": "passed",
+    "artifacts": {
+      "/private/tmp/disco-ci-wiring-standards-review-tests.log": "2a983dec4899e9649728a06174e17df30a60b9d429350693e71fdb4fb3e6a2d7",
+      "/private/tmp/disco-ci-wiring-standards-metadata.json": "edba5d424cb2fb4e5ba27a8f6bc3b6cedf288fb8bdcc07a9a6789a5ffb34fe61",
+      "/private/tmp/disco-ci-wiring-standards-python.json": "a41360ac6ffd219dbce016860806469b9981ecf88efd00cbbb1f025c9b664f2d"
+    }
+  },
+  "limitations": [
+    "Root review separately observed two timeout cleanup-control failures. Its isolated diagnostic recorded successful SIGTERM followed by PermissionError errno 1 when observing group exit, so the executor correctly reported cleanup unconfirmed. This independent passing run does not waive those failures or qualify the constrained environment. Diagnostic: /private/tmp/disco-ci-timeout-diagnostic.json.",
+    "No hosted workflow, native, database, performance, installed-app or release qualification.",
+    "Task 04c authenticated remote evidence and independent current-head authority remain separate."
+  ],
+  "reviewed_files": {
+    ".github/workflows/everyday-million.yml": "84d4382c33cd0c28ac95c786da3a4e5eeb17fcc34a7ceb9cd52817699e588352",
+    ".github/workflows/integration.yml": "6913b3b95e9d29efdbb024a96143ba797ac2b97b0eba029444db4ea3efdda9f4",
+    ".github/workflows/workspace-ci.yml": "1499dfafa5ab8a898dc656115c7eda4bc5e752dc495c5d02e9b633b56387fe8b",
+    "docs/architecture/0.1.8-first-port-slices.md": "ad2e848462fb8bdb9a9c0aa2ed4e6ced9f0bf18448d6678eb7c0285190273dfb",
+    "docs/architecture/adopted-port-checks.json": "2fb2c79b8565ab1f89ae16551d359f94b9691d7397648359d20bd429fcceb0f9",
+    "python/tests/test_integration_scope.py": "9e600aa480062e7435e9cf4f9e253c59e3464367e91cd8c74b6d1a0b5c2570b0",
+    "python/tests/test_verify.py": "fa79bb2365482b69bee8fc308c841882426f5c4248c9f56d2bec95674ba4791d",
+    "tools/AGENTS.md": "4aae87b5be3b04e376c021fbdec7228b571ea817d86804726707d4f25901307a",
+    "tools/integration_scope.py": "651b484755c44590684f7a6412e7c59d9c1f1907d8f54b10e19ed8adaddd36e5",
+    "tools/verify.py": "cda7bceb5887cc90c2cd184c5bb29bd5fb896fbd544598413c3babf8ec54268d"
+  },
+  "cleanup": {
+    "owned_test_fixtures": "test cleanup completed",
+    "managed_sweep_removed": 0,
+    "retained_app": "/Users/maxwellsdm/Applications/Disco.app",
+    "retained_app_version": "0.2.14",
+    "free_space_change": "not measured",
+    "retained": [
+      "source checkout",
+      "compact review logs and receipt"
+    ]
+  }
+}

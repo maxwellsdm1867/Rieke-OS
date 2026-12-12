@@ -1,0 +1,29 @@
+{
+  "axis": "Spec",
+  "status": "passed",
+  "base": "df2aa583059f278739e280aaa0f075f64453d133",
+  "head": "f55bea9f4303ce809951c07fa680ef13097adbe6",
+  "source_clean": true,
+  "findings": [],
+  "requirement": "desktop/e2e/ORGANIZATION-ACCEPTANCE.md:432-445: exact membership and fresh renderer request after paging, with initiation identity/session/controller provenance",
+  "checks": {
+    "renderer_tests_passed": 126,
+    "failed": 0,
+    "skipped": 0,
+    "diff_check": "passed",
+    "independent_control": "Actual observePage plus restoreReopenedEpochPage under seven controlled request event sequences, repeated against old and revised exact commits. Original code accepts all seven; revised code accepts only post-click fresh renderer request."
+  },
+  "native_execution": false,
+  "database_execution": false,
+  "qualification": "none",
+  "artifacts": {
+    "/private/tmp/disco-run10-request-spec-tests.log": "5d06d64105d034bebbe50e01e40bb04749a0567b21ffab5bac88b5771404a712",
+    "/private/tmp/disco-run10-request-spec-control.cjs": "04d237241b53ced396b0cc1c5bbd1245245fb0d809a5022912b20ef7aa04c312",
+    "/private/tmp/disco-run10-request-spec-control.json": "b1f1da0c076a2a53cc8a6a96e6888472178d613e6eaeca5d2d456dbd51bff33c"
+  },
+  "limits": [
+    "Source-only review. Native run 10 remains failed; no native rerun by reviewer.",
+    "Original failed review and false-pass reproduction remain retained.",
+    "Packaged candidate app is unchanged."
+  ]
+}

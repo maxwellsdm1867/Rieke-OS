@@ -1,0 +1,30 @@
+{
+  "axis": "Standards",
+  "reviewer": "resume_verification_review",
+  "status": "passed",
+  "base": "df2aa583059f278739e280aaa0f075f64453d133",
+  "head": "f55bea9f4303ce809951c07fa680ef13097adbe6",
+  "source_clean_before_after": true,
+  "hard_violations": [],
+  "judgment_calls": [],
+  "independent_tests": {
+    "passed": 249,
+    "runtime": "Node24.13.0",
+    "log": "/private/tmp/disco-run10-causal-standards-tests.log"
+  },
+  "author_metadata_guard": "/private/tmp/disco-run10-request-initiation-metadata-final.json",
+  "diff_check": "passed",
+  "observations": [
+    "Request sequence, session and controller provenance are captured on request initiation.",
+    "Responses require the same captured request object; unobserved or different request identities do not qualify.",
+    "A response arriving after the click cannot make an earlier initiation fresh.",
+    "Trace and group evidence share the same initiation binding.",
+    "Process observer code remains unchanged and incomplete observations remain fatal."
+  ],
+  "prior_review_retained": "/private/tmp/disco-run10-standards-review.json",
+  "native_execution": false,
+  "database_execution": false,
+  "performance_execution": false,
+  "edits": false,
+  "qualification": "none"
+}

@@ -1,0 +1,99 @@
+{
+  "format": "disco-scientific-coverage",
+  "version": 1,
+  "profile": "organization-baseline-v1",
+  "status": "passed",
+  "candidate_commit": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+  "harness_commit": "cf7ac6dbd3269ee9003df88ec3ab2111e469a4da",
+  "manifest_sha256": "e291bcfd5fbe42e0e7f81916ee6f9f91fed32b61fc3f4f9f63e9f65659ae4345",
+  "validator_sha256": "ffb60a9f812b06491cb07837a51553115cb3ab3528cc0c5ef9faf931d98a10e4",
+  "run_receipt_sha256": [
+    "0519d293279d6855b1d66a3b0bb0a55dddc1e65656be36d6e8cf4af805df817e",
+    "460792055219430ac28e675fbd4c502d6c55baeb0d4471733ebdb8fea9f744de"
+  ],
+  "scenarios": [
+    {
+      "id": "import.identity-membership",
+      "status": "passed",
+      "runs": 2
+    },
+    {
+      "id": "trace.rendered-values-units",
+      "status": "passed",
+      "runs": 2
+    },
+    {
+      "id": "annotations.group-membership",
+      "status": "passed",
+      "runs": 2
+    },
+    {
+      "id": "export.sqlite-membership-values",
+      "status": "passed",
+      "runs": 2
+    },
+    {
+      "id": "export.mat-membership-values",
+      "status": "passed",
+      "runs": 2
+    },
+    {
+      "id": "persistence.orderly-reopen",
+      "status": "passed",
+      "runs": 2
+    },
+    {
+      "id": "resources.immutability",
+      "status": "passed",
+      "runs": 2
+    }
+  ],
+  "full_scientific_gaps": [
+    {
+      "id": "mask.json-roundtrip",
+      "status": "blocked",
+      "reason": "The organization harness does not exercise mask download and import."
+    },
+    {
+      "id": "mask.export-membership",
+      "status": "blocked",
+      "reason": "All-protocol export does not prove exclusion-mask membership."
+    },
+    {
+      "id": "recovery.interrupted-import",
+      "status": "blocked",
+      "reason": "Orderly reopen does not prove interrupted-import recovery."
+    },
+    {
+      "id": "lifecycle.active-writer-drain",
+      "status": "blocked",
+      "reason": "No causally synchronized active-writer deferral evidence is consumed by this adapter."
+    }
+  ],
+  "qualification": "none",
+  "independent_review": "not-performed",
+  "limits": [
+    "Coverage and hash bindings only; no native execution or numerical replay.",
+    "Expected identities and execution provenance require independent review; candidate-controlled JSON is not approval.",
+    "Orderly reopen is not crash recovery. Existing PR, performance and release gates remain unchanged."
+  ],
+  "expectation_sha256": "1838f18756d7964e7da2a0ae23f5e07bbb862ed8c7018ce80c012bf42b57bd9f",
+  "source": {
+    "head": "85afe9765d10659eaa8c066da6ce14aa429b4818",
+    "tree": "a7e61a9ca1460a1ca9958c3bbbf83a6c00ad07fc",
+    "dirty": false
+  },
+  "source_after": {
+    "head": "85afe9765d10659eaa8c066da6ce14aa429b4818",
+    "tree": "a7e61a9ca1460a1ca9958c3bbbf83a6c00ad07fc",
+    "dirty": false
+  },
+  "source_unchanged": true,
+  "policy_sha256": {
+    "desktop/scientific-scenarios.json": "e291bcfd5fbe42e0e7f81916ee6f9f91fed32b61fc3f4f9f63e9f65659ae4345",
+    "tools/desktop_source_ci.py": "ffb60a9f812b06491cb07837a51553115cb3ab3528cc0c5ef9faf931d98a10e4",
+    "tools/verify.py": "22c746437d7b05ecefa23a16b95bd237770920bf9846cf7527e8de17671d80a5"
+  },
+  "mode": "scientific",
+  "native_execution": false
+}

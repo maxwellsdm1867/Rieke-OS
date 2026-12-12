@@ -1,0 +1,282 @@
+{
+  "updated_at": "2026-12-12T19:43:43.887925+00:00",
+  "candidate": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+  "merge_policy": "User authorized merging independently reviewed passing PRs as work proceeds; latest STOP pauses local implementation and further merges pending cloud continuation.",
+  "structural_refactor_gate": "Satisfied bynative11/12samecandidate/harness/fixture +independentadapterPASS; broader scientificqualificationremainsblocked",
+  "tasks": [
+    {
+      "id": "00",
+      "name": "source reconciliation",
+      "branch": "codex/reconcile-disco-0.2.17",
+      "head": "7e610fb4b1d317d2c1555581cdfd19a76e0d183b",
+      "pr": 139,
+      "status": "MERGED PR139 into main dcbbcade98c04ddd0e1f0ef838d39989067b75db; source/performance/native CI passed; original interrupted cause unproved",
+      "ci": 49012459619
+    },
+    {
+      "id": "00a",
+      "name": "test preference isolation",
+      "branch": "codex/agent-native-test-isolation",
+      "head": "cad288f55e6737d32b6e7f5d894dd29f16c57b6a",
+      "pr": 140,
+      "status": "draft PR140; exact unchanged test patch passed27 after restack; hosted integration48867915216 passed"
+    },
+    {
+      "id": "00b",
+      "name": "stacked PR integration trigger",
+      "branch": "codex/agent-native-stack-ci",
+      "head": "472451cb186e7e0f730488865b11bbbf73df10ae",
+      "pr": 141,
+      "status": "independent standards/spec pass; hosted integration passed including install, native, source and performance",
+      "ci": 48862448737
+    },
+    {
+      "id": "01",
+      "name": "scientific baseline",
+      "branch": "codex/agent-native-foundation",
+      "head": "cf7ac6dbd3269ee9003df88ec3ab2111e469a4da",
+      "status": "Two complete native runs11/12 plus independent organization profile PASS; full scientific profile blocked four cases; foundation branch pushed for cloud handoff",
+      "evidence": [
+        "fixture-baseline.json",
+        "mapped-checks-isolated.json",
+        "native-run-1/receipt.json",
+        "native-run-2/receipt.json"
+      ]
+    },
+    {
+      "id": "01a",
+      "name": "native renderer/transport/cleanup harness repair",
+      "branch": "codex/agent-native-baseline-harness",
+      "owner": "baseline_recon",
+      "status": "Harness corrections completed/reviewed; integrated cf7ac6db; both native runs passed"
+    },
+    {
+      "id": "01b",
+      "name": "CI native failure diagnostics and parser preflight",
+      "branch": "codex/agent-native-ci-diagnostics",
+      "owner": "pstack_research",
+      "status": "Reviewed PR143 CI passed; also backported into merged PR139; original interrupted cause unproved"
+    },
+    {
+      "id": "03",
+      "name": "unified verification and local skill",
+      "branch": "codex/agent-native-verifier",
+      "head": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+      "owner": "migration_adversary forward test",
+      "status": "draft PR142 f1c4250c; independent Standards/Spec pass32tests; hosted integration48869222830 source passed, performance pending; local PR adapter blocked36native skips and5pending qualifications; final doctor/plan forward test active",
+      "evidence": [
+        "verify-skill-forward/pr-run-1/receipt.json"
+      ],
+      "pr": 142
+    }
+  ],
+  "remaining_migration_ids": [
+    "02",
+    "04",
+    "05",
+    "06",
+    "07",
+    "08",
+    "09",
+    "10",
+    "11",
+    "12",
+    "13",
+    "14",
+    "15"
+  ],
+  "installed_app_changed": false,
+  "thread_id": "01a26682-54c1-7273-a88e-64e6f6106b8c",
+  "authorization": "User authorized sub-agents, orchestration/checklist, implementation, testing and adversarial verification after the completed read-only PStack audit. No automatic merge, install, publication or scientific behavior changes. USER NOW AUTHORIZES MERGING reviewed passing PRs as we go (supersedes prior noautomaticmerge).",
+  "task_root": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211",
+  "worktree_root": "/Users/maxwellsdm/.codex/worktrees",
+  "python": "/Users/maxwellsdm/Documents/GitHub/Rieke-OS/.rieke-runtime/venv/bin/python",
+  "node": "/private/tmp/disco-agent-native-toolchain-20261211/node-v24.13.0-darwin-arm64/bin/node",
+  "active_work": [],
+  "native": {
+    "candidate": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+    "candidate_worktree": "agent-native-baseline/Rieke-OS",
+    "foundation_head": "cf7ac6dbd3269ee9003df88ec3ab2111e469a4da",
+    "foundation_worktree": "agent-native-foundation/Rieke-OS",
+    "bundle": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/desktop/dist/Disco.app",
+    "input_fixture": "/private/tmp/disco-agent-native-baseline-20261211/repaired-fixture-c",
+    "status": "TWO COMPLETE PASSES11/12; independent organization-baseline-v1 PASS; fullscientificblocked4missingcases",
+    "run1": "Failed front-door launcher ownership; supplemental cleanup pass; old fixture4e92tD removed (cleanup-native-run-1.json).",
+    "run2": "Failed BrowserWindow-only renderer selection; app exited0; supplemental empty registry inspection pass. Fixture4AuZOb retained.",
+    "run3": "Launch passed; project created/bound; Project overview hidden wait failed. app exited0, allports/sockets absent, nativeclean_shutdown true. Original cleanup failed MySQL socket proof not yet registered, supplementalcleanup pass. FixtureALtM0Q retained.",
+    "runtime_review": "ff163349..c6ea8a6e both Standards and Spec pass; real Darwin confstr uses65537, symbolic name unavailablePython3.11; foundation mapped323desktoptests pass. Catalogmappingc679 independently passed.; failure diagnostics corrected665e0b72 bothStandards/SpecPASS,41focused tests; assembleda48b756c; final UI6bc651e5 both Standards+Spec PASS; independent119 predecessor +59 affected final; integrated rootb418b0c4 clean; library675 Standards+Spec PASS; library CI map7ceb4e0a independently passed",
+    "gate_rule": "Create fresh reviewed gate after final clean commits; do not reuse oldgates. Require exactharnessfiles (includes renderer-target.cjs and5runtimepreparation files), exactcandidate bundleinventory/hash and original prerequisiteevidence. Allnative work in fresh ownedHOME; normalQuit only, noforcekill; retain failures.",
+    "fixture_baseline": "63epochs,16128exactvalues; repairedc/d twice identicalH5/parser/oracle. Earlier4failedfixtures retained. Not nativebaseline.",
+    "preconditions": "Originalcandidate mapped1200Python1109frontend244desktoppassed with isolatedprefs; source/assembled closure,815binary staticnativeaudit and relocatedimports passed. Structuralrefactor stays blocked until nativebaseline reproduced twice.",
+    "gate_run_4": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/native-gate-run-4.json",
+    "run4": "Failed initial process-anchor helper10s deadline beforeattach; app started afterward; root verifiedPIDcreation/exe/HOME/UID/parent and requested normal NSRunningApplication terminate; root+recordedchildren exited. No scientific work; originalfailure retained.",
+    "run5": "Launch passed withsharedstartupdeadline; createdproject thenfailedownershipbefore native-runtime.json publication (visible Opening project data). Quit exited0, recordedchildren/listenersabsent andnative-ownerclean_shutdowntrue independentlyproved; originalcleanupfailedon duringQuit socketerror. Originalreceiptretained.",
+    "run6": "Launched exact candidate; first-run tag profile dialog intercepted sidebar. Ordinary Quit exited0; launcher noerrors. Harness instrumentation_sockets_closed false. Supplemental identity/listener/native-owner shutdown passed. No scientific baseline.",
+    "gate_run_7": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/native-gate-run-7.json",
+    "run7": "Passed project/author; realimport63epochs andmanagedlibrary/sourceidentity checks reached; failed reopening alreadyopenreviewmodal. Rootexit0, actualcloseevent observed rendererCLOSING. Supplementalshutdown passed. Originalfailure retained.",
+    "gate_run_8": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/native-gate-run-8.json",
+    "run8": "Passed preflight,clone,launch,project,import,pages,tree-selection,exacttrace/cursor. Failed assumedSyntheticcellBlabel in jointCellStartTime editor. Fullprocess/session/ports/native/admission shutdownpassed; originalfailure retained.",
+    "next_harness_worktree": "agent-native-baseline-next/Rieke-OS",
+    "next_harness_head": "f55bea9f4303ce809951c07fa680ef13097adbe6",
+    "run9": "Passed import/pages/crosspageselection/exacttrace/group/both exports/fullindependentreadback/firstQuit; failedcoldreopen hidden-sidebaridentitypoll. Root supplementalshutdownPASS; exports copied into native-run-9/exports. Originalfailure unchanged.",
+    "gate_run_10": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/native-gate-run-10.json",
+    "run10": "Failed reopen expected synthetic branch after import/pages/selection/exacttrace/group/exports/fullreadback/firstQuit passed; processobserver environPermissionError duringcleanup, rootexit0instrumentationclosed; supplemental inspection active. Supplemental31PIDidentities/alllisteners/sockets/nativeowner/admissions shutdownPASS;23compactartifacts retained in native-run-10-retained; originalfailedreceipt unchanged.",
+    "run10_spec_finding": "/private/tmp/disco-run10-page-spec-late-response.json",
+    "gate_run_11": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/native-gate-run-11.json",
+    "run11": "PASS all16steps;exactcandidate/harness;2sessionscleanexit0;immutablebundle/sources",
+    "gate_run_12": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/native-gate-run-12.json",
+    "run12": "PASS all16steps; samecandidate/harness/fixtureas11; distinctHOME/project/2sessions;allshutdown+immutabilitypassed",
+    "pair_audit": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/native-baseline-pair/independent-audit.json",
+    "pair_audit_sha256": "1482402ce92f60bca6253fed0ef8eb340f9cf61d9dac194871239c672a2408ee"
+  },
+  "ci_diagnostics": {
+    "worktree": "agent-native-ci-diagnostics/Rieke-OS",
+    "branch": "codex/agent-native-ci-diagnostics",
+    "head": "9d4db1f2f6c3a6a6a1d42cc6b580742714a8d1f4",
+    "status": "draftPR143 exacthead9d4db1f2 CI49004817846 SUCCESS; source,performance,nativestartup/quit passed; install/pages notselected",
+    "commits": [
+      "09c19e9d fixture repair",
+      "59a291e7 initial capture/preflight",
+      "b010b734 descriptor-relative reader fixes ancestor symlink race",
+      "ca290b1d binds actualworkertraceback files"
+    ],
+    "scope": "Mandatory hash-pinned parserpreflight, allowlisted import failurediagnostics beforeQuit, correct workertraceback underlogs/imports via progressbinding. No scientific/terminalstatuschanges. OriginalCIinterruptioncause remains unproved; PR141samepackagedscenariopassed.",
+    "evidence": "ci-diagnostics-source-validation plus copied negative control and independent logs /private/tmp/disco-ci-ca290b1d-*-review.log",
+    "pr": 143,
+    "ci": 49004817846
+  },
+  "cleanup": {
+    "removed_count_so_far": 24,
+    "removed_evidence": "cleanup-native-run-1.json",
+    "managed_sweep_so_far": 0,
+    "installed_app_unchanged": true,
+    "installed_entry": "/Users/maxwellsdm/Applications/Disco.app",
+    "launcher_version": "0.2.14",
+    "selected_runtime": "0.2.17 /892a0b2",
+    "runtime_generation": "00d39eb3ba5aa350d3c017f4d46b434a7931a82386862d5265bc9a38c6c7654a",
+    "free_space_change": 291717120,
+    "must_keep_until_done": [
+      "copiedapp desktop/dist",
+      "/private/tmp/disco-agent-native-baseline-20261211",
+      "/private/tmp/disco-agent-native-toolchain-20261211",
+      "owned node_modules in baseline,foundation,verifier",
+      "verifier .rieke-runtime/retinanalysis exactgitarchive and workspace-app/dist build"
+    ],
+    "pending_disposables": [],
+    "policy": "Preserve compact evidence/source worktrees. Managed helper eligible only certaintemp prefixes andDocuments/Codexbuildpaths; otherownedartifacts require inspected manualcleanup (noGitmetadata, processes/openfiles, no realdata). Final run cleanup.py clean --apply. Neverdelete sharedGit/worktrees. Keep any unique/unpushedsource.",
+    "paused_retained": "Task test bundle/toolchain/failed synthetic fixtures retained for resumption; no running tests. Managed sweep0removed.",
+    "latest_receipt": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/cleanup-native-runs-10-12.json",
+    "free_space_change_run5": 211611648,
+    "run6_retained_for_diagnostics": false,
+    "free_space_change_run6_7": 423657472,
+    "temporary_ci_zip_removed": 1,
+    "latest_app_and_data_retained": "Mac candidate bundle, toolchain, sealed source fixture and unique Git worktrees retained for Mac-only follow-up. Native homes1-12 and listed old review scratch removed as recorded; compact evidence retained.",
+    "free_space_change_run8_9": 434700288,
+    "old_review_scratch_removed": 9,
+    "old_review_scratch_free_change": 4427776,
+    "free_space_change_run10_12": 668737536
+  },
+  "managed_library": {
+    "head": "675eeddfc773dbd8fcd7d2df503fbfeec85148bc",
+    "status": "integrated e2403f50 in foundation; Standards and Spec passed; root10 fixture/library Python tests passed",
+    "new_tests": [
+      "desktop/tests/organization-library.test.cjs",
+      "python/tests/test_organization_readback_library.py"
+    ],
+    "validation": "/private/tmp/disco-library-oracle-validation.json"
+  },
+  "verifier_final_forward_check": {
+    "head": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+    "doctor": "ready",
+    "plan_checks": 10,
+    "skill": "valid",
+    "qualification": "none",
+    "evidence": "verify-final-head/receipt.json",
+    "hosted": "PR142 integration48869222830 completed SUCCESS, selected source/performance lanes passed; native/install not selected"
+  },
+  "next_actions": [
+    "Cloud must read README.md in this handoff and refresh live GitHub before resuming.",
+    "Resume merge queue from PR141 after verifying current base and tested merge tree; PR139 already merged.",
+    "Independently review unfinished transport checkpoint; mask A is approved design only; Task05 design requires resolution of its explicit type-boundary limits.",
+    "Retained organization baseline passes; full scientific profile still blocked on four cases; no macOS execution from a Linux-only environment."
+  ],
+  "state": "PAUSED by user; local agents stopped; cloud handoff prepared, cloud task not launched",
+  "pause_check": {
+    "at": "2026-12-12T19:43:43.887925+00:00",
+    "local_agents_stopped": true,
+    "native_controllers_stopped": true,
+    "native_apps_stopped": true,
+    "installed_app_unchanged": true,
+    "cloud_task_started": false
+  },
+  "cycle_guard": {
+    "head": "ccc0597c012c50e4927191a19949b51ce894741c",
+    "branch": "codex/agent-native-cycle-guard",
+    "pr": 144,
+    "base": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+    "status": "draftPR144 ccc0597c CI49006358509 SUCCESS;24schema-focusedchecks and independent reviews; earlierCI failure retained",
+    "evidence": "cycle-guard/receipt.json",
+    "ci": 49006358509
+  },
+  "scientific_scenarios": {
+    "branch": "codex/agent-native-scientific-scenarios",
+    "status": "DraftPR14585afe976 CI49007849378 SUCCESS; independentStandards/Spec passed; no nativepair,qualificationnone",
+    "head": "85afe9765d10659eaa8c066da6ce14aa429b4818",
+    "pr": 145,
+    "ci": 49007849378
+  },
+  "ci_plan": {
+    "branch": "codex/agent-native-ci-plan",
+    "worktree": "agent-native-ci-plan/Rieke-OS",
+    "base": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+    "owner": "cycle_standards_review",
+    "status": "draft146 dbd612 bothreviewsPASS CI49010420263attempt2SUCCESS;attempt1browserfailure retained with20rawJSON; unchangedthresholds",
+    "head": "dbd612365b8d22ef30e912550122047fba257a5f",
+    "pr": 146,
+    "ci": 49010420263
+  },
+  "ci_wiring": {
+    "branch": "codex/agent-native-ci-wiring",
+    "worktree": "/Users/maxwellsdm/.codex/worktrees/agent-native-ci-wiring/Rieke-OS",
+    "base": "dbd612365b8d22ef30e912550122047fba257a5f",
+    "owner": "cycle_standards_review",
+    "status": "PR147 reviewed; exact-head CI49014522976 SUCCESS including install; still open when paused",
+    "design": "/private/tmp/disco-ci-plan-04b-design.json",
+    "attempt_policy": "Approved: freshintegration requirescurrentproducerattempt; old/future rejected; older diagnostic instructsrerunALLjobs. Noautorerun. Exact-tree postmerge reuse unchanged.",
+    "head": "cd0a2148d57dd59acc38af5f24044b67ced2494f",
+    "pr": 147,
+    "ci": 49014522976
+  },
+  "continuation": {
+    "task_checklist": "/Users/maxwellsdm/.codex/worktrees/agent-native-foundation/Rieke-OS/docs/dev/agent-native-migration.md",
+    "user_authorization": "User authorized independent agents and migration implementation/testing; then authorized merging reviewed passing PRs as work proceeds; then explicitly STOPPED local work and requested cloud handoff documents. No releases/install/protection changes.",
+    "thread_id": "01a26682-54c1-7273-a88e-64e6f6106b8c",
+    "resume_turn": "01a26b35-11f4-7951-b610-d3115f059ff0",
+    "phase": "Local work PAUSED for cloud handoff. Two native passes complete; continuing only when a cloud task resumes from README.",
+    "next_native": "No native execution active. Mask A is approved design only, no implementation or gate exists yet.",
+    "native_cli": "node desktop/e2e/organization-acceptance.e2e.cjs --gate ABS --candidate-bundle /Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/desktop/dist/Disco.app --fixture-directory /private/tmp/disco-agent-native-baseline-20261211/repaired-fixture-c --output ABS; foundationcwd; pinnedNode24.13.0;require_escalated; normalQuitonly",
+    "source_python": "/Users/maxwellsdm/Documents/GitHub/Rieke-OS/.rieke-runtime/venv/bin/python",
+    "native_inputs_retained": "evidence/native-inputs hasoriginalfixture/H5/oracle/receipt andcandidate manifest",
+    "native9_exports": "evidence/native-run-9/exports hasactualhashverifiedSQLite/MAT;overallrun9failed/unqualified",
+    "review_receipts": "Latestnative /private/tmp/disco-run9-standards-review.json +rootSpec log;PR139 pr139-backport/;PR146 ci-plan/",
+    "task02b": "Design evidence/disco-task02b-design.md;wait2nativepassesbeforeimplementation. AJSONmasks,B61subsetexport,Ccausalrecordingflockdrain,Dmonitorfaultwithseparate reviewedgate,Eversionedcoverage. Currentorganizationgate forbids signals; no premature fullscientificqualification."
+  },
+  "merged_prs": [
+    {
+      "number": 139,
+      "head": "7e610fb4b1d317d2c1555581cdfd19a76e0d183b",
+      "merge_commit": "dcbbcade98c04ddd0e1f0ef838d39989067b75db"
+    }
+  ],
+  "cloud_checkpoints": {
+    "foundation": {
+      "branch": "codex/agent-native-foundation",
+      "head": "cf7ac6dbd3269ee9003df88ec3ab2111e469a4da"
+    },
+    "unfinished_transport": {
+      "branch": "codex/agent-native-ci-evidence",
+      "head": "513b39a21354ff496ebdaa1308165f0a1deeb5ae",
+      "status": "UNREVIEWED WIP checkpoint; no PR or merge authorization without review"
+    }
+  }
+}

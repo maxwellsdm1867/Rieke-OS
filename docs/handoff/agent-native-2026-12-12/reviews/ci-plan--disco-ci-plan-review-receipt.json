@@ -1,0 +1,45 @@
+{
+  "task": "04a",
+  "status": "ready-for-independent-review",
+  "base": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+  "head": "d68e5f6d5e50fb7a10d006a4b501d78dcb042181",
+  "source_clean": true,
+  "regression": {
+    "passed": 69,
+    "failed": 0,
+    "final_log": "/private/tmp/disco-ci-plan-regression-final.log"
+  },
+  "architecture": {
+    "status": "passed",
+    "checked": [
+      "metadata",
+      "python",
+      "javascript"
+    ]
+  },
+  "exact_head_plan_validation": "passed",
+  "plan_check_mapped": true,
+  "qualification": "none",
+  "native_execution": false,
+  "performance_execution": false,
+  "workflow_edits": false,
+  "history": [
+    "Initial red tests rejected missing CLI and relocation before implementation.",
+    "Initial system-Python regression lacked PyYAML.",
+    "First provisioned regression retained an existing timeout-cleanup failure; exact owned child exited, focused and complete reruns passed."
+  ],
+  "artifacts": {
+    "/private/tmp/disco-ci-plan-red-initial.log": "a46c3a712c8ab34e4e80f640a23c0b30813861161e977d2e8b0c8886bfa46c2f",
+    "/private/tmp/disco-ci-plan-red-relocation.log": "08b027b609e215e7f8d5adff9196656ba4f3e90f04aef61642f72718ce6bb7be",
+    "/private/tmp/disco-ci-plan-validation-controls.log": "5fb44f34659dc7d46569d91865facc5ef3fa53df30b92c22e20d8568c47eb5dc",
+    "/private/tmp/disco-ci-plan-regression.log": "cd27fc015933cbe320d95bd3bd7dab9c6ffc464b4bed8348e4eae4644b1b1a0b",
+    "/private/tmp/disco-ci-plan-regression-provisioned.log": "db1807f9bad0f166b2bd63b4001e4620cfcf8114ce1283831b3a2bc37aa6e855",
+    "/private/tmp/disco-ci-plan-timeout-recheck.log": "f68c817ea85d53acb8341f1796f883a059392a35c7939f32b9ed61d8f40e31d2",
+    "/private/tmp/disco-ci-plan-regression-final.log": "d8ac8e83397926112f1c3fad34d8b62827f7cca8b29671124c4f8c5ebe030004",
+    "/private/tmp/disco-ci-plan-architecture.json": "5e9f74c52100269b0d23770003f0df3b9d896ba4bfd6f890f5c51fd37e88e30e",
+    "/private/tmp/disco-ci-plan-architecture-final.json": "17daef27cbf2d2fa6d5d316f4e6fbda21c81c6f169643c6c9d76a35bd299ad66",
+    "/private/tmp/disco-ci-plan-final-plan.json": "808dc3c9d62e468688806607d9383cef44c2968da5346788c96473545144bc12",
+    "/private/tmp/disco-ci-plan-final-validation.json": "dc0c6df42ebc076df68ec048be2fc3055d1167c5266c1e7e8ec0e820172f5c95"
+  },
+  "cleanup": "Owned unit fixtures removed after dependent-worktree enumeration; temporary dependency link removed; compact evidence retained."
+}

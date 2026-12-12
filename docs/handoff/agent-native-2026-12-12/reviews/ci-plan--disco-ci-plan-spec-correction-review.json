@@ -1,0 +1,37 @@
+{
+  "format": "disco-independent-spec-review",
+  "version": 1,
+  "base": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+  "head": "dbd612365b8d22ef30e912550122047fba257a5f",
+  "clean": true,
+  "verdict": "passed",
+  "findings": [],
+  "resolved_findings": [
+    "ancestor symlink replacement cannot redirect saved-plan read",
+    "cyclic leaf and ancestor links return exit1 JSON failures"
+  ],
+  "validation": {
+    "tests": 67,
+    "passed": 67,
+    "failed": 0,
+    "test_log": "/private/tmp/disco-ci-plan-spec-correction-tests.log",
+    "negative_and_roundtrip_controls": "/private/tmp/disco-ci-plan-spec-correction-controls.json",
+    "diff_check": "passed"
+  },
+  "preserved": [
+    "exact current source/tree/base/input/selector/check/pending comparison",
+    "canonical root and consistent Python path relocation only",
+    "no execution of saved commands and no artifact referenced project access",
+    "five pending requirements remain in exact-head roundtrip",
+    "qualification none and independent review not-performed"
+  ],
+  "reviewed_files": {
+    "tools/verify.py": "70b234ae94c06c079ca9d290c54a19eca53f25bcb5a7a853270b2d94935d883e",
+    "python/tests/test_verify.py": "a2469fa7a72229f2da86f1614dc08e9846e1256ba7e08d1d962258263f6b14ae",
+    "tools/AGENTS.md": "d574f2b4fd716c00ab070189dbf5cf1f97e37f19a5a8549c4d3852bad1c9e244"
+  },
+  "native_execution": false,
+  "database_execution": false,
+  "performance_execution": false,
+  "app_changed": false
+}

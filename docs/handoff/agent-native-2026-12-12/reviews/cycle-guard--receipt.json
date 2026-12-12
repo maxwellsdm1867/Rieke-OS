@@ -1,0 +1,74 @@
+{
+  "format": "disco-cycle-guard-validation",
+  "version": 1,
+  "source_commit": "59aca667135f692535ad8e96400061b1a1f52c03",
+  "source_base": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+  "source_clean": true,
+  "created_at": "2026-12-12T17:21:18.779762+00:00",
+  "changed_paths": [
+    "docs/architecture/0.1.8-first-port-slices.md",
+    "docs/architecture/adopted-port-checks.json",
+    "python/tests/test_architecture_guard.py",
+    "tools/architecture_guard.py",
+    "tools/architecture_module_policy.py"
+  ],
+  "application_changed": false,
+  "scientific_baseline_changed": false,
+  "baseline_commit": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+  "reviewed_cycle_edges": 181,
+  "reviewed_cycle_pairs_sha256": "37852d6e80362b5c01a5d95117c35d3fdb6a5b6a1fc7ee1042fa63c363357c8a",
+  "checks": {
+    "architecture_tests": {
+      "status": "passed",
+      "tests": 114,
+      "log": "disco-cycle-guard-all-tests-3.log"
+    },
+    "verifier_and_integration_tests": {
+      "status": "passed",
+      "tests": 37,
+      "log": "disco-cycle-guard-verifier-tests-2.log",
+      "execution": "process-group observation permitted"
+    },
+    "real_python_guard": {
+      "status": "passed",
+      "checked": [
+        "metadata",
+        "python"
+      ],
+      "receipt": "disco-cycle-guard-final-source.json"
+    },
+    "unified_plan": {
+      "status": "planned",
+      "head": "59aca667135f692535ad8e96400061b1a1f52c03",
+      "architecture_guard_test_selected": true,
+      "receipt": "disco-cycle-guard-final-plan.json"
+    }
+  },
+  "earlier_failures_preserved": [
+    "Focused control expected a different deterministic cycle return path; corrected assertion, product guard behavior unchanged.",
+    "Existing unsupported-version control listed version6; moved unknown-version control to7 after deliberate version6 support.",
+    "Synthetic verifier timeout cleanup was unconfirmed under sandbox; child74443 was later verified absent; full37 tests passed with process-group permissions."
+  ],
+  "scope_limits": [
+    "Static cross-owner dependencies only, including composition paths; intra-owner cycles and runtime call graphs are outside scope.",
+    "Candidate-controlled catalog/guard/tests still require trusted independent policy review.",
+    "No app, database, performance or native qualification execution.",
+    "No push or merge."
+  ],
+  "cleanup": {
+    "unit_test_fixtures": "Existing TemporaryDirectory cleanup completed through unittest lifecycle; no retained task fixture",
+    "retained_artifacts": "Compact logs and receipts only",
+    "owned_command_sessions_running": false
+  },
+  "artifact_sha256": {
+    "disco-cycle-guard-focused-1.log": "441f4517c49c6d48fdf46b7cfe7d60c8ad129d1adce00928a01f7f38bb5a3d8e",
+    "disco-cycle-guard-all-tests-2.log": "15362b243bd1669efa590857325f089ab92b62f6e0e2a5eee01a528cd9fd3747",
+    "disco-cycle-guard-all-tests-3.log": "260e47722074ba33f87c81cbc55c03f8c3d6409a882d8ce4bfa54bd775d912aa",
+    "disco-cycle-guard-verifier-tests.log": "e6d1c315c76dc730412a44f2ecdd0f49936e50876a09c985f780373c9d0b2230",
+    "disco-cycle-guard-verifier-tests-2.log": "6aa09a644e54f25bcf84dca4aa9e0a62e91b4b66c165cc468658f4b013aa4df3",
+    "disco-cycle-guard-source-check-1.json": "f1ab3b5c2fc2fe2ece16b619b6062a2006348ad5454ec4d7437627289ba79259",
+    "disco-cycle-guard-final-source.json": "ec3e5ff562ca4c40c57335a05b99f4c28c6f0764313a15d5babc878ceb6ee6cf",
+    "disco-cycle-guard-final-plan.json": "45c58a8c8cf2c52c8982714edc453345eec95022c415faf4277c8ea0c3f076f0",
+    "disco-cycle-guard-final-plan.stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

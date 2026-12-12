@@ -1,0 +1,28 @@
+{
+  "axis": "Standards",
+  "reviewer": "resume_verification_review",
+  "status": "passed",
+  "base": "5e0e49f81ffe58b1240ab5798d5b610a625f7e0a",
+  "head": "df2aa583059f278739e280aaa0f075f64453d133",
+  "source_clean_before_after": true,
+  "hard_violations": [],
+  "judgment_calls": [],
+  "independent_tests": {
+    "passed": 241,
+    "runtime": "Node24.13.0",
+    "log": "/private/tmp/disco-run10-standards-tests.log"
+  },
+  "metadata_guard_author_receipt": "/private/tmp/disco-run10-metadata-guard-final.json",
+  "diff_check": "passed",
+  "observer_unchanged": {
+    "path": "desktop/e2e/organization-ownership.cjs",
+    "sha256": "b6f05155b2b4f612bd2e6294571af4b4d3c77dbc6522952c702601e8d6ec608d",
+    "permission_and_observation_errors_remain_fatal": true
+  },
+  "scope": "Visible hierarchy readiness, bounded exact-UUID traversal and scoped reopened native page proof; three harness/contract/test files only",
+  "native_execution": false,
+  "database_execution": false,
+  "performance_execution": false,
+  "edits": false,
+  "qualification": "none"
+}

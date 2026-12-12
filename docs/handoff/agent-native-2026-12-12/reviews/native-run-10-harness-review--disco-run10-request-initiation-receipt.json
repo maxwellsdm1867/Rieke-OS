@@ -1,0 +1,58 @@
+{
+  "format": "disco-native-request-initiation-correction",
+  "version": 1,
+  "status": "ready-for-independent-review",
+  "base": "df2aa583059f278739e280aaa0f075f64453d133",
+  "head": "f55bea9f4303ce809951c07fa680ef13097adbe6",
+  "source_clean": true,
+  "defect": "Response-time sequence assigned new freshness to a request already in flight before a paging action.",
+  "correction": [
+    "Per-page WeakMap binds request object to initiation sequence, session and controller-read provenance.",
+    "Response uses only its actual request initiation; unknown initiations supply no qualifying evidence.",
+    "Existing page path/revision/ordered-membership, trace/cursor and group-preview/save controls are unchanged."
+  ],
+  "validation": {
+    "red_controls": 8,
+    "focused_passed": 249,
+    "failed": 0,
+    "skipped": 0,
+    "todo": 0,
+    "node": "24.13.0 pinned",
+    "metadata_guard": "passed",
+    "syntax": "passed",
+    "diff_check": "passed",
+    "intermediate_failure": "First full renderer run exposed one old stub without request(); updated the stub to emit the actual request/response relationship. Original failed log retained."
+  },
+  "artifacts": {
+    "/private/tmp/disco-run10-request-initiation-red.log": "9bb8bb308e16fdb817419b891f5c164263f2ffb075a6073bd59d7c0462c7a2ea",
+    "/private/tmp/disco-run10-request-initiation-green.log": "693c47144a8bee7a581a3a30365d7ed6a823032f5108bed1bebe6c68f1f6db83",
+    "/private/tmp/disco-run10-request-initiation-renderer.log": "abfd71473e29e77387fa4ada55676f4b1f8caaac39e4a6f163939d5dc20c864e",
+    "/private/tmp/disco-run10-request-initiation-focused.log": "16eab9cf824deeedbb724bf7b9f9a0faff43d72176a5d6bed7ae2bf3a6354c8b",
+    "/private/tmp/disco-run10-request-initiation-metadata-final.json": "f29b56fb5455cebf1107da61e9645930089d01a2711218d633afb6a3d855e3f4"
+  },
+  "changed_files": {
+    "desktop/e2e/ORGANIZATION-ACCEPTANCE.md": "3705ef8d963d117cb1cbec2fafc576e3d2370d081c7745c3a51b4e658ff97303",
+    "desktop/e2e/organization-acceptance.e2e.cjs": "1ea0484e2b41ecc892cd911c99baac850dee3d0773961812ccd2463d7a20b0c2",
+    "desktop/tests/organization-renderer.test.cjs": "536ed6e7c2c98d982edf1eecb62286f3df19cc13a8d1721831f8f15918a6c898"
+  },
+  "qualification": "none",
+  "native_execution": false,
+  "application_changed": false,
+  "remaining": [
+    "independent Standards and Spec reviews",
+    "fresh native run only after review and integration",
+    "Cold-start requests before observer attachment or session assignment cannot be retrospectively labeled as current-session evidence."
+  ],
+  "cleanup": {
+    "managed_removed": 0,
+    "test_fixtures": "removed by owned test cleanup",
+    "retained_app": "/Users/maxwellsdm/Applications/Disco.app",
+    "retained_app_version": "0.2.14",
+    "free_space_change": "not measured",
+    "retained": [
+      "committed source",
+      "compact logs and receipts",
+      "original native10 failure evidence"
+    ]
+  }
+}

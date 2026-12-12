@@ -1,0 +1,35 @@
+{
+  "axis": "Spec",
+  "status": "changes-requested",
+  "base": "5e0e49f81ffe58b1240ab5798d5b610a625f7e0a",
+  "head": "df2aa583059f278739e280aaa0f075f64453d133",
+  "source_clean": true,
+  "findings": [
+    {
+      "priority": "P2",
+      "file": "desktop/e2e/organization-acceptance.e2e.cjs",
+      "line": 559,
+      "requirement": "ORGANIZATION-ACCEPTANCE.md: fresh request after paging",
+      "finding": "The freshness threshold uses sequence IDs assigned on response receipt, so a request started before paging and completed afterward qualifies.",
+      "independent_control": "Actual observePage request-before-click/response-after-click accepted renderer_request_id 4 above threshold 2.",
+      "fix": "Bind responses to request-initiation identity and require the paging request to begin after the pager action boundary."
+    }
+  ],
+  "checks": {
+    "renderer_tests_passed": 118,
+    "failed": 0,
+    "skipped": 0,
+    "diff_check": "passed"
+  },
+  "native_execution": false,
+  "database_execution": false,
+  "qualification": "none",
+  "artifacts": {
+    "/private/tmp/disco-run10-page-spec-tests.log": "a0776a9320c54a48d32f52eb911b730e3b009a8beba2d7e55404b111795f2d14",
+    "/private/tmp/disco-run10-page-spec-late-response.json": "0e0916c7bebc9b56f8ceba8017fc6192883030c0463fb7402c258dddfc34d39a"
+  },
+  "limits": [
+    "Run10 remains failed; no native rerun by reviewer.",
+    "Readiness and exact UUID membership controls appear implemented; shutdown/ownership proofs unchanged."
+  ]
+}

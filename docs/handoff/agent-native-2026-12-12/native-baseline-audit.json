@@ -1,0 +1,227 @@
+{
+  "format": "disco-native-baseline-pair-independent-audit",
+  "version": 1,
+  "status": "organization-baseline-passed",
+  "audit_scope": "Independent retained-artifact and execution-witness audit, using unchanged reviewed scientific coverage adapter. No numerical replay or new native execution.",
+  "candidate_commit": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+  "harness_commit": "cf7ac6dbd3269ee9003df88ec3ab2111e469a4da",
+  "harness_bytes_equal_independently_reviewed_commit": "f55bea9f4303ce809951c07fa680ef13097adbe6",
+  "validator_commit": "85afe9765d10659eaa8c066da6ce14aa429b4818",
+  "expected_sha256": "1838f18756d7964e7da2a0ae23f5e07bbb862ed8c7018ce80c012bf42b57bd9f",
+  "retention_manifest_sha256": "1a5b4ccf1db77fa5d7c2fb5980431cb1ef221f01425a25ef331ccbd1b257d9a2",
+  "retained_artifact_bytes": 15491978,
+  "original_and_retained_hashes_rechecked": true,
+  "bundle_inventory_sha256": "0a76756a1afe1cf63e786c25be8d3c67dbacb2e1a133f500c19111393684d386",
+  "fixture_receipt_sha256": "7307d1c90a38d77717f305c68f7a43024d57cc24578368834fb91f6ecc4918c0",
+  "distinct_homes": 2,
+  "distinct_projects": 2,
+  "distinct_process_sessions": 4,
+  "runs": [
+    {
+      "native_run": 11,
+      "receipt_sha256": "0519d293279d6855b1d66a3b0bb0a55dddc1e65656be36d6e8cf4af805df817e",
+      "gate_sha256": "5a60eea7e9517ef0c2d760eff09c769da009fdcd8ae158515c8dc2b6ed17f0c2",
+      "fixture_root": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-1Ih1hA",
+      "home": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-1Ih1hA/home",
+      "project_uuid": "89b2ae82-8c4a-4566-b2f4-8b51f97d7b33",
+      "session_ids": [
+        "407306ed-66f3-4a2e-9e60-1555ca1d7b21",
+        "f167db3c-51b4-498d-b609-e397be017585"
+      ],
+      "steps_passed": 16,
+      "ordinary_quits": [
+        {
+          "step": "first-quit",
+          "exit_code": 0,
+          "launcher_exit": {
+            "code": 0,
+            "signal": null
+          },
+          "quit_delivered": true,
+          "runtime_admission_retired": true,
+          "quit_transport_errors": []
+        },
+        {
+          "step": "final-quit",
+          "exit_code": 0,
+          "launcher_exit": {
+            "code": 0,
+            "signal": null
+          },
+          "quit_delivered": true,
+          "runtime_admission_retired": true,
+          "quit_transport_errors": []
+        }
+      ],
+      "scientific_readbacks": {
+        "before_quit": "passed",
+        "after_reopen": "passed",
+        "epochs": 63,
+        "samples_per_epoch": 256,
+        "samples_checked_per_readback": 16128,
+        "sample_rate_hz": 10000,
+        "all_samples_exact": true
+      },
+      "exports": {
+        "wheeler-sqlite": {
+          "sha256": "bfad2b777c32a82577eb544a5ad761c12c21efd24198cc7421018a24a7423d55",
+          "size": 2646016,
+          "dataset_uuid": "0f289600-631b-4cb1-b8f8-81661b5d2401",
+          "event_uuid": "ba92ed0b-cc36-4e0a-90ba-061eb8fc1fe5",
+          "epoch_count": 63,
+          "automatic_download": true
+        },
+        "matlab-mat": {
+          "sha256": "d31373632ba7945f28468acf113df8c2f0a5d67b672971783164117bce18e040",
+          "size": 69164,
+          "dataset_uuid": "dbaf4985-e0f5-407d-921a-effabef2d23a",
+          "event_uuid": "673329dc-7815-4180-94a6-b9f1670502ff",
+          "epoch_count": 63,
+          "automatic_download": true
+        }
+      },
+      "reopened_epoch_page": {
+        "epoch_uuid": "68a6213f-968c-52c3-bd25-07659f0eaad4",
+        "epoch_ids": [
+          "68a6213f-968c-52c3-bd25-07659f0eaad4"
+        ],
+        "path": [
+          "8fc100bbfae00a12bde7755af19a062d0389d2555ca758d4f2976916656ba5d4",
+          "a4605f73289578779fadd185d9425e8f901eb27841523b704e9b32c500aecf17"
+        ],
+        "revision": "e2896282c84dc793747e109a0869e148a02dda4b053ae9958820b986364dac17",
+        "offset": 60,
+        "renderer_request_id": 43
+      }
+    },
+    {
+      "native_run": 12,
+      "receipt_sha256": "460792055219430ac28e675fbd4c502d6c55baeb0d4471733ebdb8fea9f744de",
+      "gate_sha256": "5bd4f62cbc56511d03a8a5a1587c52a935e8542369e13d7081f09d21100c573c",
+      "fixture_root": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-1l6zgG",
+      "home": "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-1l6zgG/home",
+      "project_uuid": "c2bb1cfe-195f-42e3-8539-a3ff31ed34ee",
+      "session_ids": [
+        "46f14288-9afc-48c3-b11a-6be3dcab9c7d",
+        "a68e89f1-21e4-4d55-a82c-e3fb529dd4c2"
+      ],
+      "steps_passed": 16,
+      "ordinary_quits": [
+        {
+          "step": "first-quit",
+          "exit_code": 0,
+          "launcher_exit": {
+            "code": 0,
+            "signal": null
+          },
+          "quit_delivered": true,
+          "runtime_admission_retired": true,
+          "quit_transport_errors": []
+        },
+        {
+          "step": "final-quit",
+          "exit_code": 0,
+          "launcher_exit": {
+            "code": 0,
+            "signal": null
+          },
+          "quit_delivered": true,
+          "runtime_admission_retired": true,
+          "quit_transport_errors": []
+        }
+      ],
+      "scientific_readbacks": {
+        "before_quit": "passed",
+        "after_reopen": "passed",
+        "epochs": 63,
+        "samples_per_epoch": 256,
+        "samples_checked_per_readback": 16128,
+        "sample_rate_hz": 10000,
+        "all_samples_exact": true
+      },
+      "exports": {
+        "wheeler-sqlite": {
+          "sha256": "5dae1fa1b49489134bf132c946d4d6d5ea2d2994f3bab67dd305a90bcac59394",
+          "size": 2646016,
+          "dataset_uuid": "61078429-1147-4c66-9652-cd04c94e0f29",
+          "event_uuid": "30c54ef7-9552-4cb7-9568-a0c1fef6c1b0",
+          "epoch_count": 63,
+          "automatic_download": true
+        },
+        "matlab-mat": {
+          "sha256": "dcc597da3f2167f0ca9715608058b2ad86bb3e39ea24be52c5016bb5cbd07cdb",
+          "size": 69174,
+          "dataset_uuid": "9ab4aab7-ec11-4410-967a-35d5fe004154",
+          "event_uuid": "5dc54563-7ae0-470e-b884-0b6512414031",
+          "epoch_count": 63,
+          "automatic_download": true
+        }
+      },
+      "reopened_epoch_page": {
+        "epoch_uuid": "68a6213f-968c-52c3-bd25-07659f0eaad4",
+        "epoch_ids": [
+          "68a6213f-968c-52c3-bd25-07659f0eaad4"
+        ],
+        "path": [
+          "8fc100bbfae00a12bde7755af19a062d0389d2555ca758d4f2976916656ba5d4",
+          "a4605f73289578779fadd185d9425e8f901eb27841523b704e9b32c500aecf17"
+        ],
+        "revision": "71104a5f3b01cb8d7e4e1ad71230b95369602cddea1a74529ce873288fff448e",
+        "offset": 60,
+        "renderer_request_id": 43
+      }
+    }
+  ],
+  "adapter_results": {
+    "organization-baseline-v1": {
+      "status": "passed",
+      "exit_code": 0,
+      "path": "organization-baseline-v1/receipt.json",
+      "sha256": "72ef652cc16045f13e382085aeeb3e92ddb8c0a0e7ce3979b9479ea0f368a61a"
+    },
+    "scientific-qualification-v1": {
+      "status": "blocked",
+      "exit_code": 2,
+      "path": "scientific-qualification-v1/receipt.json",
+      "sha256": "bfd433f400c312c1c133257a47313ac2ae35b94e393589b90bcb1183e507b9cd"
+    }
+  },
+  "full_scientific_gaps": [
+    {
+      "id": "mask.json-roundtrip",
+      "status": "blocked",
+      "reason": "The organization harness does not exercise mask download and import."
+    },
+    {
+      "id": "mask.export-membership",
+      "status": "blocked",
+      "reason": "All-protocol export does not prove exclusion-mask membership."
+    },
+    {
+      "id": "recovery.interrupted-import",
+      "status": "blocked",
+      "reason": "Orderly reopen does not prove interrupted-import recovery."
+    },
+    {
+      "id": "lifecycle.active-writer-drain",
+      "status": "blocked",
+      "reason": "No causally synchronized active-writer deferral evidence is consumed by this adapter."
+    }
+  ],
+  "qualification": "none",
+  "cleanup_boundary": {
+    "exports_and_all_adapter_inputs_retained": true,
+    "run_home_paths": [
+      "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-1Ih1hA",
+      "/private/var/folders/41/tclkvrfs1v9386sxps6_w5t40000gn/T/disco-organization-acceptance-1l6zgG"
+    ],
+    "note": "Retention is complete. Root must confirm owned process/resource shutdown before disposing of test homes. Original scientific export pointers were not rewritten."
+  },
+  "limits": [
+    "Both native executions are synthetic 63-epoch organization workflows using the same source H5 and analytic oracle.",
+    "The adapter validates retained witnesses and hashes; it does not independently replay every sample or authenticate arbitrary receipt authors.",
+    "This audit checks externally selected source identities, exact reviewed source bytes, original exports and execution witnesses; it does not replace independent scientific adequacy review.",
+    "Native source H5 and immutable exports remain retained. Original path references inside exports remain unchanged when disposable homes are later removed.",
+    "No performance, release, crash-recovery, mask, or active-writer qualification is granted. Earlier failed native runs remain failed and retained."
+  ]
+}

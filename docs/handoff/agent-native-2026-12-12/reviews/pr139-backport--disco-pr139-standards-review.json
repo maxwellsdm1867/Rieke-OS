@@ -1,0 +1,45 @@
+{
+  "axis": "Standards",
+  "reviewer": "resume_verification_review",
+  "status": "passed",
+  "base": "2f4216d88fdc3a95bf115aa0c46c52ce1e8db910",
+  "head": "7e610fb4b1d317d2c1555581cdfd19a76e0d183b",
+  "source_clean_before_after": true,
+  "hard_violations": [],
+  "judgment_calls": [],
+  "equivalence": {
+    "individual_patches": 9,
+    "aggregate_patch_byte_identical": true,
+    "files_changed": 13,
+    "packaged_python_modules_unchanged": 129,
+    "all_other_tracked_blobs_unchanged": true,
+    "receipt": "/private/tmp/disco-pr139-standards-equivalence.json"
+  },
+  "independent_checks": {
+    "python_tests_passed": 26,
+    "python_log": "/private/tmp/disco-pr139-standards-python-provisioned.log",
+    "node_tests_passed": 18,
+    "node_log": "/private/tmp/disco-pr139-standards-node.log",
+    "guard": [
+      "metadata",
+      "python"
+    ],
+    "guard_receipt": "/private/tmp/disco-pr139-standards-guard.json",
+    "driver_syntax": "passed",
+    "diff_check": "passed"
+  },
+  "initial_check_failure": {
+    "reason": "Reviewer omitted PYTHONPATH=python; unmount test import failed before execution. Corrected scoped invocation passed.",
+    "log": "/private/tmp/disco-pr139-standards-python.log"
+  },
+  "limitations": [
+    "Original interrupted-import cause remains unproven.",
+    "Fixture conformance and diagnostic retry changes are not native or release qualification."
+  ],
+  "native_execution": false,
+  "database_execution": false,
+  "performance_execution": false,
+  "source_edits": false,
+  "pushed": false,
+  "qualification": "none"
+}
