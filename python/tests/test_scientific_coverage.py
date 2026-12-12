@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -259,9 +260,9 @@ class ScientificCoverageTests(unittest.TestCase):
 
 class ScientificCoverageCLITests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix='disco-scientific-coverage-unit-')
-        self.addCleanup(temporary.cleanup);self.temp = Path(temporary.name).resolve()
+        self.temp = Path(tempfile.mkdtemp(prefix='disco-scientific-coverage-unit-')).resolve()
         self.root = self.temp / 'validator';self.root.mkdir()
+        self.addCleanup(self.cleanup)
         for name in verify.INPUTS:
             path = self.root / name;path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes((ROOT / name).read_bytes())
@@ -270,6 +271,13 @@ class ScientificCoverageCLITests(unittest.TestCase):
         self.git('commit', '-qm', 'Unexecuted coverage validator fixture')
         self.fixture = UnexecutedReceipts();self.evidence = self.temp / 'evidence';self.evidence.mkdir()
         self.expected = self.evidence / 'expected.json';self.counter = 0;self.save()
+
+    def cleanup(self):
+        if (self.root / '.git').exists():
+            worktrees = [line.removeprefix('worktree ') for line in self.git('worktree', 'list', '--porcelain').splitlines()
+                         if line.startswith('worktree ')]
+            self.assertEqual(worktrees, [str(self.root)], 'Unexpected dependent worktree; retain ' + str(self.temp))
+        shutil.rmtree(self.temp)
 
     def git(self, *args):
         return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', *args], cwd=self.root,
