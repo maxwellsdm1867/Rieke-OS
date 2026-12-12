@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tools import integration_incidents as inbox
@@ -6,6 +7,20 @@ from tools.integration_scope import select, verify_release_pages
 
 
 class IntegrationScopeTests(unittest.TestCase):
+    def test_stacked_pull_requests_receive_the_existing_integration_workflow(self):
+        import yaml
+        root = Path(__file__).resolve().parents[2]
+        workflow = yaml.load((root / '.github/workflows/integration.yml').read_text(),
+                             Loader=yaml.BaseLoader)
+        events = workflow['on']
+        self.assertIn('pull_request', events)
+        request = events['pull_request'] or {}
+        self.assertIsInstance(request, dict)
+        self.assertFalse({'branches', 'branches-ignore', 'paths', 'paths-ignore'} & request.keys(),
+                         'Dependent PRs and unknown changed paths must not disappear from integration')
+        self.assertNotIn('pull_request_target', events)
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+
     def test_selects_user_workflows(self):
         self.assertEqual(select(['docs/dev/note.md']), dict(native=False, install=False, pages=False))
         self.assertEqual(select(['tools/desktop_release_pages.py']), dict(native=False, install=False, pages=True))
