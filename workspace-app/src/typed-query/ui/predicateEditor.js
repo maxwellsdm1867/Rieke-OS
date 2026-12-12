@@ -1,5 +1,6 @@
 // Presentation helpers preserve the predicate AST's exact boolean and value types.
 export const valueTypes=['string','number','boolean','array','null'];
+export const isRecordedNoteField=field=>/^notes\/(experiment|animal|preparation|cell|group|block|epoch)$/.test(typeof field==='string'?field:field?.id||'');
 export function groupChoice(node){return node.negated?(node.mode==='any'?'none':'not_all'):node.mode;}
 export function setGroupChoice(node,choice){
   if(!['all','any','none','not_all'].includes(choice))throw new Error('Unknown group operator');
@@ -58,7 +59,7 @@ export function recordedValueChoices(field,operator){
 export function isTagField(field){return /^(annotations\/(cell|epoch|effective)|curation\/[^/]+)\/tags$/.test(typeof field==='string'?field:field?.id||'');}
 export function fieldCondition(field){
   const operators=field.operators||(['array','string'].some(type=>field.types?.includes(type))?['eq','contains']:['eq']);
-  const operator=(field.id==='protocol'||isTagField(field))&&operators.includes('contains')?'contains':operators.includes('eq')?'eq':operators[0];
+  const operator=(field.id==='protocol'||isTagField(field)||isRecordedNoteField(field))&&operators.includes('contains')?'contains':operators.includes('eq')?'eq':operators[0];
   const valueType=preferredValueType(field,operator);
-  return {field:field.id,operator,valueType,valueText:blankValue(valueType)};
+  return {field:field.id,operator,valueType,valueText:blankValue(valueType),...(isRecordedNoteField(field)?{recordedValueSelected:false}:{})};
 }

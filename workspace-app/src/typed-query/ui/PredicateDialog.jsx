@@ -18,7 +18,7 @@ export default function PredicateDialog({draft:initialDraft,catalog,onSearch,onC
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const shortcuts=useProjectPreference(projectId,'protocol_shortcuts');
   const pinnedProtocols=useMemo(()=>protocols.filter(protocol=>shortcuts.value[protocol.protocol_uuid]?.section==='pinned').sort((a,b)=>(shortcuts.value[a.protocol_uuid].rank||0)-(shortcuts.value[b.protocol_uuid].rank||0)),[protocols,shortcuts.value]);
-  const compiled=useMemo(()=>{try{return {predicate:compilePredicate(draft,catalog.data?.fields||null)};}catch(error){return {error:error.message};}},[draft,catalog.data]);
+  const compiled=useMemo(()=>{try{return {predicate:compilePredicate(draft,catalog.data?.fields||null)};}catch(error){return {error:error.message,incomplete:error.incomplete===true};}},[draft,catalog.data]);
   const exactDraft=useMemo(()=>{try{return compilePredicate(draft);}catch{return null;}},[draft]);
   // Fields come from the registry; no statistics are requested while editing.
   const fields=useMemo(()=>{
@@ -26,9 +26,11 @@ export default function PredicateDialog({draft:initialDraft,catalog,onSearch,onC
     return readContext?definitions.map(field=>field.choices?.length?{...field,choices:[]}:field):definitions;
   },[catalog.data,readContext]);
   const normalScope=!readContext||readContext.protocol_uuid&&Object.keys(readContext).every(key=>['protocol_uuid','filters'].includes(key));
-  const valueLookup=catalog.data?.field_values_available&&normalScope?{
+  const frozenNoteScope=readContext?.root&&catalog.data?.frozen_note_values_available;
+  const valueLookup=catalog.data?.field_values_available&&(normalScope||frozenNoteScope)?{
     generation:catalog.data.generation,revision:JSON.stringify([projectId,catalog.data.generation]),
     protocol:readContext?.protocol_uuid,filters:readContext?.filters,
+    ...(frozenNoteScope?{frozen:readContext}:{}),
   }:null;
   useRetainedModal(dialog);
   useEffect(()=>()=>request.current?.abort(),[]);
@@ -44,7 +46,7 @@ export default function PredicateDialog({draft:initialDraft,catalog,onSearch,onC
     <div className="predicate-dialog-body"><StableContent data={catalog.data} loading={catalog.loading} error={catalog.error} retry={catalog.reload} scope={`${projectId||''}:${protocolId||''}`} label="Refreshing search fields">
       {catalog.data&&<PredicateBuilder valueLookup={valueLookup} pinnedProtocols={pinnedProtocols} draft={draft} fields={fields} disabled={busy||catalog.loading} onChange={setDraft}/>}
     </StableContent>
-      {(compiled.error||error)&&<p role="alert" className="mx-validation">{error||compiled.error}</p>}
+      {(error||compiled.error&&!compiled.incomplete)&&<p role="alert" className="mx-validation">{error||compiled.error}</p>}
       <details className="mx-predicate-json"><summary>Exact predicate</summary><pre>{(compiled.predicate||exactDraft)?JSON.stringify(compiled.predicate||exactDraft,null,2):'Complete the conditions to search.'}</pre></details>
     </div>
     <footer>{readContext&&<button onClick={()=>setDraft(newGroup())}>Clear conditions</button>}<span>{readContext?'Criteria narrow this frozen protocol. Apply explicitly; Cancel keeps the current view.':'Browse matching epochs, then export or update a pinned protocol.'}</span><button onClick={onClose}>Cancel</button><button className="primary" disabled={busy||catalog.loading||!catalog.data||!!compiled.error} onClick={search}>{busy?'Searching…':submitLabel}</button></footer>

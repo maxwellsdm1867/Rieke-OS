@@ -57,6 +57,43 @@ class RequestedSummaryTests(unittest.TestCase):
                        {'protocol_uuid': 'not-a-uuid'}):
             self.assertEqual(self.client.get(path, query_string={**options, **change}).status_code, 400)
 
+    def test_recorded_note_menu_lists_individual_texts_and_applies_exact_membership(self):
+        self.service.sources[0]['recorded_notes'] = {'cell': {
+            self.service.cell_ids[0]: ['damaged', 'damaged edge', 'damaged', '雪\nsecond line'],
+            self.service.cell_ids[1]: ['healthy']}}
+        if getattr(self.service, 'disk_index', None):
+            # This test is inherited by the typed adapter suite. Publish a new
+            # immutable test generation; never modify or reseal the old index.
+            from pathlib import Path
+            from disco.metadata.disk_index import DiskMetadataIndex
+            from disco.metadata.typed_lifecycle import prepare
+            self.service.typed_index.reader.close()
+            self.service.typed_index.lease.close()
+            self.service.disk_index.close()
+            index = DiskMetadataIndex.build(Path(self.fixture.temp.name)/'notes.sqlite',
+                self.service.rows, self.service.details, self.service.sources, 'notes-generation', self.service.project['project_uuid'])
+            self.service.disk_index = index
+            self.service.typed_index, _ = prepare(index)
+        registry = self.client.get('/api/explore/field-registry').get_json()
+        field = next(item for item in registry['fields'] if item['id'] == 'notes/cell')
+        self.assertEqual(field['label'], 'Cell notes')
+        self.assertEqual(field['types'], ['array'])
+        self.assertEqual(field['operators'], ['contains', 'exists', 'missing'])
+        options = {'field': 'notes/cell', 'protocol_uuid': self.service.protocol_id}
+        with patch.object(self.service, '_registered_tree_fields', side_effect=AssertionError('all-field scan')):
+            page = self.client.get('/api/explore/field-values', query_string=options)
+            self.assertEqual(page.status_code, 200, page.get_json())
+            self.assertCountEqual([json.loads(item['value_json']) for item in page.get_json()['values']],
+                             ['damaged', 'damaged edge', '雪\nsecond line', 'healthy'])
+            scoped = self.client.get('/api/explore/field-values', query_string={**options,
+                'filters': json.dumps({'cell_uuid': self.service.cell_ids[1]})}).get_json()
+            self.assertEqual(scoped['values'], [{'type': 'string', 'value_json': '"healthy"'}])
+        predicate = {'field': 'notes/cell', 'operator': 'contains', 'value': 'damaged'}
+        self.assertEqual(self.service.match_predicate(predicate)[1], self.service.ids[:1])
+        self.assertEqual(self.service.match_predicate({**predicate, 'value': 'damage'})[1], [])
+        self.service.set_source_state_provider(lambda: {'a'*64: {'query_excluded': True}})
+        self.assertEqual(self.client.get('/api/explore/field-values', query_string={'field': 'notes/cell'}).get_json()['values'], [])
+
     def test_native_bound_datetime_header_has_stable_identity_witness(self):
         import datetime
         import uuid

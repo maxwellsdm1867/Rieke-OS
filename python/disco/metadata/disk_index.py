@@ -73,6 +73,8 @@ def _freeze(value):
 
 def _raw_definition(field):
     key = field['id']
+    if key in tree.NOTE_FIELDS:
+        return dict(id=key, label=tree.NOTE_FIELDS[key], category='Recorded notes', path=key)
     if key in tree.BASE_FIELDS:
         label, category, path = tree.BASE_FIELDS[key]
         return dict(id=key, label=label, category=category, path=path)
@@ -386,13 +388,18 @@ class DiskMetadataIndex:
             scoped = ' JOIN scope s ON s.epoch_id=ev.epoch_id' if ids is not None else ''
             # Both the field dictionary and its reverse epoch associations have
             # covering indexes. A single eligible witness suffices for a choice.
-            rows = db.execute('''SELECT v.value_json FROM field_values v WHERE v.field_no=?
-                AND substr(v.value_json,1,1) NOT IN ('[','{','n')
-                AND length(CAST(v.value_json AS BLOB)) <= 4096
+            note_field = field in tree.NOTE_FIELDS
+            # Notes store the owner's ordered list. Expose individual strings
+            # from that dictionary, retaining the same eligible-epoch witness.
+            selected = 'json_quote(note.value)' if note_field else 'v.value_json'
+            elements = ', json_each(v.value_json) note' if note_field else ''
+            scalar = "note.type='text'" if note_field else "substr(v.value_json,1,1) NOT IN ('[','{','n')"
+            rows = db.execute('SELECT DISTINCT ' + selected + ' FROM field_values v' + elements + ''' WHERE v.field_no=?
+                AND ''' + scalar + ' AND length(CAST(' + selected + ''' AS BLOB)) <= 4096
                 AND EXISTS (SELECT 1 FROM epoch_values ev JOIN epochs e ON e.epoch_id=ev.epoch_id
                   JOIN eligible_sources a ON a.sha=e.source_sha''' + scoped + '''
                   WHERE ev.field_no=v.field_no AND ev.value_id=v.value_id)
-                ORDER BY v.value_json''', number)
+                ORDER BY 1''', number)
             yield (json.loads(raw) for raw, in rows)
 
     def h5_attribute_coverage(self):

@@ -626,3 +626,12 @@ and wire bytes remain required. Only the native module's fixed numeric metric
 allowlist is emitted. See the [native diagnostic contract](../../../docs/architecture/trace-worker-execution.md#opt-in-native-read-diagnostics)
 for cleanup, thread/GC attribution and timing limits. The timed/untimed route
 example in `python/tests/test_trace_views.py` compares the complete wire bytes.
+
+### Frozen recorded-note value menus
+
+Candidate `GET /field-values` is a read guarded by the same candidate revision,
+actor, optional selected-membership token, filter context and closing binding
+checks as other frozen reads. It accepts only `notes/<level>` fields, a bounded
+literal choice search and limit. Choices come from retained matching epoch owners,
+including retained sources excluded from new discovery. It does not run or edit
+the saved candidate predicate, alter decisions, or authorize export/merge.

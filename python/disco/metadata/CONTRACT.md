@@ -348,3 +348,24 @@ results retain mutation isolation, unknown UUID refusal and closed/changed-reade
 errors. The legacy `many` interface and full detail contents remain available.
 Changing this reader changes the native generation recipe, so existing disposable
 native/typed indexes may rebuild once; recordings and authored state are unchanged.
+
+## Recorded note choices
+
+`notes/experiment`, `notes/animal`, `notes/preparation`, `notes/cell`,
+`notes/group`, `notes/block` and `notes/epoch` expose ordered arrays of exact
+recorded note texts. Only levels with notes on registered epochs are discovered.
+The source projection keeps UUID ownership and cell ancestry separately from
+scientific detail DTOs, so timestamped originals and fingerprints remain unchanged.
+A new, breaking projection witness rebuilds older disposable source projections.
+
+The value menu reads individual strings from one field dictionary with eligible
+epoch witnesses, deduplicates exact values, and uses the existing 4 KiB encoded
+literal limit. Longer notes remain retained but are outside this bounded picker.
+`contains` means exact array membership, including whitespace/case/empty text;
+it never means a substring of a note. No note mutation is introduced.
+
+Frozen Workbench `/field-values` admits only these note fields and retains its
+candidate, selected-membership and binding fences. Retained source exclusions do
+not erase frozen membership; offered values derive only from that frozen cohort.
+Live discovery retains active-source eligibility. Tests: `test_recorded_notes`,
+`test_workspace_explore_queries`, and `test_workspace_workbench`.

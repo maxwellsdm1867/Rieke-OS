@@ -2216,6 +2216,21 @@ def register_workbench_routes(app, service, history, suggestions, state, revisio
             value = manager.frozen_service(context).tree_fields(protocol, filters, splits=request.args.get('splits'))
             return jsonify(finish(context, copy.deepcopy(value)))
 
+    @app.get(candidate + '/field-values')
+    def workbench_note_values(protocol, revision):
+        from disco.metadata.explore_queries import field_value_options
+        filters = query_filters({'candidate_scope_revision', 'field', 'q', 'limit'})
+        field = request.args.get('field')
+        try:
+            limit = int(request.args.get('limit', '30'))
+        except ValueError:
+            raise ValueError('Choose a whole-number note limit') from None
+        with guarded(protocol, revision, filters) as owner:
+            context = checked(protocol, revision, owner, request.args.get('candidate_scope_revision'), filters)
+            value = field_value_options(manager.frozen_service(context), field, protocol, filters,
+                                       request.args.get('q', ''), limit, retained_scope=True)
+            return jsonify(finish(context, value))
+
     @app.post(candidate + '/tree/page')
     def workbench_tree_page(protocol, revision):
         value = body({'candidate_scope_revision'}, {'filters', 'splits', 'path', 'offset', 'limit', 'revision', 'anchor_uuid',

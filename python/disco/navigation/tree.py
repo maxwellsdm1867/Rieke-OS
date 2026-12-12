@@ -52,6 +52,21 @@ BASE_FIELDS = {
     'protocol': ('Acquisition protocol', 'Recording', 'protocol_name'),
 }
 
+NOTE_FIELDS = {f'notes/{level}': f'{label} notes' for level, label in (
+    ('experiment', 'Experiment'), ('animal', 'Animal'), ('preparation', 'Prep'),
+    ('cell', 'Cell'), ('group', 'Epoch group'), ('block', 'Epoch block'), ('epoch', 'Epoch'))}
+
+
+def recorded_note_values(row, source):
+    notes = source.get('recorded_notes', {})
+    if not notes:
+        return {}
+    owners = {'experiment': source.get('experiment_uuid'),
+              **notes.get('cell_ancestors', {}).get(row.get('cell_uuid'), {}),
+              **{level: row.get(f'{level}_uuid') for level in ('cell', 'group', 'block', 'epoch')}}
+    return {key: texts for key in NOTE_FIELDS
+            if (texts := notes.get(key.split('/')[1], {}).get(owners.get(key.split('/')[1])))}
+
 
 def humanize(value):
     words = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', value).replace('_', ' ').split()
@@ -254,6 +269,8 @@ def catalog(rows, details, known_fields=None, *, sources=(), include_h5=True):
     # separate from epoch details: adding discovery fields must not invalidate
     # existing scientific fingerprints or curation decisions.
     experiments = {source['source_sha256']: source.get('metadata', {}) for source in sources}
+    note_sources = {source['source_sha256']: source for source in sources
+                    if source.get('recorded_notes')}
     # Recorded paths repeat across epochs. Resolve labels/escaped IDs once per
     # build; the first observed value still replaces any known-field template.
     path_ids = {}
@@ -291,6 +308,12 @@ def catalog(rows, details, known_fields=None, *, sources=(), include_h5=True):
                     definitions[key] = {'id': key, 'label': label,
                                         'category': category, 'path': '.'.join(path)}
                 current[key] = value
+        source = note_sources.get(row.get('source_sha256'), {})
+        for key, texts in recorded_note_values(row, source).items():
+            # An array's contains predicate matches one exact text, never
+            # a substring or the timestamped note record's JSON encoding.
+            definitions[key] = dict(id=key, label=NOTE_FIELDS[key], category='Recorded notes', path=key)
+            current[key] = texts
         values[identity] = current
     if include_h5:
         for source in sources:

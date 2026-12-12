@@ -585,4 +585,23 @@ COMPATIBILITY_RECEIPTS = {'version': 1,
                            'python/tests/test_workspace_eligible_retention.py',
                            'python/tests/test_workspace_projection_contract.py',
                            'python/tests/test_workspace_refresh_cache.py',
-                           'python/disco/navigation/CONTRACT.md')})}
+                           'python/disco/navigation/CONTRACT.md')},
+             {'id': 'recorded-note-values-2026-12-01',
+              'decision': 'breaking',
+              'reviewed_build': ('bad39ada477961753507359f07d09fe767169841dcb22af0dd61df91567a972f',
+                                 'a49da9dbddefd6fb8d617e13e4956bcf07a9110c8bbf8f9d82207f3281942ae9',
+                                 '8cb62575cf0fc6198a7e2d4d51e20d7ff14ad6172200bc917d13b3b2b9a372cd',
+                                 '81aee30da5ace0715fddb2fe686395c43ec4b8e72bbd2d302bf9f9ccb87637bb',
+                                 '04faa42a70bbd6f63044df7b1e67640b4a0f49b919b8f8c86294557f5a2ba024'),
+              'legacy_owners': None,
+              'legacy_contract': None,
+              'rationale': 'Source projections now retain owner-bound recorded note text and '
+                           'cell-to-animal/preparation ancestry for exact note-value predicates. Older cached '
+                           'source summaries omit this discovery projection and must rebuild. Original '
+                           'timestamped metadata, epoch detail DTOs and scientific fingerprints are unchanged. '
+                           'Note-free source summaries retain an empty projection. Independently reviewed for '
+                           'ownership, native/typed matching and frozen scopes.',
+              'evidence': ('python/disco/metadata/tests/test_recorded_notes.py',
+                           'python/tests/test_workspace_explore_queries.py',
+                           'python/tests/test_workspace_workbench.py',
+                           'docs/dev/recorded-notes-2026-12-01/REPORT.md')})}

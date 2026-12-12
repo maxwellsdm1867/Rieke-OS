@@ -5,9 +5,17 @@ import {createPortal} from 'react-dom';
 import {ChevronDown,Pin} from 'lucide-react';
 import {humanize,useResource} from '../../api.js';
 import {predicateValueSuggestions} from '../predicateValueSuggestions.js';
+import {isRecordedNoteField} from './predicateEditor.js';
 
 function recordedPath(field,scope,query){
   const params=new URLSearchParams({field,limit:'30'});
+  if(scope.frozen){
+    params.set('candidate_scope_revision',scope.frozen.candidate_scope_revision);
+    if(scope.frozen.selection_token)params.set('selection_token',scope.frozen.selection_token);
+    for(const [key,value] of Object.entries(scope.filters||{}))params.set(key,value);
+    if(query)params.set('q',query);
+    return scope.frozen.root+'/field-values?'+params;
+  }
   if(scope.protocol)params.set('protocol_uuid',scope.protocol);
   if(scope.filters&&Object.keys(scope.filters).length)params.set('filters',JSON.stringify(scope.filters));
   if(query)params.set('q',query);
@@ -33,7 +41,8 @@ function applyRecordedChoice(node,choice){
 
 export default function PredicateValueInput({node,choices,pinnedProtocols,onChange,disabled,recorded=null}){
   const retainedActive=useRetainedView()?.active!==false;
-  const [open,setOpen]=useState(false),[active,setActive]=useState(0),[position,setPosition]=useState(null);
+  const note=isRecordedNoteField(node.field);
+  const [open,setOpen]=useState(!!recorded&&note&&!node.valueText),[active,setActive]=useState(0),[position,setPosition]=useState(null);
   const [query,setQuery]=useState(''),[selectionError,setSelectionError]=useState('');
   const input=useRef(null),searchInput=useRef(null),wrap=useRef(null),popup=useRef(null),list=useRef(null),id=useId();
   const protocol=node.field==='protocol',alternatives=['in','not_in'].includes(node.operator);
@@ -42,7 +51,8 @@ export default function PredicateValueInput({node,choices,pinnedProtocols,onChan
   const vocabulary=useResource(path,recorded?.revision||0,120);
   const data=vocabulary.data;
   const stale=recorded&&data&&(data.field!==node.field||!data.generation||
-    ['metadata','typed','source','publication'].some(key=>data.generation[key]!==recorded.generation?.[key]));
+    ['metadata','typed','source','publication'].some(key=>data.generation[key]!==recorded.generation?.[key])||
+    recorded.frozen&&['candidate_scope_revision','expected_binding_version'].some(key=>data[key]!==recorded.frozen[key]));
   const tagChoices=(data?.tags||[]).map(item=>({type:'string',value:item.tag}));
   const suggestions=recorded?(stale||vocabulary.loading||vocabulary.error?[]:data?.values||[]):
     predicateValueSuggestions(sharedTag?[...tagChoices,...choices]:choices,node.valueText,pinnedProtocols,protocol);
@@ -59,7 +69,7 @@ export default function PredicateValueInput({node,choices,pinnedProtocols,onChan
   useEffect(()=>{if(searchVisible)searchInput.current?.focus();},[searchVisible]);
   useSemanticReset(selected,()=>{if(!retainedActive)return;const option=list.current?.children[selected];if(!option)return;const top=option.offsetTop,bottom=top+option.offsetHeight;if(top<list.current.scrollTop)list.current.scrollTop=top;else if(bottom>list.current.scrollTop+list.current.clientHeight)list.current.scrollTop=bottom-list.current.clientHeight;});
   function choose(choice){
-    try{onChange(recorded?applyRecordedChoice(node,choice):{...node,valueText:choice.value});}
+    try{onChange({... (recorded?applyRecordedChoice(node,choice):{...node,valueText:choice.value}),...(note?{recordedValueSelected:true}:{})});}
     catch{setSelectionError('Use a valid JSON list with at most 100 alternatives.');return;}
     setSelectionError('');setActive(0);
     input.current?.focus();setOpen(false);
@@ -71,10 +81,10 @@ export default function PredicateValueInput({node,choices,pinnedProtocols,onChan
   }
   function blur(event){if(!wrap.current?.contains(event.relatedTarget)&&!popup.current?.contains(event.relatedTarget))setOpen(false);}
   return <div className="pb-value-control pb-autocomplete" ref={wrap}>
-    <input ref={input} role="combobox" aria-label="Condition value" aria-autocomplete="list" aria-expanded={open} aria-controls={open?id:undefined} aria-activedescendant={open&&suggestions[selected]?`${id}-${selected}`:undefined} disabled={disabled} value={node.valueText} title={node.valueText} placeholder={alternatives?'[25, 100]':protocol?'e.g. VariableMeanNoise':sharedTag?'Search tags…':'Enter value'} onFocus={()=>{setOpen(!recorded);setActive(0);}} onBlur={blur} onChange={event=>{onChange({...node,valueText:event.target.value});setActive(0);if(!recorded)setOpen(true);}} onKeyDown={keys}/>
+    <input ref={input} role="combobox" aria-label="Condition value" aria-autocomplete="list" aria-expanded={open} aria-controls={open?id:undefined} aria-activedescendant={open&&suggestions[selected]?`${id}-${selected}`:undefined} disabled={disabled} readOnly={note} value={node.valueText} title={node.valueText} placeholder={note?'Choose a recorded note':alternatives?'[25, 100]':protocol?'e.g. VariableMeanNoise':sharedTag?'Search tags…':'Enter value'} onFocus={()=>{if(!note)setOpen(!recorded);setActive(0);}} onClick={()=>{if(note)setOpen(true);}} onBlur={blur} onChange={event=>{if(note)return;onChange({...node,valueText:event.target.value});setActive(0);if(!recorded)setOpen(true);}} onKeyDown={keys}/>
     <button type="button" disabled={disabled} className="pb-value-toggle" aria-label="Show value suggestions" aria-expanded={open} onMouseDown={event=>event.preventDefault()} onClick={()=>{const next=!open;input.current?.focus();setQuery('');setSelectionError('');setOpen(next);}}><ChevronDown size={13}/></button>
     {open&&position&&retainedActive&&createPortal(<div ref={popup} className="pb-value-popup" style={position} onMouseDown={event=>{if(event.target.tagName!=='INPUT')event.preventDefault();}}>
-      <div className="pb-value-popup-title">{protocol?'Protocol ID suggestions':sharedTag?'Saved tags':'Recorded values'}<small>{recorded?'↑ ↓ choose · Enter to select':'↑ ↓ choose · Tab complete'}</small></div>
+      <div className="pb-value-popup-title">{note?'Recorded notes':protocol?'Protocol ID suggestions':sharedTag?'Saved tags':'Recorded values'}<small>{recorded?'↑ ↓ choose · Enter to select':'↑ ↓ choose · Tab complete'}</small></div>
       {recorded&&<input type="search" ref={searchInput} role="combobox" aria-label="Find a recorded value" aria-expanded="true" aria-autocomplete="list" aria-controls={id} aria-activedescendant={suggestions[selected]?`${id}-${selected}`:undefined} placeholder="Find a recorded value" value={query} maxLength={120} onBlur={blur} onKeyDown={keys} onChange={event=>{setQuery(event.target.value);setActive(0);}}/>}
       <div ref={list} role="listbox" id={id} aria-label="Matching value suggestions" className="pb-value-options">{suggestions.map((choice,index)=>{
         const value=recorded?(choice.type==='string'?JSON.parse(choice.value_json):choice.value_json):choice.value;
