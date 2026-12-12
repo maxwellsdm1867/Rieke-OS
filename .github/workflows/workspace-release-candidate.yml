@@ -52,7 +52,15 @@ jobs:
           PYTHONPATH: python
           RIEKE_TEST_NATIVE_TRANSFER: '1'
       - name: Prepare isolated source checker
-        run: npm ci --prefix tools/epoch-types --ignore-scripts
+        run: |
+          # A reviewed tag may predate the checker. A partial checker must fail.
+          driver=workspace-app/src/epoch-browser/epochBrowserTypes.test.js
+          if [[ -e "$driver" || -e tools/epoch-types/package.json || -e tools/epoch-types/package-lock.json ]]; then
+            test -f "$driver"
+            test -f tools/epoch-types/package.json
+            test -f tools/epoch-types/package-lock.json
+            npm ci --prefix tools/epoch-types --ignore-scripts
+          fi
       - run: npm test && npm run build
         working-directory: workspace-app
       - name: Install pinned benchmark Python dependencies

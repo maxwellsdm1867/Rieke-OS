@@ -117,7 +117,7 @@ class VerificationTests(unittest.TestCase):
             path = f'.github/workflows/{workflow}.yml'
             self.assertIn(path, verify.INPUTS)
             steps = yaml.load((ROOT / path).read_text(), Loader=yaml.BaseLoader)['jobs'][job]['steps']
-            setup, = [step for step in steps if step.get('run', '').endswith(compiler)]
+            setup, = [step for step in steps if compiler in step.get('run', '')]
             self.assertNotIn('if', setup)
             consumers = [step for step in steps if 'npm --prefix workspace-app test' in step.get('run', '')
                          or step.get('working-directory') == 'workspace-app' and 'npm test' in step.get('run', '')
@@ -125,13 +125,39 @@ class VerificationTests(unittest.TestCase):
             self.assertEqual(len(consumers), 2 if workflow == 'workspace-ci' else 1)
             for step in consumers:
                 self.assertLess(steps.index(setup), steps.index(step))
-            if workflow == 'verify':
+            if workflow in ('desktop-candidate', 'workspace-release-candidate'):
+                self.assertNotIn('if', consumers[0])
+                self.assertNotIn('working-directory', setup)
+                self.check_tagged_compiler_setup(workflow, setup['run'])
+            elif workflow == 'verify':
                 self.assertEqual(setup['working-directory'], consumers[0]['working-directory'])
+                self.assertTrue(setup['run'].endswith(compiler))
             else:
                 self.assertNotIn('working-directory', setup)
+                self.assertEqual(setup['run'], compiler)
         for package in ('workspace-app', 'desktop'):
             lock = json.loads((ROOT / package / 'package-lock.json').read_text())['packages']
             self.assertNotIn('typescript', lock[''].get('devDependencies', {}))
+
+    def check_tagged_compiler_setup(self, workflow, script):
+        # Execute the actual workflow shell on all eight marker combinations.
+        # The empty case models old tags. Only complete modern tags may run npm.
+        markers = ('workspace-app/src/epoch-browser/epochBrowserTypes.test.js',
+                   'tools/epoch-types/package.json', 'tools/epoch-types/package-lock.json')
+        for mask in range(8):
+            with self.subTest(workflow=workflow, mask=mask):
+                checkout = self.temp / f'{workflow} tag {mask}'
+                checkout.mkdir()
+                for index, marker in enumerate(markers):
+                    if mask & (1 << index):
+                        path = checkout / marker
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.touch()
+                result = subprocess.run(['bash', '-ec', 'npm() { echo "npm $*"; }\n' + script],
+                                        cwd=checkout, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, mask in (0, 7), result.stderr)
+                self.assertEqual(result.stdout.strip(),
+                                 'npm ci --prefix tools/epoch-types --ignore-scripts' if mask == 7 else '')
 
     def test_documentation_plan_keeps_all_three_existing_selectors_visible(self):
         value = self.cli('plan', '--base', self.base)
