@@ -49,3 +49,83 @@ test('instrumentation disconnect does not imply app exit or change its result',a
   const f=fixture();await f.transport.connect(50);const app=new f.OwnedApplication({});app.nodeTransport=f.transport;app.exit={code:7,signal:null};
   const result=await app.disconnect();assert.equal(result.application_exit_not_implied,true);assert.equal(app.exit.code,7);
 });
+
+function startupFixture({budget=45000,spawnElapsed=0,anchorElapsed=0,announce=true,anchorError=null}={}) {
+  const {EventEmitter}=require('node:events'),calls={spawn:0,anchor:[],listeners:0,budgets:[],signals:0};let now=0,app;
+  const child=new EventEmitter();Object.assign(child,{pid:123,stdout:new EventEmitter(),stderr:new EventEmitter(),kill:()=>{calls.signals++;}});
+  const owner={rootCreated:456,start:async(pid,options)=>{
+    calls.anchor.push({pid,timeout:options?.timeout});now+=anchorElapsed;if(anchorError)throw anchorError;
+    if(announce)app.endpoints={node:{host:'127.0.0.1',port:1111},renderer:{host:'127.0.0.1',port:2222}};
+  },verifyDebugListeners:async()=>{calls.listeners++;throw Error('stop after verified startup budget');}};
+  const filename=path.resolve(__dirname,'../e2e/organization-owned-launcher.cjs'),realRequire=createRequire(filename),moduleObject={exports:{}};
+  new vm.Script(fs.readFileSync(filename,'utf8'),{filename}).runInNewContext({
+    require:name=>name==='node:child_process'?{spawn:()=>{calls.spawn++;now+=spawnElapsed;return child;}}:realRequire(name),
+    module:moduleObject,process,Buffer,URL,Date:{now:()=>now},
+    setTimeout:(fn,ms)=>{queueMicrotask(()=>{now+=ms;fn();});return 1;},clearTimeout:()=>{}});
+  app=new moduleObject.exports.OwnedApplication({bundle:'/owned/Disco.app',userData:'/owned/profile',env:{},owner,
+    budget:cap=>{calls.budgets.push(cap);return budget;}});
+  return {app,calls,now:()=>now};
+}
+test('startup propagates the remaining outer-clipped budget to its process anchor',async()=>{
+  const f=startupFixture({budget:32000,spawnElapsed:75,anchorElapsed:11000});
+  await assert.rejects(f.app.start(),/stop after verified startup budget/);
+  assert.deepEqual(f.calls.anchor,[{pid:123,timeout:31925}]);assert.deepEqual(f.calls.budgets,[45000]);
+  assert.equal(f.calls.spawn,1);assert.equal(f.calls.listeners,1);assert.equal(f.app.rootCreated,456);
+});
+for(const budget of [45000,1250])test(`anchor and announcements share the same ${budget}ms startup deadline`,async()=>{
+  const f=startupFixture({budget,anchorElapsed:budget-25,announce:false});
+  await assert.rejects(f.app.start(),/Both owned debug listeners unavailable/);
+  assert.equal(f.now(),budget);assert.equal(f.calls.anchor[0].timeout,budget);assert.equal(f.calls.listeners,0);assert.equal(f.calls.signals,0);
+});
+test('late anchor completion cannot pass an expired startup budget with ready announcements',async()=>{
+  const f=startupFixture({budget:1250,anchorElapsed:1251});
+  await assert.rejects(f.app.start(),/Owned startup deadline reached after process proof/);
+  assert.equal(f.calls.listeners,0);assert.equal(f.calls.spawn,1);
+});
+test('a failed anchor stops attach without retrying or signalling the application',async()=>{
+  const f=startupFixture({anchorError:Error('ownership proof refused')});
+  await assert.rejects(f.app.start(),/ownership proof refused/);
+  await assert.rejects(f.app.start(),/No relaunch within an owned adapter/);
+  assert.equal(f.calls.spawn,1);assert.equal(f.calls.anchor.length,1);assert.equal(f.calls.listeners,0);assert.equal(f.calls.signals,0);
+});
+test('invalid outer startup budgets fail before application spawn',async()=>{
+  for(const budget of [0,-1,45001,NaN,Infinity,'45000']) {
+    const f=startupFixture({budget});await assert.rejects(f.app.start(),/Bounded owned startup budget required/);
+    assert.equal(f.calls.spawn,0);assert.equal(f.calls.anchor.length,0);
+  }
+});
+
+function anchorFixture() {
+  const {EventEmitter}=require('node:events'),calls={spawns:[],timers:[],intervals:0,signals:0};
+  const child=new EventEmitter();Object.assign(child,{stdout:new EventEmitter(),stderr:new EventEmitter(),stdin:new EventEmitter(),kill:()=>{calls.signals++;}});
+  child.stdin.end=()=>{};
+  const filename=path.resolve(__dirname,'../e2e/organization-ownership.cjs'),realRequire=createRequire(filename),moduleObject={exports:{}};
+  new vm.Script(fs.readFileSync(filename,'utf8'),{filename}).runInNewContext({
+    require:name=>name==='node:child_process'?{spawn:(file,args,options)=>{calls.spawns.push({file,args,options});return child;}}:realRequire(name),
+    module:moduleObject,process,Buffer,URL,setTimeout:(fn,ms)=>{calls.timers.push({fn,ms});return calls.timers.length;},clearTimeout:()=>{},
+    setInterval:()=>{calls.intervals++;return {unref(){}};},clearInterval:()=>{}});
+  const env={HOME:'/owned/home'},owner=new moduleObject.exports.OwnedProcesses({python:'/owned/python',bundle:'/owned/Disco.app',home:'/owned/home',preferences:'/owned/preferences',env});
+  return {owner,child,calls,env,complete:()=>{child.stdout.emit('data',Buffer.from(JSON.stringify({pid:123,created:456})));child.emit('close',0);}};
+}
+test('the anchor helper uses its explicit budget and retains exact command ownership inputs',async()=>{
+  const f=anchorFixture(),pending=f.owner.start(123,{timeout:32000});
+  assert.equal(f.calls.spawns.length,1);assert.deepEqual(f.calls.timers.map(row=>row.ms),[32000]);
+  const command=f.calls.spawns[0];assert.equal(command.file,'/owned/python');
+  assert.deepEqual(Array.from(command.args.slice(0,3)),['-I','-B','-c']);
+  assert.deepEqual(Array.from(command.args.slice(4)),['123',String(process.pid),'/owned/Disco.app/Contents/MacOS/Disco']);
+  assert.equal(command.options.env,f.env);assert.equal(f.calls.intervals,0);
+  f.complete();await pending;assert.equal(f.owner.rootPid,123);assert.equal(f.owner.rootCreated,456);assert.equal(f.calls.intervals,1);
+});
+test('invalid or absent anchor budgets fail before the helper can spawn',async()=>{
+  for(const timeout of [undefined,0,-1,45001,NaN,Infinity,'45000']) {
+    const f=anchorFixture();await assert.rejects(f.owner.start(123,{timeout}),/Bounded process anchor timeout required/);
+    assert.equal(f.calls.spawns.length,0);assert.equal(f.calls.intervals,0);
+  }
+});
+test('helper expiry never accepts late anchor output or starts observation',async()=>{
+  const f=anchorFixture(),pending=f.owner.start(123,{timeout:1250});
+  f.calls.timers[0].fn();await assert.rejects(pending,/Owned helper deadline; process not signalled/);
+  f.complete();await Promise.resolve();
+  assert.equal(f.owner.rootPid,0);assert.equal(f.owner.rootCreated,0);assert.equal(f.calls.intervals,0);
+  assert.equal(f.calls.spawns.length,1);assert.equal(f.calls.signals,0);
+});

@@ -194,6 +194,9 @@ class OwnedApplication {
   }
   async start() {
     assert.equal(this.child,null,'No relaunch within an owned adapter');
+    const startupTimeout=this.budget(45000);
+    assert.ok(Number.isFinite(startupTimeout)&&startupTimeout>0&&startupTimeout<=45000,'Bounded owned startup budget required');
+    const end=Date.now()+startupTimeout;
     const admission=this.preparedRuntime?preparedRuntimeArguments(this.preparedRuntime,{bundle:this.bundle,userData:this.userData,generation:this.generation}):[`--user-data-dir=${this.userData}`];
     this.child=spawn(path.join(this.bundle,'Contents/MacOS/Disco'),[
       '--inspect=127.0.0.1:0','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',...admission],
@@ -202,8 +205,8 @@ class OwnedApplication {
     this.child.once('exit',(code,signal)=>{this.exit={code,signal:signal||null};});
     for(const stream of ['stdout','stderr'])this.child[stream].on('data',chunk=>this.readChunk(stream,chunk));
     assert.ok(Number.isInteger(this.child.pid),'Owned process PID unavailable');
-    await this.owner.start(this.child.pid);this.rootCreated=this.owner.rootCreated;
-    const end=Date.now()+this.budget(45000);
+    await this.owner.start(this.child.pid,{timeout:end-Date.now()});this.rootCreated=this.owner.rootCreated;
+    assert.ok(Date.now()<end,'Owned startup deadline reached after process proof');
     while(!this.endpoints.node||!this.endpoints.renderer) {
       this.assertHealthy();assert.ok(!this.exit,'Owned process exited before attach');
       assert.ok(Date.now()<end,'Both owned debug listeners unavailable; normal recovery required');await delay(25);

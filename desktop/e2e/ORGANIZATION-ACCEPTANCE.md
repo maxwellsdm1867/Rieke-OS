@@ -166,7 +166,11 @@ profile and single admission argument; it directly spawns that physical generati
 with the existing debug arguments. It never calls LaunchServices or Playwright
 Electron.launch, fabricates an admission ticket, or launches the front door.
 Production entry consumes the admission, and the harness checks its PID/creation
-time, selected profile and generation against the owned session. Ordinary Quit
+time, selected profile and generation against the owned session. The initial
+process anchor and debugger announcements share one startup budget of at most
+45 seconds, clipped to the remaining workflow deadline. The anchor receives that
+explicit remaining budget; other helper deadlines stay unchanged. Expiry still
+fails without retrying or signalling the process. Ordinary Quit
 must retire that same admission. The front-door copy, selected generation and
 original candidate all remain inventory-checked. Version 1 retains its original
 flat-bundle launch path. Allowlisted environment provides only OS

@@ -327,8 +327,9 @@ class OwnedProcesses {
       this.verifiedExternalSockets.add(filename);this.sockets.add(filename);
     }
   }
-  async start(pid) {
-    const {stdout}=await run(this.python,['-I','-B','-c',ANCHOR,String(pid),String(process.pid),path.join(this.bundle,'Contents/MacOS/Disco')],{env:this.env});
+  async start(pid,{timeout}={}) {
+    assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=45000,'Bounded process anchor timeout required');
+    const {stdout}=await run(this.python,['-I','-B','-c',ANCHOR,String(pid),String(process.pid),path.join(this.bundle,'Contents/MacOS/Disco')],{env:this.env,timeout});
     const anchor=JSON.parse(stdout);this.rootPid=anchor.pid;this.rootCreated=anchor.created;
     this.timer = setInterval(() => {
       if(this.pending)return; // Skip overlapping samples; never queue behind probes.
