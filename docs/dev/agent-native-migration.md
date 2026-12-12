@@ -38,12 +38,13 @@ successful evidence and clean disposable artifacts after orderly shutdown.
 | ID | Work and acceptance | Dependencies | State |
 |---|---|---|---|
 | 00 | Reconcile released source with main in a draft; compare exact application blobs and preserve later docs. | none | draft [#139](https://github.com/maxwellsdm1867/Rieke-OS/pull/139); source and performance passed; native import interruption remains unresolved |
-| 01 | Inventory existing donor-free fixture/oracles and reproduce the production-runtime baseline twice; exact membership, metadata, traces, exports and recovery. | release source | donor-free fixture/parser/oracle reproduced twice; native workflow still blocked by harness corrections; no scientific baseline pass |
-| 02 | Require explicit scientific scenario results; missing fixture/scenario cannot produce passing qualification. | 01 | pending |
+| 01 | Inventory existing donor-free fixture/oracles and reproduce the production-runtime baseline twice; exact membership, metadata, traces, exports and recovery. | release source | donor-free fixture/parser/oracle reproduced twice; native run 5 passed launch but stopped before project data became ready; readiness/Quit corrections under review; no scientific baseline pass |
+| 02a | Validate explicit organization and full-scientific coverage profiles; missing fixture/scenario cannot produce passing qualification. | 03; actual baseline required for positive native claims | implementation in isolated `codex/agent-native-scientific-scenarios`; no native qualification claim |
+| 02b | Exercise mask round-trips, inclusion export, interrupted import and causally active writer deferral before full scientific qualification. | 01,02a | pending; organization baseline alone cannot satisfy these cases |
 | 03 | Thin unified doctor/plan/run/compare command using existing owners, source provenance and fail-closed receipts. | existing policy; baseline before qualified behavior claims | draft [#142](https://github.com/maxwellsdm1867/Rieke-OS/pull/142); independent review and source/performance CI passed; native qualification gaps remain explicit |
 | 04 | CI consumes the same plan and validates independent, current-head evidence; prepare separately reviewed protection changes. | 03 | pending |
 | 05 | Type one live/frozen scope boundary with deliberate invalid-type controls and unchanged wire behavior. | 01,03 | pending |
-| 06 | Ratchet dependencies using existing guard; forbidden imports fail, exceptions stay explicit. | 03 | pending |
+| 06 | Reject new cross-owner cyclic edges through the existing resolver, including composition files; retained exceptions stay explicit and stale exceptions fail. | 03 | draft [#144](https://github.com/maxwellsdm1867/Rieke-OS/pull/144); independent Standards/Spec passed; 114 architecture + 37 verifier checks; hosted CI pending |
 | 07 | Unify duplicate local HTTP admission with identical allowed/refused request behavior. | 01,03 | pending |
 | 08 | Share UUID/source admission policy while preserving separate connection and lease lifetimes. | 01,03 | pending |
 | 09 | Adopt an immutable metadata read snapshot at one boundary; reject mixed generations and mutation. | 01,05,06 | pending |
@@ -76,6 +77,11 @@ successful evidence and clean disposable artifacts after orderly shutdown.
 - [#141](https://github.com/maxwellsdm1867/Rieke-OS/pull/141) runs the existing
   integration verdict for stacked PRs. Source, performance, native startup/quit
   and installation CI passed on its exact head.
+- [#143](https://github.com/maxwellsdm1867/Rieke-OS/pull/143) adds pinned-parser
+  fixture preflight and bounded native import diagnostics. Independent review,
+  18 Node and 12 Python checks passed. Hosted ownership checking caught a dynamic
+  test loader; an ordinary-import correction passed review and the local Python
+  architecture check, with hosted revalidation pending.
 - The native harness corrections are isolated from the released application:
   owned managed-runtime admission, renderer selection, shutdown observation,
   navigation, export download binding, managed-library readback and bounded
@@ -93,9 +99,13 @@ failed native runs and disposable artifacts. The fixed candidate remains
 Mapped candidate checks passed: 1,200 Python, 1,109 frontend and 244 desktop
 checks using isolated preferences. The 63-epoch synthetic fixture has 16,128
 analytic response values and was independently regenerated and parsed twice.
-These are source/fixture results, not a native scientific baseline. Three native
-attempts stopped on harness ownership, renderer or navigation contracts; their
-failure receipts remain retained. Application structural refactors remain gated
+These are source/fixture results, not a native scientific baseline. Five native
+attempts stopped on harness ownership, renderer, navigation, startup budget or
+project-readiness contracts; their failure receipts remain retained. The final
+startup harness passed 390 mapped desktop checks. Run 5 reached the visible
+project while its data was still opening, so native database ownership must wait
+for the existing exact-project data-ready response. Separate readback confirmed
+ordinary shutdown; a Quit-time instrumentation error remains under correction. Application structural refactors remain gated
 on two complete native scientific runs.
 
 The unified verifier at `f1c4250c2d6306b9a1d955a2e970d03ed15b1f74` passed its
