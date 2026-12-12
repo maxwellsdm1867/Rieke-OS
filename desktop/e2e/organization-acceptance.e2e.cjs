@@ -359,21 +359,25 @@ class Acceptance {
   observePage(page) {
     if(this.observedPages.has(page))return;
     this.observedPages.add(page);
+    const requests=new WeakMap();
     page.on('pageerror',error=>this.receipt.failures.push({kind:'pageerror',message:error.message}));
     page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
     page.on('request',request=>{
       const url=new URL(request.url());
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
+      if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
+        requests.set(request,{path:url.pathname,url:request.url(),session_id:this.session,request_id:++this.requestSequence,
+          controller_read:this.controllerReads.has(url.pathname+url.search)});
+      }
     });
     page.on('response',response=>{
-      const url=new URL(response.url());
-      if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
-        const provenance={path:url.pathname,url:response.url(),session_id:this.session,request_id:++this.requestSequence,
-          controller_read:this.controllerReads.has(url.pathname+url.search),status:response.status()};
-        const pending=response.json().then(value=>this.responses.push({...provenance,value}))
-          .catch(error=>this.receipt.failures.push({kind:'observed-response-read',message:error.message}));
-        this.pending.push(pending);
-      }
+      const provenance=requests.get(response.request());
+      // A response can arrive after observation attaches or an action starts.
+      // Only its own captured initiation proves session, origin and freshness.
+      if(!provenance)return;
+      const pending=response.json().then(value=>this.responses.push({...provenance,status:response.status(),value}))
+        .catch(error=>this.receipt.failures.push({kind:'observed-response-read',message:error.message}));
+      this.pending.push(pending);
     });
   }
   async bindRenderer(projectName) {

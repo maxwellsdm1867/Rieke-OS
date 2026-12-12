@@ -432,8 +432,14 @@ expanded-state controls and exact epoch UUIDs, independent of saved split labels
 On reopen, the page containing the first selected oracle UUID owns its Next Epochs
 pager. The harness requires the exact first 60 UUIDs before that click and the
 exact final UUID afterward, with current-session renderer page evidence, matching
-branch path/revision and a fresh request after paging. Already restored final
-pages require the same native membership proof. One shared 30-second page bound
+branch path/revision and a fresh request after paging. The page observer assigns
+request identity, session and controller-read provenance at the actual request
+initiation, then binds the response to that same request object. A request begun
+before the pager action cannot become fresh by responding afterward. Responses
+whose initiation was not observed supply no qualifying evidence, including requests
+already in flight when observation attached. Trace and group evidence use the same
+initiation binding. Already restored final pages require the same native membership
+proof. One shared 30-second page bound
 fails missing, duplicate, disabled, stale, foreign or wrong-offset evidence;
 no other branch is clicked while the requested page is still loading.
 The reopen receipt retains this page identity in addition to existing tag,

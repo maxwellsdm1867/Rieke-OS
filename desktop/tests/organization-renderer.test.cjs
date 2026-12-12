@@ -104,7 +104,9 @@ test('rebinding observes replacement pages exactly once and preserves trace sess
   assert.equal(a.page,replacement);assert.equal(project.listenerCount('response'),1);
   project.emit('pageerror',Error('project error'));replacement.emit('crash');
   replacement.emit('request',{url:()=> 'http://127.0.0.1:1234/api/annotation-profiles',method:()=> 'POST'});
-  replacement.emit('response',{url:()=> 'http://127.0.0.1:1234/api/epochs/owned/trace',status:()=>200,json:async()=>({samples:[1]})});
+  const request={url:()=> 'http://127.0.0.1:1234/api/epochs/owned/trace',method:()=> 'GET'};
+  replacement.emit('request',request);
+  replacement.emit('response',{url:request.url,status:()=>200,request:()=>request,json:async()=>({samples:[1]})});
   await Promise.all(a.pending);
   assert.deepEqual(Array.from(a.receipt.failures,row=>row.kind),['pageerror','renderer-crash','forbidden-profile-create']);
   assert.equal(a.responses.length,1);assert.equal(a.responses[0].session_id,'owned-session');assert.equal(a.responses[0].controller_read,false);
@@ -227,6 +229,40 @@ for(const alreadyVisible of [false,true])test('reopened target page uses exact n
 for(const failure of ['old-session','duplicate-pager','missing-pager','wrong-path','wrong-revision','wrong-page','old-response','wrong-membership'])test('reopened target page refuses '+failure+' native membership evidence',async()=>{
   const f=reopenEpochPageFixture({failure});await assert.rejects(f.a.restoreReopenedEpochPage());
   assert.ok(f.calls.filter(x=>x==='next-page').length<=1);
+});
+
+for(const timing of ['before-click','after-click','unobserved','different-request'])test('reopened paging binds actual observer evidence to '+timing+' initiation',async()=>{
+  const f=reopenEpochPageFixture({failure:'old-response'}),page=observedPage(),a=f.a;
+  a.observePage(page);a.observePage(page); // Rebinding must not duplicate initiation IDs.
+  const url='http://127.0.0.1:1234/api/tree-pages?offset=60';
+  const request={url:()=>url,method:()=> 'GET'},other={url:()=>url,method:()=> 'GET'};
+  if(timing==='before-click'||timing==='different-request')page.emit('request',request);
+  const ready=a.waitForHierarchyReady;let started=false,responded=false;
+  a.waitForHierarchyReady=async(...args)=>{
+    if(timing==='after-click'&&!started&&f.calls.includes('next-page')){started=true;page.emit('request',request);}
+    const tree=await ready(...args),target=a.responses.find(row=>row.value.offset===60);
+    if(target&&!responded){
+      responded=true;page.emit('response',{url:()=>url,status:()=>200,request:()=>timing==='different-request'?other:request,
+        json:async()=>target.value});await Promise.all(a.pending);
+    }
+    return tree;
+  };
+  if(timing==='after-click'){
+    const evidence=await a.restoreReopenedEpochPage();assert.equal(evidence.epoch_uuid,f.ids[60]);
+    assert.equal(evidence.renderer_request_id,3,'The response retains its initiation ID even after a later request');
+  } else await assert.rejects(a.restoreReopenedEpochPage(),/Expected current native epoch page did not become ready/);
+  assert.equal(responded,true);assert.equal(f.calls.filter(value=>value==='next-page').length,1);
+});
+for(const pathname of ['/api/tree-pages','/api/annotations/group-preview','/api/annotations/group','/api/epochs/epoch/trace'])test('observer preserves initiation session and controller provenance for '+pathname,async()=>{
+  const a=acceptance(),page=observedPage(),url='http://127.0.0.1:1234'+pathname+'?owned=1';
+  a.session='request-session';a.controllerReads.add(pathname+'?owned=1');a.observePage(page);
+  const request={url:()=>url,method:()=> 'GET'};page.emit('request',request);
+  assert.equal(a.requestSequence,1);
+  a.session='later-session';a.controllerReads.clear();
+  page.emit('response',{url:()=>url,status:()=>200,request:()=>request,json:async()=>({observed:true})});
+  await Promise.all(a.pending);assert.equal(a.responses.length,1);assert.equal(a.requestSequence,1);
+  const [row]=a.responses;assert.equal(row.request_id,1);assert.equal(row.session_id,'request-session');
+  assert.equal(row.controller_read,true);assert.equal(row.path,pathname);assert.equal(row.status,200);
 });
 
 for(const stage of ['before-page','after-page'])test('reopened epoch page rejects the shared deadline '+stage,async()=>{
