@@ -4,11 +4,17 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import hashlib
+import io
 import json
+import math
+import os
 import re
+import selectors
 import subprocess
 import zipfile
 import tempfile
+import time
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from pathlib import Path
 
 
@@ -30,14 +36,144 @@ def matching_verification_plan(original, verified):
     return normalized == original
 
 
-def api(path):
-    return json.loads(subprocess.check_output(['gh', 'api', path], text=True))
-
-
 SMALL_ARCHIVE_LIMIT = 16 * 1024 * 1024
 DIAGNOSTIC_ARCHIVE_LIMIT = 256 * 1024 * 1024
 MEMBER_LIMIT = 8 * 1024 * 1024
+API_BYTE_LIMIT = 4 * 1024 * 1024
+ERROR_BYTE_LIMIT = 64 * 1024
+API_TIMEOUT = 30
+ARCHIVE_TIMEOUT = 120
+COLLECTION_TIMEOUT = 60
+COLLECTION_PAGE_LIMIT = 10
 _ARTIFACT_CACHE = contextvars.ContextVar('publication_artifact_cache', default=None)
+
+
+def _api_path(path):
+    if not isinstance(path, str) or any(char.isspace() or ord(char) < 32 for char in path):
+        raise ValueError('Expected a repository-relative GitHub API path')
+    parsed = urlsplit(path)
+    if (parsed.scheme or parsed.netloc or parsed.fragment
+            or not re.fullmatch(r'repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[^?]+', parsed.path)
+            or any(part in ('.', '..') for part in unquote(parsed.path).split('/'))):
+        raise ValueError('Expected a repository-relative GitHub API path')
+    return parsed
+
+
+def _gh_get(path, output, *, limit, timeout, label='CI evidence request'):
+    """Bound one GET's wall time and both pipes; never emit credential/error text."""
+    _api_path(path)
+    if (type(limit) is not int or limit <= 0 or type(timeout) not in (int, float)
+            or not math.isfinite(timeout) or timeout <= 0):
+        raise ValueError('CI transport requires positive finite byte and time bounds')
+    deadline = time.monotonic() + timeout
+    process = subprocess.Popen(['gh', 'api', '--hostname', 'github.com', '--method', 'GET', path],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    size, errors, digest = 0, 0, hashlib.sha256()
+    try:
+        with selectors.DefaultSelector() as pending:
+            pending.register(process.stdout, selectors.EVENT_READ, 'stdout')
+            pending.register(process.stderr, selectors.EVENT_READ, 'stderr')
+            while pending.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ValueError(label + ' timed out')
+                for key, _ in pending.select(remaining):
+                    block = os.read(key.fd, 64 * 1024)
+                    if not block:
+                        pending.unregister(key.fileobj)
+                    elif key.data == 'stdout':
+                        size += len(block)
+                        if size > limit:
+                            raise ValueError('CI evidence response exceeds its actual-byte transport bound')
+                        output.write(block)
+                        digest.update(block)
+                    else:
+                        errors += len(block)
+                        if errors > ERROR_BYTE_LIMIT:
+                            raise ValueError('CI evidence error output exceeds its transport bound')
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError(label + ' timed out')
+            try:
+                status = process.wait(timeout=remaining)
+            except subprocess.TimeoutExpired as error:
+                raise ValueError(label + ' timed out') from error
+            if status != 0:
+                raise ValueError(label + ' failed')
+    finally:
+        try:
+            if process.poll() is None:
+                process.kill()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired as error:
+                    raise ValueError('CI evidence transport cleanup unconfirmed') from error
+        finally:
+            process.stdout.close()
+            process.stderr.close()
+    return size, digest.hexdigest()
+
+
+def api(path, *, timeout=None):
+    output = io.BytesIO()
+    _gh_get(path, output, limit=API_BYTE_LIMIT, timeout=API_TIMEOUT if timeout is None else timeout)
+    def unique(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise ValueError('GitHub response contains duplicate JSON fields')
+            value[key] = item
+        return value
+    def nonfinite(_value):
+        raise ValueError('GitHub response contains a nonfinite number')
+    def finite_float(value):
+        number = float(value)
+        if not math.isfinite(number):
+            nonfinite(value)
+        return number
+    try:
+        return json.loads(output.getvalue(), object_pairs_hook=unique,
+                          parse_constant=nonfinite, parse_float=finite_float)
+    except RecursionError as error:
+        raise ValueError('GitHub response nesting exceeds the parser limit') from error
+
+
+def api_pages(path, field):
+    """Read a complete bounded GitHub collection with total_count and stable IDs."""
+    parsed = _api_path(path)
+    query = parse_qsl(parsed.query, keep_blank_values=True)
+    if (any(key in ('page', 'per_page') for key, _ in query)
+            or field not in ('artifacts', 'jobs', 'workflow_runs')):
+        raise ValueError('Collection reader requires an unpaged supported endpoint')
+    deadline = time.monotonic() + COLLECTION_TIMEOUT
+    rows, seen, total = [], set(), None
+    for page in range(1, COLLECTION_PAGE_LIMIT + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError('GitHub collection timed out')
+        suffix = urlencode([*query, ('per_page', 100), ('page', page)])
+        value = api(parsed.path + '?' + suffix, timeout=min(API_TIMEOUT, remaining))
+        count = value.get('total_count') if isinstance(value, dict) else None
+        batch = value.get(field) if isinstance(value, dict) else None
+        if (type(count) is not int or not 0 <= count <= COLLECTION_PAGE_LIMIT * 100
+                or not isinstance(batch, list) or len(batch) > 100):
+            raise ValueError('Malformed or oversized GitHub collection')
+        if total is not None and count != total:
+            raise ValueError('GitHub collection changed during pagination')
+        total = count
+        for row in batch:
+            identity = row.get('id') if isinstance(row, dict) else None
+            if type(identity) is not int or identity <= 0 or identity in seen:
+                raise ValueError('Missing or duplicate GitHub collection identity')
+            seen.add(identity)
+        rows.extend(batch)
+        if len(rows) == total:
+            if time.monotonic() >= deadline:
+                raise ValueError('GitHub collection timed out')
+            return rows
+        if len(rows) > total or len(batch) < 100:
+            raise ValueError('GitHub collection is truncated or inconsistent')
+    raise ValueError('GitHub collection exceeds its page bound')
 
 
 @contextlib.contextmanager
@@ -59,46 +195,51 @@ def _download_archive(repository, row, target, limit):
     if expected is not None and (not isinstance(expected, str) or
             not re.fullmatch(r'sha256:[0-9a-f]{64}', expected)):
         raise ValueError('Malformed CI artifact digest')
-    size, digest = 0, hashlib.sha256()
-    with tempfile.TemporaryFile() as errors, target.open('wb') as output:
-        process = subprocess.Popen(['gh', 'api',
-            f'repos/{repository}/actions/artifacts/{row["id"]}/zip'],
-            stdout=subprocess.PIPE, stderr=errors)
-        try:
-            while True:
-                block = process.stdout.read(1024 * 1024)
-                if not block:
-                    break
-                size += len(block)
-                if size > limit:
-                    raise ValueError('CI proof artifact exceeds its actual-byte transport bound')
-                digest.update(block)
-                output.write(block)
-            if process.wait() != 0:
-                raise ValueError('CI proof artifact download failed')
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            process.stdout.close()
+    with target.open('wb') as output:
+        size, digest = _gh_get(f'repos/{repository}/actions/artifacts/{row["id"]}/zip', output,
+                              limit=limit, timeout=ARCHIVE_TIMEOUT, label='CI proof artifact download')
     if size != declared:
         raise ValueError('CI proof artifact size differs from its declared bytes')
-    if expected is not None and expected != 'sha256:' + digest.hexdigest():
+    if expected is not None and expected != 'sha256:' + digest:
         raise ValueError('CI proof artifact digest differs')
 
 
-def artifact(repository, run, name, filename, *, with_digest=False):
+def _expected_artifact_origin(repository, run, name):
+    if not isinstance(run, dict) or not all(isinstance(run.get(key), dict) for key in ('repository', 'head_repository')):
+        raise ValueError('Exact artifact reading requires complete expected run identity')
+    expected = {'id': run.get('id'), 'repository_id': run['repository'].get('id'),
+                'head_repository_id': run['head_repository'].get('id'), 'head_sha': run.get('head_sha')}
+    if (any(type(expected[key]) is not int or expected[key] <= 0
+            for key in ('id', 'repository_id', 'head_repository_id'))
+            or type(run.get('run_attempt')) is not int or run['run_attempt'] <= 0
+            or not isinstance(expected['head_sha'], str) or not re.fullmatch('[0-9a-f]{40}', expected['head_sha'])
+            or run['repository'].get('full_name') != repository
+            or not isinstance(name, str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,199}', name)
+            or not name.endswith(f'-{run["id"]}-{run["run_attempt"]}')):
+        raise ValueError('Exact artifact reading requires complete expected run identity and attempt name')
+    return expected
+
+
+def _artifact_member(repository, run, name, filename, *, exact):
+    expected = _expected_artifact_origin(repository, run, name) if exact else None
     if _ARTIFACT_CACHE.get() is None:
         with _artifact_scope():
-            return artifact(repository, run, name, filename, with_digest=with_digest)
-    rows = api(f'repos/{repository}/actions/runs/{run["id"]}/artifacts?per_page=100')['artifacts']
-    found = [row for row in rows if row['name'] == name and not row['expired']]
+            return _artifact_member(repository, run, name, filename, exact=exact)
+    endpoint = f'repos/{repository}/actions/runs/{run["id"]}/artifacts'
+    rows = api_pages(endpoint, 'artifacts') if exact else api(endpoint + '?per_page=100')['artifacts']
+    found = [row for row in rows if row.get('name') == name and row.get('expired') is False]
     if len(found) != 1:
         raise ValueError(f'Missing or ambiguous CI artifact: {name}')
+    row = found[0]
+    if exact:
+        origin = row.get('workflow_run')
+        if (not isinstance(origin, dict)
+                or any(type(origin.get(key)) is not type(value) or origin.get(key) != value for key, value in expected.items())
+                or not isinstance(row.get('digest'), str) or not re.fullmatch('sha256:[0-9a-f]{64}', row['digest'])):
+            raise ValueError('CI artifact does not bind the exact expected run, repository, head and digest')
     # Only the exact aggregate diagnostic family receives the larger disk budget.
     diagnostic = name == f'everyday-million-{run["id"]}-{run.get("run_attempt")}'
     limit = DIAGNOSTIC_ARCHIVE_LIMIT if diagnostic else SMALL_ARCHIVE_LIMIT
-    row = found[0]
     folder, cache = _ARTIFACT_CACHE.get()
     key = (repository, row['id'], row.get('size_in_bytes'), row.get('digest'), limit)
     if key not in cache:
@@ -116,8 +257,23 @@ def artifact(repository, run, name, filename, *, with_digest=False):
             raw = stream.read(MEMBER_LIMIT + 1)
         if len(raw) > MEMBER_LIMIT:
             raise ValueError('CI proof member exceeds its actual-byte metadata bound')
-        parsed = json.loads(raw)
-        return (parsed, hashlib.sha256(raw).hexdigest()) if with_digest else parsed
+        return raw, row
+
+
+def artifact_bytes(repository, run, name, filename):
+    """Return exact member bytes and authenticated metadata, without decoding JSON.
+
+    The caller still owns current-PR/attempt selection and strict payload validation.
+    An attempt-suffixed artifact name is not independent proof of its producer job.
+    """
+    return _artifact_member(repository, run, name, filename, exact=True)
+
+
+def artifact(repository, run, name, filename, *, with_digest=False):
+    # Preserve the existing publication/reuse reader's parsed return contract.
+    raw, _ = _artifact_member(repository, run, name, filename, exact=False)
+    parsed = json.loads(raw)
+    return (parsed, hashlib.sha256(raw).hexdigest()) if with_digest else parsed
 
 
 def successful(run, path, source=None):

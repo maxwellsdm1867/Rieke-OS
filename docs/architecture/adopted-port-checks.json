@@ -456,7 +456,9 @@
         ".github/workflows/workspace-ci.yml",
         ".github/workflows/everyday-million.yml",
         "tools/desktop_release_plan.py",
-        "tools/AGENTS.md"
+        "tools/AGENTS.md",
+        "tools/desktop_source_ci.py",
+        "python/tests/test_desktop_source_ci.py"
       ],
       "rules": [
         {
@@ -496,13 +498,38 @@
             "integration_reuse",
             "tools.integration_reuse"
           ]
+        },
+        {
+          "language": "python",
+          "file": "tools/desktop_source_ci.py",
+          "allow": [
+            "__future__",
+            "contextlib",
+            "contextvars",
+            "hashlib",
+            "io",
+            "json",
+            "math",
+            "os",
+            "pathlib",
+            "re",
+            "selectors",
+            "subprocess",
+            "tempfile",
+            "time",
+            "urllib.parse",
+            "zipfile",
+            "tools.benchmark_prepared_geometry",
+            "benchmark_prepared_geometry"
+          ]
         }
       ],
       "tests": {
         "python": [
           "python/tests/test_verify.py",
           "python/tests/test_integration_scope.py",
-          "python/tests/test_integration_reuse.py"
+          "python/tests/test_integration_reuse.py",
+          "python/tests/test_desktop_source_ci.py"
         ],
         "javascript": []
       }
