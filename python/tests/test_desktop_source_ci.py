@@ -663,6 +663,38 @@ class ExactArtifactBytesTests(unittest.TestCase):
                 gate.artifact_bytes(REPO, run, name, 'plan.json')
             api.assert_not_called()
 
+    def test_malformed_rival_cannot_disappear_from_either_reader(self):
+        for field in ('name', 'expired'):
+            rival = {**self.row, 'id': 101}
+            del rival[field]
+            first = [self.row] + [dict(id=i, name='other', expired=False) for i in range(1, 101) if i != 17]
+            for reader, pages in (
+                    (gate.artifact, [{'artifacts': [self.row, rival]}]),
+                    (gate.artifact_bytes, [{'total_count': 101, 'artifacts': first},
+                                           {'total_count': 101, 'artifacts': [rival]}])):
+                with self.subTest(field=field, reader=reader.__name__), patch.object(
+                        gate, 'api', side_effect=pages), patch.object(gate, '_gh_get') as download:
+                    with self.assertRaisesRegex(ValueError, 'Malformed CI artifact'):
+                        reader(REPO, self.run, self.name, 'plan.json')
+                    download.assert_not_called()
+
+    def test_cache_hit_cannot_hide_invalid_size_type(self):
+        pages = [{'total_count': 1, 'artifacts': [{**self.row, 'size_in_bytes': size}]}
+                 for size in (len(self.archive), float(len(self.archive)))]
+        with github_cli(self.archive), gate._artifact_scope(), patch.object(gate, 'api', side_effect=pages):
+            gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+            with self.assertRaisesRegex(ValueError, 'valid size'):
+                gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+
+    def test_exact_member_rejects_zip_name_truncated_by_zipfile(self):
+        archive = ArtifactProofTests().archive([('plan.json-other', self.raw)])
+        archive = archive.replace(b'plan.json-other', b'plan.json\x00other')
+        row = {**self.row, 'size_in_bytes': len(archive),
+               'digest': 'sha256:' + hashlib.sha256(archive).hexdigest()}
+        with github_cli(archive), patch.object(gate, 'api', return_value={'total_count': 1, 'artifacts': [row]}):
+            with self.assertRaisesRegex(ValueError, 'member'):
+                gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+
     def test_raw_reader_sees_duplicate_artifact_names_on_later_pages(self):
         first = [{**self.row, 'id': index, 'name': 'unrelated-' + str(index)} for index in range(1, 101)]
         first[0] = {**self.row, 'id': 1}

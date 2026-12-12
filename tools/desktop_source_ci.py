@@ -187,7 +187,7 @@ def _artifact_scope():
             _ARTIFACT_CACHE.reset(token)
 
 
-def _download_archive(repository, row, target, limit):
+def _archive_metadata(row, limit):
     declared = row.get('size_in_bytes')
     expected = row.get('digest')
     if type(declared) is not int or not 0 < declared <= limit:
@@ -195,6 +195,11 @@ def _download_archive(repository, row, target, limit):
     if expected is not None and (not isinstance(expected, str) or
             not re.fullmatch(r'sha256:[0-9a-f]{64}', expected)):
         raise ValueError('Malformed CI artifact digest')
+    return declared, expected
+
+
+def _download_archive(repository, row, target, limit):
+    declared, expected = _archive_metadata(row, limit)
     with target.open('wb') as output:
         size, digest = _gh_get(f'repos/{repository}/actions/artifacts/{row["id"]}/zip', output,
                               limit=limit, timeout=ARCHIVE_TIMEOUT, label='CI proof artifact download')
@@ -227,7 +232,15 @@ def _artifact_member(repository, run, name, filename, *, exact):
             return _artifact_member(repository, run, name, filename, exact=exact)
     endpoint = f'repos/{repository}/actions/runs/{run["id"]}/artifacts'
     rows = api_pages(endpoint, 'artifacts') if exact else api(endpoint + '?per_page=100')['artifacts']
-    found = [row for row in rows if row.get('name') == name and row.get('expired') is False]
+    found = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('name'), str) or not row['name']:
+            raise ValueError('Malformed CI artifact name')
+        if row['name'] == name:
+            if type(row.get('expired')) is not bool:
+                raise ValueError('Malformed CI artifact expiry')
+            if not row['expired']:
+                found.append(row)
     if len(found) != 1:
         raise ValueError(f'Missing or ambiguous CI artifact: {name}')
     row = found[0]
@@ -241,7 +254,9 @@ def _artifact_member(repository, run, name, filename, *, exact):
     diagnostic = name == f'everyday-million-{run["id"]}-{run.get("run_attempt")}'
     limit = DIAGNOSTIC_ARCHIVE_LIMIT if diagnostic else SMALL_ARCHIVE_LIMIT
     folder, cache = _ARTIFACT_CACHE.get()
-    key = (repository, row['id'], row.get('size_in_bytes'), row.get('digest'), limit)
+    # Validate each observation before lookup: integer and float keys can compare equal.
+    declared, digest = _archive_metadata(row, limit)
+    key = (repository, row['id'], declared, digest, limit)
     if key not in cache:
         target = folder / f'archive-{len(cache)}.zip'
         _download_archive(repository, row, target, limit)
@@ -249,7 +264,7 @@ def _artifact_member(repository, run, name, filename, *, exact):
     # Read only one unique explicitly named member; never extract remote paths.
     with zipfile.ZipFile(cache[key]) as archive:
         members = [member for member in archive.infolist() if member.filename == filename]
-        if len(members) != 1:
+        if len(members) != 1 or (exact and members[0].orig_filename != filename):
             raise ValueError('Missing or duplicate CI proof member')
         if members[0].file_size > MEMBER_LIMIT:
             raise ValueError('CI proof member exceeds its metadata bound')
