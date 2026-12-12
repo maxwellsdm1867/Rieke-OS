@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
     "start": "node start.mjs",
-    "test": "node ./runTests.mjs"
+    "test": "node ./runTests.mjs",
+    "typecheck:epoch-source": "node --test src/epoch-browser/epochBrowserTypes.test.js"
   },
   "dependencies": {
     "@tanstack/react-query": "5.104.1",
@@ -20,6 +21,7 @@
     "@vitejs/plugin-react": "6.1.1",
     "jsdom": "26.1.0",
     "react-test-renderer": "19.3.0",
+    "typescript": "5.9.3",
     "vite": "8.3.1"
   }
 }

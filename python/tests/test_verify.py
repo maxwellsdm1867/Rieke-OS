@@ -82,6 +82,32 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
+    def test_epoch_source_check_is_selected_by_each_compiler_and_owner_input(self):
+        driver = 'workspace-app/src/epoch-browser/epochBrowserTypes.test.js'
+        policy = ('workspace-app/type-fixtures/epoch-source.json', 'workspace-app/package.json',
+                  'workspace-app/package-lock.json', 'workspace-app/runTests.mjs', driver)
+        self.assertTrue(set(policy).issubset(verify.INPUTS))
+        catalog = json.loads((ROOT / 'docs/architecture/adopted-port-checks.json').read_text())
+        base = self.head
+        for name in (*policy, 'workspace-app/type-fixtures/valid.ts',
+                     'workspace-app/type-fixtures/missing-scope.ts',
+                     'workspace-app/src/annotations/annotationReceipts.js',
+                     'workspace-app/src/epoch-browser/epochBrowserSource.js',
+                     'workspace-app/src/epoch-browser/frozenReadContext.js',
+                     'workspace-app/src/epoch-browser/curationReceipts.js'):
+            with self.subTest(name=name):
+                self.write(name, 'changed fixture input\n')
+                head = self.commit()
+                selected = verify.architecture.affected_plan(self.root, catalog, base, head, False)
+                self.assertEqual(selected['changed_paths'], [name])
+                self.assertIn(driver, selected['tests']['javascript'])
+                self.assertFalse(selected['documentation_only'])
+                plan = {'base': base, 'architecture': selected, 'profile': 'pr',
+                        'integration': {'pages': False}}
+                checks = verify.command_steps(self.root, plan)
+                self.assertIn(('frontend-tests', ['npm', 'test'], self.root / 'workspace-app', 'node'), checks)
+                base = head
+
     def test_documentation_plan_keeps_all_three_existing_selectors_visible(self):
         value = self.cli('plan', '--base', self.base)
         self.assertEqual(value['source']['head'], self.head)

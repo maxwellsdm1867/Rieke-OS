@@ -112,10 +112,10 @@
       ]
     },
     "src/annotations/annotationReceipts.js": {
-      "fingerprint": "730ddda5b5480f764f479aff94d80e229c711dc420dabbfce70157a09624ecc9",
+      "fingerprint": "fffffeb554113f0b2f24ca114cd59833d1c4a0689566f84921693e67c4654cf1",
       "sites": [],
       "lifetime": "transitive-dependency",
-      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. Per-tag time review (2026-10-17): receipt validation additionally checks optional chip added_at (ISO UTC Z) and time_source; no lifecycle sites changed. Workbench tag-scope review (2026-10-17): stableTagAuthority() is a pure contract check (protocol-state-v4 or workbench-candidate-scope-v2); no effects. Protocol-state v5 review (2026-10-18): STABLE_TAG_AUTHORITY_CONTRACTS also lists protocol-state-v5 (bound mains; shared tags excluded as in v4); still a pure constant/contract check with no lifecycle sites.",
+      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. Per-tag time review (2026-10-17): receipt validation additionally checks optional chip added_at (ISO UTC Z) and time_source; no lifecycle sites changed. Workbench tag-scope review (2026-10-17): stableTagAuthority() is a pure contract check (protocol-state-v4 or workbench-candidate-scope-v2); no effects. Protocol-state v5 review (2026-10-18): STABLE_TAG_AUTHORITY_CONTRACTS also lists protocol-state-v5 (bound mains; shared tags excluded as in v4); still a pure constant/contract check with no lifecycle sites. JSDoc and grouping parentheses preserve existing map lookups, eviction order and cell/epoch overlay iteration. No effect sites added.",
       "tests": [
         "src/presentationSessionsApp.test.js",
         "src/presentationSessionsIntegration.test.js",
@@ -860,10 +860,10 @@
       ]
     },
     "src/epoch-browser/curationReceipts.js": {
-      "fingerprint": "3d4f6ca189d8605c227283bd206aa726d95f227f1cfaf89b3a413165ac1076db",
+      "fingerprint": "5bde246b00a49ff1ae40cd70c8cd135cc11b46e7fa49f6e2d4f1ae0a46ed02ce",
       "sites": [],
       "lifetime": "module-store-subscription",
-      "reason": "F2 curation receipt channel review (2026-10-18): module-level store of this renderer's own confirmed main-protocol curation receipts: chained query revisions and post-write rows with listeners; bounded rows; no React effects; a foreign page token retires the chain so stale views still 409; never authority for other actors or frozen contexts.",
+      "reason": "F2 curation receipt channel review (2026-10-18): module-level store of this renderer's own confirmed main-protocol curation receipts: chained query revisions and post-write rows with listeners; bounded rows; no React effects; a foreign page token retires the chain so stale views still 409; never authority for other actors or frozen contexts. JSDoc and grouping parentheses preserve Map and Set initialization, oldest-row eviction and listener lifetimes.",
       "tests": [
         "src/epoch-browser/curationReceipts.test.js",
         "src/workspaceChangesLedger.test.js"
@@ -880,10 +880,10 @@
       ]
     },
     "src/epoch-browser/epochBrowserSource.js": {
-      "fingerprint": "d9b23a93c2b4929cbc2111b8813167ab259324cfaf23040241b44ef8d11ef6c7",
+      "fingerprint": "63c70031aa600c158e5df58525662a4c824df375899437d56b05a38a33e9aa47",
       "sites": [],
       "lifetime": "transitive-dependency",
-      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. F2 curation receipt channel review (2026-10-18): main protocol page revisions compare through the own-receipt chain. Pending counts and cell windows (2026-10-19, requires backend #118/#119): predicate page requests may carry cells_limit/cells_after for a bounded cell list. No effect sites. Pending counts and cell windows (2026-10-19, requires backend #118/#119): predicate page requests may carry cells_limit/cells_after for a bounded cell list. No effect sites. Reviewed 0.1.21 cell paging: bounded first/next windows, exact caller scope and receipt checks; request cleanup on hide/unmount, A/B/A and duplicate-demand fences; partial summaries are explicitly labeled. Integration wave 7: composed reviewed PR changes; ownership retained and scoped checks recorded. Independent epoch-refresh source review (2026-10-21): Distinguishes valid stale receipts from missing/invalid receipts with neutral wording; own curation-chain comparison and frozen exactness unchanged. Complete pinned selection reads bounded pages with explicit selection_revision proving shared/scoped filter generation, as well as query/binding/count/UUID checks; refuse partial, changed, oversized, duplicate or retired results. Caller owns cancellation/publication.",
+      "reason": "No direct supported effect sites. Covered as a dependency of the App composition and named module behavior; helper changes invalidate this receipt even when callers and effect calls are unchanged. This is not an independent semantic proof. F2 curation receipt channel review (2026-10-18): main protocol page revisions compare through the own-receipt chain. Pending counts and cell windows (2026-10-19, requires backend #118/#119): predicate page requests may carry cells_limit/cells_after for a bounded cell list. No effect sites. Pending counts and cell windows (2026-10-19, requires backend #118/#119): predicate page requests may carry cells_limit/cells_after for a bounded cell list. No effect sites. Reviewed 0.1.21 cell paging: bounded first/next windows, exact caller scope and receipt checks; request cleanup on hide/unmount, A/B/A and duplicate-demand fences; partial summaries are explicitly labeled. Integration wave 7: composed reviewed PR changes; ownership retained and scoped checks recorded. Independent epoch-refresh source review (2026-10-21): Distinguishes valid stale receipts from missing/invalid receipts with neutral wording; own curation-chain comparison and frozen exactness unchanged. Complete pinned selection reads bounded pages with explicit selection_revision proving shared/scoped filter generation, as well as query/binding/count/UUID checks; refuse partial, changed, oversized, duplicate or retired results. Caller owns cancellation/publication. Explicit numeric string conversion at URLSearchParams.set preserves query order, offset/anchor and frozen scope. No change to selection checks, abort handling or publication.",
       "tests": [
         "src/epoch-browser/curationReceipts.test.js",
         "src/epoch-browser/epochBrowserSource.test.js",

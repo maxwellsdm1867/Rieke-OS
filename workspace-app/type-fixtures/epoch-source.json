@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": [],
+    "skipLibCheck": false,
+    "forceConsistentCasingInFileNames": true
+  },
+  "files": [
+    "../src/epoch-browser/epochBrowserSource.js",
+    "../src/epoch-browser/frozenReadContext.js",
+    "../src/epoch-browser/curationReceipts.js",
+    "../src/annotations/annotationReceipts.js",
+    "valid.ts"
+  ]
+}

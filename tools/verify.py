@@ -39,7 +39,9 @@ INPUTS = (
     '.github/workflows/workspace-ci.yml', '.github/workflows/integration.yml',
     '.github/workflows/everyday-million.yml', 'python/workspace-runtime.lock',
     'desktop/requirements.lock', 'desktop/scientific-wheels.lock',
-    'workspace-app/package-lock.json', 'desktop/package-lock.json',
+    'workspace-app/package-lock.json', 'workspace-app/package.json', 'workspace-app/runTests.mjs',
+    'workspace-app/type-fixtures/epoch-source.json', 'workspace-app/src/epoch-browser/epochBrowserTypes.test.js',
+    'desktop/package-lock.json',
     'desktop/application-profile.json', 'rieke-release.json',
 )
 COMPARATORS = {'core': 'tools/benchmark.py', 'everyday': 'tools/benchmark_everyday.py',

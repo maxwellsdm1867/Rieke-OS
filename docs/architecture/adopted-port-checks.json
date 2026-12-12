@@ -440,6 +440,61 @@
   ],
   "contracts": [
     {
+      "id": "epoch-source-types",
+      "contract": {
+        "path": "workspace-app/src/epoch-browser/AGENTS.md",
+        "heading": "Checked source variants"
+      },
+      "affected_paths": [
+        "workspace-app/src/epoch-browser/epochBrowserSource.js",
+        "workspace-app/src/epoch-browser/frozenReadContext.js",
+        "workspace-app/src/epoch-browser/curationReceipts.js",
+        "workspace-app/src/annotations/annotationReceipts.js",
+        "workspace-app/src/epoch-browser/epochBrowserTypes.test.js",
+        "workspace-app/type-fixtures/**",
+        "workspace-app/package.json",
+        "workspace-app/package-lock.json",
+        "workspace-app/runTests.mjs"
+      ],
+      "rules": [
+        {
+          "language": "javascript",
+          "file": "workspace-app/src/epoch-browser/epochBrowserSource.js",
+          "allow": [
+            "workspace-app/src/epoch-browser/frozenReadContext.js",
+            "workspace-app/src/epoch-browser/curationReceipts.js"
+          ]
+        },
+        {
+          "language": "javascript",
+          "file": "workspace-app/src/epoch-browser/frozenReadContext.js",
+          "allow": [
+            "workspace-app/src/annotations/annotationReceipts.js"
+          ]
+        },
+        {
+          "language": "javascript",
+          "file": "workspace-app/src/epoch-browser/curationReceipts.js",
+          "allow": []
+        },
+        {
+          "language": "javascript",
+          "file": "workspace-app/src/annotations/annotationReceipts.js",
+          "allow": []
+        }
+      ],
+      "tests": {
+        "python": [],
+        "javascript": [
+          "workspace-app/src/epoch-browser/epochBrowserTypes.test.js",
+          "workspace-app/src/epoch-browser/epochBrowserSource.test.js",
+          "workspace-app/src/epoch-browser/curationReceipts.test.js",
+          "workspace-app/src/annotationReceiptWorkflow.test.js",
+          "workspace-app/src/inspectorMembershipLifecycle.test.js"
+        ]
+      }
+    },
+    {
       "id": "verification-plan",
       "contract": {
         "path": "tools/AGENTS.md",
