@@ -214,7 +214,8 @@ class Acceptance {
     do {this.assertActive(); const value=await fn(); if(value)return value; await delay(200);}while(Date.now()<end);
     throw Error('Bounded workflow observation timed out');
   }
-  async api(endpoint,body) {
+  async api(endpoint,body,{timeout=20000}={}) {
+    assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=20000,'Bounded API read timeout required');
     this.assertActive();
     assert.ok(endpoint.startsWith('/api/')&&!endpoint.includes('://'));
     assert.ok(body===undefined||endpoint==='/api/annotations/read','Only allowlisted read POST is permitted');
@@ -224,7 +225,7 @@ class Acceptance {
         headers:{'Content-Type':'application/json','X-Workspace-Request':'1'},
         ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(timeout)});
       const value=await response.json();if(!response.ok)throw Error(value.error||`Read failed ${response.status}`);return value;
-    },{endpoint,body,timeout:this.budget(20000)});}finally{this.controllerReads.delete(endpoint);}
+    },{endpoint,body,timeout:this.budget(timeout)});}finally{this.controllerReads.delete(endpoint);}
   }
   async screenshot(name) {await this.page.screenshot({path:path.join(this.args.output,name+'.png')});}
   async preflight() {
@@ -395,6 +396,21 @@ class Acceptance {
     const selected=await this.api('/api/annotation-profiles');assert.equal(selected.selected_profile_uuid,existing.profile_uuid);
     this.profile=existing.profile_uuid; // Deliberately omit OS display name from receipt.
   }
+  async projectReady() {
+    const end=Date.now()+this.budget(90000);
+    await this.poll(async()=>{
+      assert.ok(Date.now()<end,'Project readiness deadline');
+      const health=await this.api('/api/health',undefined,{timeout:Math.min(20000,end-Date.now())});
+      assert.ok(Date.now()<end,'Project readiness deadline');
+      assert.equal(health.status,'ready','Project shell is not ready');
+      assert.equal(health.project_uuid,this.project,'Project health UUID differs');
+      assert.equal(health.project_path,this.projectPath,'Project health path differs');
+      const data=health.project_data;
+      assert.ok(data&&['not_loaded','loading','ready'].includes(data.status),'Project data failed or returned an unknown state');
+      assert.ok(!data.error&&!data.cleanup_error,'Project data reported an opening or cleanup failure');
+      return data.status==='ready';
+    },{timeout:Math.max(1,end-Date.now())});
+  }
   async createProject() {
     await this.page.getByRole('button',{name:/^Create a new project/}).click();
     const form=this.page.locator('.onboarding-create-form');await form.getByRole('textbox').first().fill(this.projectName);
@@ -410,6 +426,7 @@ class Acceptance {
     await form.getByRole('button',{name:'Create & open',exact:true}).click();
     await this.bindRenderer(this.projectName);
     this.project=(await this.api('/api/projects')).current_project_uuid; assert.ok(this.project);
+    await this.projectReady();
     await this.projectOwnership();
     await showProjectSidebar(this.page);
     await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
@@ -700,6 +717,7 @@ class Acceptance {
     },{timeout:90000});
     await this.bindRenderer(this.projectName);
     assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
+    await this.projectReady();
     await this.projectOwnership();
     await showProjectSidebar(this.page);
     await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});

@@ -181,6 +181,13 @@ checks **actual child** HOME and effective preferences (explicit path or the
 backend’s production HOME/.rieke-os fallback); a mismatch or inaccessible evidence
 fails, not a presumed pass. No full environment/command dump is emitted.
 
+After binding a new or reopened project renderer, bounded read-only health checks
+require the exact project UUID/path and wait only for `not_loaded` or `loading`
+to become `ready`. Failed, unknown or inconsistent states fail immediately.
+The production renderer performs activation; the controller never activates or
+retries project data. Existing process/session/native-socket ownership checks
+still run after readiness, before navigation or scientific actions.
+
 Create one real native project; select existing default local Tag author via UI;
 no profile-creation request. This writes only disposable local attribution and
 isolated preferences, not an external account. Import via actual file input,
