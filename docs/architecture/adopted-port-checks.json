@@ -449,6 +449,12 @@
         "tools/verify.py",
         "python/tests/test_verify.py",
         "tools/integration_scope.py",
+        "tools/integration_reuse.py",
+        "python/tests/test_integration_scope.py",
+        "python/tests/test_integration_reuse.py",
+        ".github/workflows/integration.yml",
+        ".github/workflows/workspace-ci.yml",
+        ".github/workflows/everyday-million.yml",
         "tools/desktop_release_plan.py",
         "tools/AGENTS.md"
       ],
@@ -476,11 +482,27 @@
             "desktop_release_plan",
             "integration_scope"
           ]
+        },
+        {
+          "language": "python",
+          "file": "tools/integration_scope.py",
+          "allow": [
+            "argparse",
+            "json",
+            "os",
+            "pathlib",
+            "re",
+            "subprocess",
+            "integration_reuse",
+            "tools.integration_reuse"
+          ]
         }
       ],
       "tests": {
         "python": [
-          "python/tests/test_verify.py"
+          "python/tests/test_verify.py",
+          "python/tests/test_integration_scope.py",
+          "python/tests/test_integration_reuse.py"
         ],
         "javascript": []
       }

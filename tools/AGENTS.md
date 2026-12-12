@@ -28,6 +28,7 @@ an unavailable prerequisite, partial run, skipped case or timeout into success.
 | [benchmark_ci.py](benchmark_ci.py) | `resolve`, `run --family backend|browser`, `aggregate`; resolves immutable source roles, schedules distinct SHAs serially within each family, preserves byte-identical role aliases and requires complete passing family evidence. It orchestrates existing benchmarks without changing their receipts, cases or thresholds. |
 | [benchmark_native.py](benchmark_native.py) | `--evidence-root` with attachment arguments or `--verify`; binds immutable native research evidence and preserves the measured commit. An attachment does not grant release qualification. |
 | [verify.py](verify.py) | `doctor`, `plan`, `run`, `compare` orchestrate existing owners; `validate-plan` checks retained PR-plan identity without executing checks. See [the saved-plan contract](#unified-verification-and-saved-plans). |
+| [integration_scope.py](integration_scope.py) | Keeps the native/install/pages selector and authorizes caller/event/run identities for [shared CI plans](#ci-shared-plan-binding). It performs no remote evidence validation or scientific execution. |
 
 Mapped Python and frontend test workers have a 600-second limit; desktop workers
 retain 180 seconds. A timeout fails with partial output and the selected command
@@ -127,6 +128,11 @@ such as `python3.11`. This permits location changes; it does not validate the
 interpreter's version or environment. All other command tokens remain exact.
 The current checkout's own `--root` restriction remains in force.
 
+`validate-plan --github-output <runner-owned-file>` optionally appends the five
+architecture selection booleans, native/install/pages booleans, canonical base,
+plan digest and `plan_validated=true` only after successful validation. That output
+must be outside the source checkout. It never exports artifact command strings.
+
 Plan files must be canonical regular files without symlinks, at most 4 MiB.
 The reader binds every ancestor using a no-follow directory descriptor and opens
 the regular leaf relative to that descriptor. Replacing a not-yet-opened component
@@ -142,9 +148,60 @@ requirement is discharged. Hash agreement does not establish review authority.
 Public CLI controls in [test_verify.py](../python/tests/test_verify.py) cover real
 Git histories, normal/stacked/documentation selections, clone/interpreter
 relocation, tampered commands and policies, stale/dirty source, malformed inputs
-and non-execution. Migration task 04a is this local validation seam. CI workflow
-wiring, authenticated remote evidence and independent current-head review remain
-separate task 04b work; existing publication and integration gates are unchanged.
+and non-execution. Migration task 04a is this local validation seam. Task 04b wires
+the existing CI jobs to it as described below. Authenticated remote evidence and
+independent current-head review remain separate task 04c work.
+
+## CI shared-plan binding
+
+For fresh integration runs, `integration.yml` authorizes the event and produces
+one full PR plan. The artifact `disco-verification-plan-<run-id>-<attempt>` retains
+`plan.json` and its validation receipt. Source and performance reusable workflows
+require explicit base, plan SHA-256, originating run ID and attempt inputs. They
+download that exact artifact and validate its bytes before publishing selection
+outputs. The parent verdict requires both workflows to report the same validated
+digest. Existing architecture-plan/performance-scope artifacts are still produced
+by the architecture owner against the same canonical base; benchmark source roles,
+pinned baselines, timing policy, native lanes and publication gates stay with their
+existing owners. Artifact command descriptions are never executed.
+
+`integration_scope.py --consumer integration.yml|workspace-ci.yml|everyday-million.yml`
+uses the GitHub caller workflow reference and event, not missing input values, to
+choose the path. The integration caller always requires bindings for its consumers.
+Only direct supported source/performance workflow events use their standalone
+path; an unknown caller fails. A manual integration dispatch still requires the
+exact staged release-page ref, sole expected parent and nonempty README/CHANGELOG
+changes. Direct standalone `full_checks` and qualification/diagnostic performance
+dispatch behavior remain unchanged.
+
+Fresh integration requires a full event-selected ancestor SHA. Missing, zero,
+unavailable or nonancestor bases fail; there is no automatic `--all` fallback for
+a bound PR plan. Standalone full-check entry points retain their existing fallback.
+For PRs, checkout HEAD is the tested synthetic merge commit, whose two parents
+must equal the event base and PR head. Those three identities remain distinct.
+This is event binding, not a live server check that the PR still has that head.
+
+The plan must originate in the current workflow run and attempt. GitHub partial
+reruns retain outputs of successful upstream jobs; if those outputs name an older
+plan attempt, this integration requires **Re-run all jobs** to regenerate the plan.
+The error states that action explicitly. Future attempts and other runs fail as
+well. This conservative restriction is intentional; no automatic rerun loop or
+cross-attempt trust rule is added. Existing exact-tree post-merge reuse remains a
+separate path: it consumes the prior verified PR proof and produces no new plan.
+
+Documentation-only integration still validates the shared plan and metadata.
+Source/performance workflow results remain required while their existing behavior
+workers skip; README/CHANGELOG changes still select the pages job. A failed scope,
+missing validation output or skipped required workflow cannot become green.
+
+`test_verify.py` executes the actual YAML planning blocks on owned Git histories,
+including staged dispatch and standalone full-check controls, without running the
+described source/native/performance commands. `test_integration_scope.py` covers
+caller binding, merge/event identity, stale/future attempts, malformed inputs,
+workflow wiring and the verdict; `test_integration_reuse.py` retains the existing
+exact-tree proof controls. These local tests do not establish hosted CI execution
+or independent approval. No repository protection is changed, and no pending PR
+requirement in `verify.py` is cleared by shared-plan validation.
 
 ## Desktop build, profile, release and diagnostics
 

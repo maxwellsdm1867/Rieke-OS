@@ -5,10 +5,24 @@ on:
     inputs:
       baseline_sha:
         type: string
-        default: ''
+        required: true
       timing_policy:
         required: true
         type: string
+      plan_sha256:
+        type: string
+        required: true
+      plan_run_id:
+        type: string
+        required: true
+      plan_run_attempt:
+        type: string
+        required: true
+    outputs:
+      plan_validated:
+        value: ${{ jobs.scope.outputs.plan_validated }}
+      plan_sha256:
+        value: ${{ jobs.scope.outputs.plan_sha256 }}
   workflow_dispatch:
     inputs:
       baseline_sha:
@@ -39,19 +53,54 @@ jobs:
     outputs:
       documentation_only: ${{ steps.plan.outputs.documentation_only }}
       harness: ${{ steps.sources.outputs.harness }}
+      plan_validated: ${{ steps.plan.outputs.plan_validated }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - id: plan
+      - id: context
         env:
           BASE_REF: ${{ inputs.baseline_sha || github.event.pull_request.base.sha || github.event.before }}
-          EVENT_NAME: ${{ github.event_name }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          PLAN_RUN_ATTEMPT: ${{ inputs.plan_run_attempt }}
         run: |
-          args=(--all)
-          if { [ "$EVENT_NAME" != workflow_dispatch ] || [ "$DISCO_TIMING_POLICY" = integration ]; } && [ -n "$BASE_REF" ] && [ "$BASE_REF" != 0000000000000000000000000000000000000000 ]; then args=(--base "$BASE_REF"); fi
+          python3 -B tools/integration_scope.py --consumer everyday-million.yml --base "$BASE_REF" \
+            --plan-sha256 "$PLAN_SHA256" --plan-run-id "$PLAN_RUN_ID" --plan-run-attempt "$PLAN_RUN_ATTEMPT" \
+            --github-output "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.context.outputs.plan_required == 'true'
+        with:
+          name: ${{ steps.context.outputs.plan_artifact }}
+          path: ${{ runner.temp }}/shared-verification-plan
+      - id: plan
+        env:
+          BASE_REF: ${{ steps.context.outputs.base || inputs.baseline_sha || github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          PLAN_REQUIRED: ${{ steps.context.outputs.plan_required }}
+          PLAN_SHA256: ${{ steps.context.outputs.plan_sha256 }}
+        run: |
           python3 -B tools/architecture_guard.py check --language metadata
-          python3 -B tools/architecture_guard.py plan "${args[@]}" --github-output "$GITHUB_OUTPUT" --output "$RUNNER_TEMP/performance-scope.json"
+          if [ "$PLAN_REQUIRED" = true ]; then
+            test "$DISCO_TIMING_POLICY" = integration
+            python3 -B tools/architecture_guard.py plan --base "$BASE_REF" --output "$RUNNER_TEMP/performance-scope.json"
+            python3 -B tools/verify.py validate-plan --base "$BASE_REF" --plan "$RUNNER_TEMP/shared-verification-plan/plan.json" \
+              --sha256 "$PLAN_SHA256" --github-output "$GITHUB_OUTPUT" > "$RUNNER_TEMP/performance-plan-validation.json"
+          elif [ "$PLAN_REQUIRED" = false ]; then
+            args=(--all)
+            if { [ "$EVENT_NAME" != workflow_dispatch ] || [ "$DISCO_TIMING_POLICY" = integration ]; } && [ -n "$BASE_REF" ] && [ "$BASE_REF" != 0000000000000000000000000000000000000000 ]; then args=(--base "$BASE_REF"); fi
+            python3 -B tools/architecture_guard.py plan "${args[@]}" --github-output "$GITHUB_OUTPUT" --output "$RUNNER_TEMP/performance-scope.json"
+          else
+            printf '%s\n' 'Workflow caller did not establish the plan-consumption mode.' >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.context.outputs.plan_required == 'true'
+        with:
+          name: performance-plan-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/performance-plan-validation.json
+          if-no-files-found: error
       - id: sources
         if: steps.plan.outputs.documentation_only != 'true'
         env:
