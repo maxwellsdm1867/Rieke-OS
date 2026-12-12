@@ -47,9 +47,9 @@ function twoEntryFixture(){
  return f;
 }
 
-test('v4 requires Python policy and preserves v3 multi-entry JavaScript checks',()=>{
+for(const version of [4,5,6])test(`v${version} requires Python policy and preserves v3 multi-entry JavaScript checks`,()=>{
  const f=twoEntryFixture();try{
-  f.catalog.version=4;
+  f.catalog.version=version;
   fails(f,/requires Python module policy/);
   f.write('python/disco/__init__.py','');
   f.write('python/disco/recovery/__init__.py','from .implementation import callback\n__all__ = ("callback",)\n');
@@ -65,6 +65,7 @@ test('v4 requires Python policy and preserves v3 multi-entry JavaScript checks',
   f.catalog.python_module_policy={source_root:'python',test_roots:['python/tests','python/disco/recovery/tests'],fixture_pythonpath:['python/tests'],reviewed_loader_sites:[],
    modules:[{contract_id:'recovery',root:'python/disco/recovery',public_module:'disco.recovery',public_entry:'python/disco/recovery/__init__.py',
     public_exports:[{name:'callback',from:'python/disco/recovery/implementation.py'}],private_test_edges:[]}]};
+  if(version===6)f.catalog.python_module_policy.cycle_ratchet={baseline_commit:'a'.repeat(40),reviewed_edges:[]};
   assert.equal(f.check().exit,0);
   assert.equal(f.check({language:'python'}).exit,0);
   const entry=f.policy.modules[0].public_entries[1];
@@ -127,7 +128,7 @@ test('versioned schemas retain v1/v2 and reject mixed, missing and future polici
   f.catalog.version=2;fails(f,/version 2 requires/);
   f.catalog.version=1;assert.equal(f.check().exit,0);
   f.catalog.javascript_module_policy=f.policy;fails(f,/version 1 forbids/);
-  for(const version of [0,6,99]){f.catalog.version=version;fails(f,/Unsupported adopted-port/);}
+  for(const version of [0,7,99]){f.catalog.version=version;fails(f,/Unsupported adopted-port/);}
   for(const version of [1,2,3]){
    f.catalog.version=version;f.catalog.python_module_policy={};fails(f,/Invalid catalog fields/);delete f.catalog.python_module_policy;
   }
