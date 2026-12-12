@@ -480,11 +480,40 @@ class Acceptance {
     }
     await this.openInspection();return {actual_pages:['Project overview','Data stores','Logs','protocol inspection']};
   }
+  async waitForReopenedHierarchy() {
+    const end=Date.now()+this.budget(30000);
+    const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Reopened tree observation deadline');return Math.min(left,this.budget(30000));};
+    const owner=this.page.locator('.hierarchy-tree:visible'),error=owner.locator('.ht-error');
+    const hierarchy=owner.getByRole('tree',{name:'Recording hierarchy',exact:true});
+    const observe=async()=>{
+      const count=await owner.count();if(!count)return false;
+      assert.equal(count,1,'One visible hierarchy owner required');
+      if(await error.isVisible()) {
+        assert.equal(await error.count(),1,'One visible hierarchy error required');
+        assert.equal((await error.textContent({timeout:remaining()})).replace(/\s+/g,' ').trim(),
+          'Tree metadata or membership changed; reload the root before continuing Show tree',
+          'Only the observed stale-root error may be refreshed');
+        return 'stale';
+      }
+      return !await owner.locator('.ht-scroll[aria-busy="true"]').count()&&await hierarchy.isVisible()?'ready':false;
+    };
+    const initial=await this.poll(observe,{timeout:remaining()});remaining();
+    if(initial==='ready')return;
+    // The production control resets its own root read and rechecks generation.
+    // Retry once only; never clear saved authority or issue a controller reset.
+    const retry=error.getByRole('button',{name:'Show tree',exact:true});
+    assert.equal(await retry.count(),1,'One ordinary Show tree control required');
+    await retry.click({timeout:remaining()});
+    await error.waitFor({state:'hidden',timeout:remaining()});
+    const refreshed=await this.poll(observe,{timeout:remaining()});remaining();
+    assert.equal(refreshed,'ready','Reopened hierarchy remained stale after one root refresh');
+  }
   async openInspection() {
     await this.page.getByRole('button',{name:'Project overview',exact:true}).click();
     await this.page.locator('.ov-protocol-row:visible').first().click();
     await this.page.getByRole('tab',{name:'Inspect',exact:true}).click();
     await this.page.getByRole('button',{name:'Split tree',exact:true}).click();
+    if(this.reopened)await this.waitForReopenedHierarchy();
     await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
   }
   async expandTo(identity) {
@@ -723,6 +752,9 @@ class Acceptance {
     // qualify a click. Both routes still require the visible project identity.
     await this.poll(async()=>{
       await this.bindRenderer();
+      // Restored inspection may hide the project rail. Expose it through the
+      // visible control before requiring its current-project identity button.
+      await showProjectSidebar(this.page);
       if(await this.page.getByRole('button',{name:`${this.projectName}, current project`,exact:true}).isVisible())return true;
       if(await this.page.getByRole('heading',{name:'Your projects',exact:true}).isVisible()) {
         await this.page.getByRole('button',{name:`Open ${this.projectName}, ${this.projectPath}`,exact:true}).click();

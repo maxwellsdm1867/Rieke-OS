@@ -109,17 +109,93 @@ test('rebinding observes replacement pages exactly once and preserves trace sess
   assert.deepEqual(Array.from(a.receipt.failures,row=>row.kind),['pageerror','renderer-crash','forbidden-profile-create']);
   assert.equal(a.responses.length,1);assert.equal(a.responses[0].session_id,'owned-session');assert.equal(a.responses[0].controller_read,false);
 });
-for(const restored of [false,true])test(`cold reopen follows ${restored?'restored project':'visible launcher Open action'} before project rebind`,async()=>{
+function reopenFixture({restored=true,sidebarHidden=true,failure=null,missingSelection=false}={}) {
   const a=acceptance(),calls=[],page=observedPage();a.projectName='Owned';a.projectPath='/owned/project';a.project='project-id';a.profile='profile-id';a.firstSession='first';
-  let hidden=true;
-  page.getByRole=(role,{name})=>({isVisible:async()=>name==='Show sidebar'?hidden:role==='heading'?!restored:restored,
-    click:async()=>{if(name==='Show sidebar'){hidden=false;calls.push('show-sidebar');return;}assert.equal(name,'Open Owned, /owned/project');calls.push('open');},
-    waitFor:async()=>{assert.equal(hidden,false);calls.push('overview');}});
-  page.locator=()=>({count:async()=>1});a.page=page;a.app={firstWindow:async({projectName})=>{calls.push(projectName||'visible');return page;},verifyRendererSecurity:async()=>{}};
-  a.launch=async()=>{a.session='second';};a.poll=async fn=>assert.equal(await fn(),true);
-  a.api=async endpoint=>endpoint==='/api/projects'?{current_project_uuid:'project-id'}:endpoint==='/api/annotation-profiles'?{selected_profile_uuid:'profile-id'}:{exports:[{},{}]};
-  a.projectReady=async()=>{calls.push('ready');};a.verifyTags=async()=>{};a.openInspection=async()=>{};a.trace=async()=>{};a.projectOwnership=async()=>{calls.push('ownership');};a.oracle={selection_ids:['a','b']};
-  await a.reopen();assert.deepEqual(calls,restored?['visible','Owned','ready','ownership','show-sidebar','overview','ownership']:['visible','open','Owned','ready','ownership','show-sidebar','overview','ownership']);
+  let opened=restored,hidden=sidebarHidden;
+  const launcherVisible=()=>!opened&&failure!=='hidden-launcher';
+  page.getByRole=(role,{name,exact})=>{
+    assert.equal(exact,true);
+    if(name==='Show sidebar')return {isVisible:async()=>opened&&hidden,click:async options=>{assert.equal(options,undefined);assert.ok(opened&&hidden);hidden=false;calls.push('show-sidebar');}};
+    if(name==='Owned, current project')return {isVisible:async()=>opened&&!hidden};
+    if(name==='Your projects'){assert.equal(role,'heading');return {isVisible:async()=>launcherVisible()};}
+    if(name==='Open Owned, /owned/project')return {click:async options=>{assert.equal(options,undefined);assert.ok(launcherVisible(),'A retained hidden launcher cannot qualify Open');opened=true;calls.push('open');}};
+    if(name==='Next Epochs page')return {click:async()=>{assert.ok(calls.includes('expand-saved'));calls.push('next-page');}};
+    assert.equal(name,'Project overview');return {waitFor:async()=>{assert.equal(hidden,false);assert.ok(calls.includes('ownership'));calls.push('overview');}};
+  };
+  page.locator=()=>({count:async()=>{assert.ok(calls.includes('inspection'));return missingSelection?0:1;}});
+  a.page=page;a.app={firstWindow:async({projectName})=>{calls.push(projectName?'bound-project':'bound-visible');if(projectName)assert.equal(projectName,'Owned');return page;},verifyRendererSecurity:async()=>{}};
+  a.launch=async()=>{a.session=failure==='session'?'first':'second';};a.poll=async fn=>assert.equal(await fn(),true,'Expected a visible project or launcher route');
+  a.api=async endpoint=>{
+    if(endpoint==='/api/projects'){calls.push('identity');return {current_project_uuid:failure==='identity'?'other-project':'project-id'};}
+    assert.ok(calls.includes('ownership'),'Ownership precedes profile/export reads');
+    return endpoint==='/api/annotation-profiles'?{selected_profile_uuid:'profile-id'}:{exports:[{},{}]};
+  };
+  a.projectReady=async()=>{calls.push('ready');if(failure==='readiness')throw Error('Project not ready');};
+  a.projectOwnership=async()=>{assert.ok(calls.includes('ready'));calls.push('ownership');if(failure==='ownership')throw Error('Ownership not proven');};
+  a.verifyTags=async()=>{assert.ok(calls.includes('ownership'));calls.push('tags');};
+  a.openInspection=async()=>{assert.ok(calls.includes('ownership'));calls.push('inspection');};
+  a.expandTo=async id=>{assert.equal(id,'a');assert.ok(calls.includes('inspection'));calls.push('expand-saved');};
+  a.trace=async()=>{if(missingSelection)assert.ok(calls.includes('next-page'));calls.push('trace');};a.oracle={selection_ids:['a','b']};
+  return {a,calls};
+}
+for(const restored of [false,true])for(const sidebarHidden of [false,true])test(`cold reopen uses ${restored?'restored project':'visible launcher'} with ${sidebarHidden?'hidden':'visible'} sidebar`,async()=>{
+  const {a,calls}=reopenFixture({restored,sidebarHidden});await a.reopen();
+  assert.deepEqual(calls,['bound-visible',...(restored?(sidebarHidden?['show-sidebar']:[]):['open']),
+    'bound-project','identity','ready','ownership',...(!restored&&sidebarHidden?['show-sidebar']:[]),
+    'overview','tags','inspection','trace','ownership']);
+});
+for(const failure of ['session','identity','readiness','ownership','hidden-launcher'])test('cold reopen refuses '+failure+' before further navigation',async()=>{
+  const {a,calls}=reopenFixture({restored:failure!=='hidden-launcher',failure});
+  const expected={session:/strictly unequal/,identity:/other-project/,readiness:/Project not ready/,ownership:/Ownership not proven/,'hidden-launcher':/Expected a visible project/};
+  await assert.rejects(a.reopen(),expected[failure]);
+  assert.ok(!calls.includes('overview'));assert.ok(!calls.includes('tags'));assert.ok(!calls.includes('inspection'));
+  if(failure==='hidden-launcher')assert.ok(!calls.includes('open'));
+  if(['identity','readiness','session','hidden-launcher'].includes(failure))assert.ok(!calls.includes('ownership'));
+});
+
+test('cold reopen restores the saved selection page before the exact trace check',async()=>{
+  const {a,calls}=reopenFixture({missingSelection:true});await a.reopen();
+  assert.deepEqual(calls.slice(-5),['inspection','expand-saved','next-page','trace','ownership']);
+});
+function reopenedTreeFixture(mode,{clock=Date}={}) {
+  const a=acceptance({clock}),calls=[];a.reopened=true;
+  let error=mode!=='fresh',clicks=0,loading=mode==='fresh'?1:0;
+  const errorView={count:async()=>1,isVisible:async()=>error,
+    textContent:async()=>mode==='unknown'?'Unrelated tree failure Show tree':'Tree metadata or membership changed; reload the root before continuing Show tree',
+    getByRole:(role,{name,exact})=>{assert.equal(role,'button');assert.equal(name,'Show tree');assert.equal(exact,true);return {
+      count:async()=>mode==='missing-button'?0:1,
+      click:async options=>{assert.ok(options.timeout>0);assert.equal(options.force,undefined);assert.equal(error,true);assert.equal(++clicks,1);calls.push('retry-root');error=false;loading=1;},
+    };},
+    waitFor:async({state})=>{assert.equal(state,'hidden');assert.equal(error,false);calls.push('error-hidden');if(mode==='repeated')error=true;},
+  };
+  const hierarchy={isVisible:async()=>mode!=='missing-hierarchy'&&loading===0,
+    waitFor:async()=>{assert.equal(error,false);assert.equal(loading,0);calls.push('fresh-hierarchy');}};
+  const owner={count:async()=>mode==='duplicate-owner'?2:mode==='missing-owner'?0:1,
+    locator:selector=>{if(selector==='.ht-error')return errorView;assert.equal(selector,'.ht-scroll[aria-busy="true"]');return {count:async()=>{if(loading){loading--;calls.push('loading');return 1;}return 0;}};},
+    getByRole:(role,{name,exact})=>{assert.equal(role,'tree');assert.equal(name,'Recording hierarchy');assert.equal(exact,true);return hierarchy;}};
+  a.page={locator:selector=>{
+    if(selector==='.ov-protocol-row:visible')return {first:()=>({click:async()=>calls.push('protocol')})};
+    assert.equal(selector,'.hierarchy-tree:visible');return owner;
+  },getByRole:(role,{name})=>role==='tree'?hierarchy:{click:async()=>calls.push(name)}};
+  a.poll=async fn=>{for(let attempt=0;attempt<5;attempt++){const value=await fn();if(value)return value;}throw Error('No fresh hierarchy within the observation bound');};
+  return {a,calls,clicks:()=>clicks};
+}
+for(const mode of ['fresh','known-stale'])test('reopened inspection admits '+mode+' hierarchy through ordinary controls',async()=>{
+  const f=reopenedTreeFixture(mode);await f.a.openInspection();
+  assert.equal(f.clicks(),mode==='fresh'?0:1);
+  assert.deepEqual(f.calls,['Project overview','protocol','Inspect','Split tree',...(mode==='fresh'?[]:['retry-root','error-hidden']),'loading','fresh-hierarchy']);
+});
+for(const mode of ['unknown','repeated','missing-button','duplicate-owner','missing-owner','missing-hierarchy'])test('reopened inspection refuses '+mode+' tree evidence',async()=>{
+  const f=reopenedTreeFixture(mode);await assert.rejects(f.a.openInspection());
+  assert.ok(!f.calls.includes('fresh-hierarchy'));assert.equal(f.clicks(),['repeated','missing-hierarchy'].includes(mode)?1:0);
+});
+
+for(const stage of ['initial-ready','before-retry','after-retry'])test('reopened hierarchy enforces the shared deadline '+stage,async()=>{
+  let now=0;class Clock extends Date {static now(){return now;}}
+  const f=reopenedTreeFixture(stage==='initial-ready'?'fresh':'known-stale',{clock:Clock}),poll=f.a.poll;
+  let polls=0;f.a.poll=async(...args)=>{const value=await poll(...args);if(++polls===(stage==='after-retry'?2:1))now=30000;return value;};
+  await assert.rejects(f.a.openInspection(),/Reopened tree observation deadline/);
+  assert.equal(f.clicks(),stage==='after-retry'?1:0);assert.ok(!f.calls.includes('fresh-hierarchy'));
 });
 
 test('security preferences belong to the bound scientific WebContents, not shell',async()=>{

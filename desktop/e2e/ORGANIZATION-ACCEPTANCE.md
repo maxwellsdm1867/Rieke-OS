@@ -412,7 +412,18 @@ raw debugger endpoint is written. Hidden retained documents never qualify.
 After project creation and cold reopening, the controller rebinds and attaches
 request/error observers once per actual page. Cold reopening accepts ordinary
 startup restoration or a visible launcher followed by the actual Open button;
-both require the same visible project name and existing UUID/path checks.
+both require the same visible project name and existing UUID/path checks. A
+restored hidden project rail is exposed only through its visible Show sidebar
+control before checking that name. Exact project/session readiness and native
+socket ownership still precede subsequent navigation and scientific reads.
+
+Inspect tab reselection resets display modes, not saved tree authority. On cold
+reopen only, the controller observes one visible hierarchy owner. The exact
+retained stale-root message may invoke its own ordinary Show tree control once;
+that production path re-admits a root read with current generation checks. A
+single shared 30-second bound requires the error and loading state to clear and
+the hierarchy to become visible. Unknown errors, repeated stale results, missing
+controls or ambiguous owners fail. No React state or controller API resets are used.
 
 The controller records each instrumentation socket-close request and socket error.
 A controller close is not an application Quit: errors before the explicit Quit
