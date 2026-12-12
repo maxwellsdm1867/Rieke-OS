@@ -448,7 +448,7 @@ class Acceptance {
     // renderer fetch/XHR can prove validation, never a navigation or API read.
     if(!write&&!(url.pathname.startsWith(root+'/')&&request.method()==='GET'&&
         ['fetch','xhr'].includes(request.resourceType())&&
-        (route==='/masks/export'||(route==='/epochs'&&url.searchParams.has('cell_uuid')))))return;
+        (route==='/masks/export'||(route==='/epochs'&&(url.searchParams.has('cell_uuid')||url.searchParams.has('anchor_uuid'))))))return;
     const row={url:request.url(),path:url.pathname,session_id:this.session,request_id:++this.requestSequence,
       mask_page:page,controller_read:this.controllerReads.has(url.pathname+url.search)};
     if(write) {
@@ -797,10 +797,22 @@ class Acceptance {
     const ids=this.oracle.epochs.map(e=>e.uuid);
     assert.equal(page.total,63);assert.equal(page.epochs.length,63);assert.ok(page.query_revision);
     const shared=await this.api('/api/annotations/read',{target_kind:'epoch',target_uuids:ids});
+    // Compare every field, including target/profile revisions, tag times and
+    // attribution. Preserve a digest instead of exposing the OS display name.
+    const targetHash=sha(JSON.stringify(ids.map(id=>shared.targets[id])));
+    this.receipt.shared_targets_sha256??=targetHash;
+    assert.equal(targetHash,this.receipt.shared_targets_sha256,'Shared annotation records changed');
+    assert.deepEqual(Object.keys(shared.targets).sort(),[...ids].sort());
     const rows=new Map(page.epochs.map(e=>[e.epoch_uuid,e]));
     const epochs=ids.map((epoch_uuid,i)=>{
       const row=rows.get(epoch_uuid);assert.equal(row.cell_uuid,this.oracle.epochs[i].cell_uuid);
-      const shared_tags=shared.targets[epoch_uuid].tags.map(({tag,profile_uuid})=>({tag,profile_uuid}));
+      const target=shared.targets[epoch_uuid];
+      assert.equal(target.target_kind,'epoch');assert.equal(target.target_uuid,epoch_uuid);
+      assert.deepEqual(target.revisions,this.oracle.tag_ids.includes(epoch_uuid)?{[this.profile]:1}:{});
+      const shared_tags=target.tags.map(chip=>{
+        assert.equal(chip.target_kind,'epoch');assert.equal(chip.target_uuid,epoch_uuid);assert.equal(chip.revision,1);
+        return {tag:chip.tag,profile_uuid:chip.profile_uuid};
+      });
       assert.deepEqual(shared_tags,this.oracle.tag_ids.includes(epoch_uuid)?[{tag:this.tag,profile_uuid:this.profile}]:[]);
       return {epoch_uuid,...row.curation,shared_tags};
     });
@@ -893,6 +905,22 @@ class Acceptance {
     this.receipt.mask_downloads.push({...result,request_id:row.request_id,session_id:row.session_id,sha256:sha(bytes)});
     await this.closeMask(dialog);
   }
+  async refreshMaskRevision() {
+    // Curation overlays do not refresh Inspector's raw page revision. Import
+    // uses that raw token. Navigate off the page containing ordinal 61 and
+    // require the new anchor read before opening the file chooser.
+    const after=this.requestSequence,id=this.oracle.epochs[0].uuid;
+    await this.focusMaskEpoch(0,true);
+    const row=await this.maskResponse(after,'/epochs',r=>{
+      const query=new URL(r.url).searchParams;
+      return query.get('anchor_uuid')===id&&!query.has('cell_uuid');
+    });
+    assert.equal(row.status,200);assert.equal(row.value.total,63);
+    assert.equal(row.value.query_revision,this.state.query_revision);
+    assert.ok(row.value.epochs.some(e=>e.epoch_uuid===id&&e.curation.reviewed===true));
+    this.receipt.import_page={request_id:row.request_id,session_id:row.session_id,
+      anchor_uuid:id,query_revision:row.value.query_revision};
+  }
   async submitMask(name,error,local=false) {
     const filename=path.join(this.downloads,name),dialog=await this.maskDialog();
     const bytes=await fs.readFile(await regularFile(filename,this.downloads));
@@ -935,6 +963,7 @@ class Acceptance {
     await this.page.getByRole('button',{name:'Split tree',exact:true}).click();
     for(const n of [59,61])await this.curateMask(n,{included:true});
     snaps.restored=this.state;
+    await this.refreshMaskRevision();
     const imported=await this.submitMask('mixed-before.json');
     const expected=structuredClone(this.state);expected.query_revision=imported.value.query_revision;
     for(const n of [59,61]){expected.epochs[n].included=false;expected.epochs[n].revision++;}

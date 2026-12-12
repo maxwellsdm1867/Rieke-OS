@@ -130,6 +130,7 @@ test('valid roundtrip covers both cells, reversed mask order and all seven atomi
     const click=async()=>{};
     a.restrictMaskCell=async()=>({click,waitFor:async()=>{}});
     a.page.getByRole=()=>({click});
+    a.refreshMaskRevision=async()=>assert.ok(snapshot.epochs.every(e=>e.included));
     a.focusMaskEpoch=async n=>assert.equal(snapshot.epochs[n].included,false);
     const saved=[];
     a.saveMask=async name=>{
@@ -156,5 +157,41 @@ test('valid roundtrip covers both cells, reversed mask order and all seven atomi
       assert.deepEqual(saved,['mixed-before.json','mixed-after.json','mixed-final.json']);
       assert.equal(negativeMasks(a.expectedMask).length,7);
     }
+  }
+});
+
+test('import requires a newly initiated off-page renderer anchor with the restored revision',async()=>{
+  for(const fault of ['late','stale','wrong-cell','wrong-anchor',null]) {
+    const a=instance();a.oracle={epochs:[{uuid:'first'}]};a.state={query_revision:'restored'};
+    const req=request('/epochs?anchor_uuid='+(fault==='wrong-anchor'?'other':'first')+(fault==='wrong-cell'?'&cell_uuid=A':''));
+    if(fault==='late')a.page.emit('request',req);
+    a.focusMaskEpoch=async(n,included)=>{
+      assert.equal(n,0);assert.equal(included,true);
+      if(fault!=='late')a.page.emit('request',req);
+      respond(a,req,{total:63,query_revision:fault==='stale'?'older':'restored',epochs:[{epoch_uuid:'first',curation:{reviewed:true}}]});
+    };
+    if(fault)await assert.rejects(a.refreshMaskRevision());
+    else {await a.refreshMaskRevision();assert.equal(a.receipt.import_page.query_revision,'restored');}
+  }
+});
+
+test('full shared annotation time, attribution and revision stay fixed without persisting display names',async()=>{
+  const a=instance();a.profile='p';a.project='project';a.tag='shared';
+  const epochs=Array.from({length:63},(_,n)=>({uuid:'e'+n,cell_uuid:'cell'}));
+  a.oracle={epochs,tag_ids:['e61','e62']};
+  const targets=Object.fromEntries(epochs.map(({uuid:target_uuid},i)=>{
+    const id={target_uuid,target_kind:'epoch'};
+    return [target_uuid,{...id,revisions:i<61?{}:{p:1},tags:i<61?[]:[
+      {...id,revision:1,profile_uuid:'p',tag:'shared',author_name:'private',added_at:'time'}]}];
+  }));
+  a.api=async url=>url.endsWith('/read')?{targets}:url.endsWith('/projects')?{current_project_uuid:a.project}:
+    url.endsWith('/annotation-profiles')?{selected_profile_uuid:a.profile}:
+    {total:63,query_revision:'revision',epochs:epochs.map(e=>({...e,epoch_uuid:e.uuid}))};
+  const snapshot=await a.maskSnapshot();
+  assert.ok(!JSON.stringify([snapshot,a.receipt]).includes('private'));
+  for(const key of ['revision','author_name','added_at']) {
+    const chip=targets.e61.tags[0],old=chip[key];chip[key]='changed';
+    await assert.rejects(a.maskSnapshot(),/Shared annotation records changed/);
+    chip[key]=old;
   }
 });

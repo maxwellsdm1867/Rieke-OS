@@ -564,8 +564,13 @@ The distinct `disco-organization-mask-roundtrip` v1 receipt shares the baseline
 through group save. Mark ordinal 0 reviewed, exclude 59 and 61, open the cell A
 inspector through Overview, and download the whole-protocol mask. Require a fresh
 renderer validation GET and the exact renderer-owned attachment. Restore the two
-decisions through the inspector, submit the original file through the chooser,
-and verify the committed 61/2 vector, review, fingerprints, profile and group tags.
+decisions through the inspector. Return from ordinal 61 to ordinal 0 to obtain
+a fresh renderer page whose revision matches the restored state. Curation
+overlays alone cannot prove this revision for import. Submit the original file
+through the chooser and verify the committed 61/2 vector, review, fingerprints,
+profile and group tags. Compare complete shared target records at every read.
+Only a digest of the full records and the tag/profile associations are retained
+so the OS display name stays private.
 Re-export before and after seven refused files. Truncated JSON and wrong protocol
 must fail locally. Foreign, missing, duplicate, non-Boolean and wrong-source cases
 must produce one specific HTTP 400 each. All seven must preserve every decision
