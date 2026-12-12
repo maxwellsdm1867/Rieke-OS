@@ -618,7 +618,8 @@
         "tools/desktop_release_plan.py",
         "python/tests/test_desktop_release_plan.py",
         "python/disco/projects/project_inventory.py",
-        "python/tests/test_workspace_project_inventory.py"
+        "python/tests/test_workspace_project_inventory.py",
+        "tools/organization_e2e_fixture.py"
       ],
       "rules": [
         {
