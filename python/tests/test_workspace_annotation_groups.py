@@ -1,6 +1,9 @@
 """Server query receipt/whole-operation rollback using disposable SQL doubles."""
 import copy
+import getpass
 import json
+import os
+import tempfile
 from contextlib import contextmanager,nullcontext
 from threading import RLock
 import unittest
@@ -29,6 +32,11 @@ class Authority:
 
 class GroupTests(unittest.TestCase):
     def setUp(self):
+        preferences = tempfile.TemporaryDirectory(prefix='disco-group-preferences-')
+        self.addCleanup(preferences.cleanup)
+        environment = patch.dict(os.environ, {'RIEKE_PREFERENCES_DIR': preferences.name})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.case=guard_fixture.GuardedBatchTests();self.case.setUp();self.addCleanup(self.case.doCleanups)
         self.service=self.case.case.service;self.store=self.case.store
         self.receipts=Table(('project_uuid','operation_uuid'))
@@ -444,6 +452,28 @@ class GroupTests(unittest.TestCase):
         with patch('disco.decisions.annotation_groups.OPERATION_BYTES',256),self.assertRaisesRegex(ValueError,'retained-memory'):
             self.groups.undo(body['operation_uuid'],{'operation_uuid':str(uuid.uuid4())},'OS actor')
         self.assertEqual((self.receipts.rows,self.case.case.records.rows),before)
+
+
+class GroupFixtureIsolationTests(unittest.TestCase):
+    def test_saved_same_name_author_does_not_change_group_fixture_or_outer_preferences(self):
+        with tempfile.TemporaryDirectory(prefix='disco-outer-preferences-') as folder:
+            profile = {'profile_uuid': str(uuid.uuid4()), 'display_name': getpass.getuser()}
+            path = Path(folder) / 'annotation-author.json'
+            original = json.dumps({'format': 'rieke-tag-author', 'version': 1,
+                                   'profile': profile, 'profiles': [profile]}).encode()
+            path.write_bytes(original)
+            with patch.dict(os.environ, {'RIEKE_PREFERENCES_DIR': folder}):
+                case = GroupTests()
+                try:
+                    case.setUp()
+                    self.assertNotEqual(os.environ['RIEKE_PREFERENCES_DIR'], folder)
+                    self.assertEqual(case.preview()['count'], 2)
+                    self.assertNotEqual(case.profile, profile['profile_uuid'])
+                finally:
+                    case.doCleanups()
+                self.assertEqual(os.environ['RIEKE_PREFERENCES_DIR'], folder)
+                self.assertEqual(path.read_bytes(), original)
+                self.assertEqual(list(Path(folder).iterdir()), [path])
 
 
 if __name__=='__main__':unittest.main()
