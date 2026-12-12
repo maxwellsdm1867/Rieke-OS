@@ -204,3 +204,17 @@ test('Quit observation categories cannot promote arbitrary failures or overflow 
   app.markQuitDelivered();app.exit={code:0,signal:null};assert.throws(()=>app.assertQuitHealthy(),/observation incomplete/);
   assert.equal(app.evidence().socket_error_observations.length,20);
 });
+
+for(const route of ['controller-close','debugger-wait'])test('pre-Quit socket errors after requested closure remain permanent: '+route,async()=>{
+  const {app}=await quitTransportFixture();
+  if(route==='controller-close')app.nodeTransport.close();
+  else app.readChunk('stderr',Buffer.from('Waiting for the debugger to disconnect...\n'));
+  const observations=app.evidence().socket_error_observations;
+  assert.equal(observations.length,1);assert.equal(observations[0].phase,'work');
+  assert.equal(observations[0].controller_close_requested,true);
+  assert.equal(app.errors.length,1,'The actual pre-request socket error must be a permanent failure');
+  assert.equal(app.evidence().provisional_quit_transport_errors.length,0);
+  app.markQuitRequested();app.markQuitDelivered();app.exit={code:0,signal:null};
+  assert.throws(()=>app.assertQuitHealthy(),/observation incomplete/);
+  assert.equal(app.errors.length,1,'Subsequent requested close must not duplicate or erase the failure');
+});

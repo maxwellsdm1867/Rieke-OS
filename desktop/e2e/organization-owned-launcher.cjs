@@ -171,6 +171,11 @@ class OwnedApplication {
     if(this.socketErrorObservations.length>=20){this.fail('Owned socket error observation bound exceeded');return;}
     this.socketErrorObservations.push({channel,phase:this.quitDelivered?'delivered':this.quitRequested?'requested':'work',
       controller_close_requested:observation.controller_close_requested===true});
+    // A controller socket close is not an application Quit request. Preserve
+    // an earlier error even when it followed that close; ordinary unexpected
+    // socket failures already record this permanent failure before closing.
+    if(!this.quitRequested&&observation.controller_close_requested===true&&
+       !this.errors.includes('Owned socket transport failed'))this.fail('Owned socket transport failed');
   }
   transportFailure(channel,message,kind) {
     if(kind==='socket-error'&&message==='Owned socket transport failed'&&this.quitRequested) {

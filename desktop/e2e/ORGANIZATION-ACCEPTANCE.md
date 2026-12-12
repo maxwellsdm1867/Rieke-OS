@@ -412,11 +412,12 @@ request/error observers once per actual page. Cold reopening accepts ordinary
 startup restoration or a visible launcher followed by the actual Open button;
 both require the same visible project name and existing UUID/path checks.
 
-The controller records whether it requested each instrumentation socket close.
-Errors delivered after that request do not retroactively fail an orderly client
-disconnect. Errors before the request remain failures. This does not waive the
-close event/deadline, actual application exit code, process/socket/port checks or
-admission retirement; a disconnected debugger never proves application exit.
+The controller records each instrumentation socket-close request and socket error.
+A controller close is not an application Quit: errors before the explicit Quit
+request remain permanent, including errors following controller-requested closure.
+During requested Quit, observations follow the complete shutdown proof above;
+protocol errors always remain fatal. Socket closure alone never proves application
+exit.
 
 Every initial/project/reopen binding checks sandbox, context isolation, disabled
 Node integration and web security on that exact scientific WebContents ID, with
