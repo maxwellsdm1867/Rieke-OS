@@ -1,8 +1,10 @@
 """Exercise verification through real Git histories and subprocess outcomes."""
 import hashlib
+import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,9 +23,8 @@ finally:
 
 class VerificationTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix='disco-verification-test-')
-        self.addCleanup(temporary.cleanup)
-        self.temp = Path(temporary.name).resolve()
+        self.temp = Path(tempfile.mkdtemp(prefix='disco-verification-test-')).resolve()
+        self.addCleanup(self.cleanup)
         self.root = self.temp / 'source with spaces'
         self.root.mkdir()
         self.git('init', '-q')
@@ -52,6 +53,14 @@ class VerificationTests(unittest.TestCase):
         self.base = self.commit()
         self.write('docs/change.md', 'A documentation-only change.\n')
         self.head = self.commit()
+
+    def cleanup(self):
+        for metadata in self.temp.rglob('.git'):
+            rows = subprocess.check_output(['git', '-C', str(metadata.parent), 'worktree', 'list', '--porcelain'], text=True)
+            worktrees = [Path(row.removeprefix('worktree ')).resolve() for row in rows.splitlines() if row.startswith('worktree ')]
+            self.assertTrue(worktrees and all(path.is_relative_to(self.temp) for path in worktrees),
+                            'External dependent worktree; retain fixture ' + str(self.temp))
+        shutil.rmtree(self.temp)
 
     def git(self, *args):
         return subprocess.check_output(['git', '-c', 'core.hooksPath=/dev/null', *args],
@@ -82,6 +91,172 @@ class VerificationTests(unittest.TestCase):
         self.assertFalse(value['desktop_release']['build_required'])
         self.assertEqual([row['id'] for row in value['checks']], ['architecture-metadata'])
         self.assertIn('independent-current-head-review', value['pending_requirements'])
+
+    def test_saved_pr_plan_validates_without_qualifying_or_executing_checks(self):
+        selected = self.cli('plan', '--base', self.base, '--profile', 'pr')
+        saved = self.temp / 'plan.json'
+        saved.write_text(json.dumps(selected))
+        digest = hashlib.sha256(saved.read_bytes()).hexdigest()
+        before = self.git('status', '--porcelain')
+        result = self.cli('validate-plan', '--base', self.base, '--plan', str(saved), '--sha256', digest)
+        self.assertEqual(result['status'], 'passed')
+        self.assertEqual(result['mode'], 'validate-plan')
+        self.assertEqual(result['plan_sha256'], digest)
+        self.assertEqual(result['source'], selected['source'])
+        self.assertEqual(result['pending_requirements'], ['independent-current-head-review'])
+        self.assertEqual(result['qualification'], 'none')
+        self.assertEqual(result['independent_review'], 'not-performed')
+        self.assertFalse(result['checks_executed'])
+        self.assertEqual(self.git('status', '--porcelain'), before)
+
+    def test_saved_plan_accepts_an_identical_clone_and_another_python_location(self):
+        self.write('new-tool.py', 'raise RuntimeError("must never run application code")\n')
+        self.commit()
+        selected = self.cli('plan', '--base', self.base)
+        saved = self.temp / 'plan.json'
+        saved.write_text(json.dumps(selected))
+        clone = self.temp / 'different runner checkout'
+        subprocess.run(['git', 'clone', '-q', str(self.root), str(clone)], check=True, capture_output=True)
+        self.root.rename(self.temp / 'retired original source')  # Artifact paths are now absent and must never be followed.
+        relocated_python = self.temp / 'python3'
+        relocated_python.symlink_to(sys.executable)
+        result = subprocess.run([str(relocated_python), '-B', str(clone / 'tools/verify.py'),
+            'validate-plan', '--base', self.base, '--plan', str(saved),
+            '--sha256', hashlib.sha256(saved.read_bytes()).hexdigest()], cwd=clone, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        validated = json.loads(result.stdout)
+        self.assertEqual(validated['source'], selected['source'])
+        self.assertEqual(validated['pending_requirements'], selected['pending_requirements'])
+        self.assertIn('native-scientific-baseline', validated['pending_requirements'])
+        self.assertFalse(validated['checks_executed'])
+        self.assertEqual(validated['qualification'], 'none')
+
+    def test_saved_plan_rejects_rebound_policy_identity_and_command_changes(self):
+        self.write('new-tool.py', '# code selection\n')
+        self.commit()
+        original = self.cli('plan', '--base', self.base)
+        marker = self.temp / 'artifact-command-executed'
+        changes = {
+            'format': lambda p: p.update(format='another-plan'),
+            'boolean-version': lambda p: p.update(version=True),
+            'source-profile': lambda p: p.update(profile='source'),
+            'diagnostic-profile': lambda p: p.update(profile='diagnostic'),
+            'head': lambda p: p['source'].update(head=self.base),
+            'tree': lambda p: p['source'].update(tree='a' * 40),
+            'dirty': lambda p: p['source'].update(dirty=True),
+            'base': lambda p: p.update(base='a' * 40),
+            'policy-hash': lambda p: p['input_sha256'].update({'tools/integration_scope.py': 'a' * 64}),
+            'harness-hash': lambda p: p['harness'].update(sha256='a' * 64),
+            'architecture': lambda p: p['architecture'].update(python_required=False),
+            'integration': lambda p: p['integration'].update(native=True),
+            'release': lambda p: p['desktop_release'].update(build_required=False),
+            'pending': lambda p: p.update(pending_requirements=[]),
+            'missing-check': lambda p: p['checks'].pop(),
+            'duplicate-check': lambda p: p['checks'].append(copy.deepcopy(p['checks'][0])),
+            'check-id': lambda p: p['checks'][0].update(id='different-check'),
+            'summary': lambda p: p['checks'][0].update(summary_kind='node'),
+            'command': lambda p: p['checks'][0].update(command=[sys.executable, '-c',
+                'from pathlib import Path; Path(' + repr(str(marker)) + ').write_text("ran")']),
+            'cwd': lambda p: p['checks'][0].update(cwd=str(self.temp)),
+            'python-shell': lambda p: p['checks'][0]['command'].__setitem__(0, '/bin/sh'),
+            'inconsistent-python': lambda p: p['checks'][1]['command'].__setitem__(0, '/elsewhere/python3'),
+            'relative-root': lambda p: p['harness'].update(root='source'),
+            'noncanonical-root': lambda p: p['harness'].update(root='/runner/../source'),
+            'unknown-field': lambda p: p.update(project_path=str(marker)),
+            'qualification': lambda p: p.update(qualification='pr'),
+            'independent-review': lambda p: p.update(independent_review='approved'),
+        }
+        saved = self.temp / 'changed-plan.json'
+        for name, change in changes.items():
+            with self.subTest(change=name):
+                selected = copy.deepcopy(original)
+                change(selected)
+                saved.write_text(json.dumps(selected))
+                result = self.cli('validate-plan', '--base', self.base, '--plan', str(saved),
+                    '--sha256', hashlib.sha256(saved.read_bytes()).hexdigest(), code=1)
+                self.assertEqual(result['status'], 'failed')
+                self.assertFalse(marker.exists())
+
+    def test_saved_plan_rejects_stale_or_dirty_checkout_wrong_root_and_mutable_base(self):
+        selected = self.cli('plan', '--base', self.base)
+        saved = self.temp / 'plan.json'
+        saved.write_text(json.dumps(selected))
+        args = ['validate-plan', '--base', self.base, '--plan', str(saved),
+                '--sha256', hashlib.sha256(saved.read_bytes()).hexdigest()]
+        self.cli('--root', str(ROOT), *args, code=1)
+        for base in ('HEAD~1', self.base[:8], '0' * 40, self.head):
+            self.cli('validate-plan', '--base', base, '--plan', str(saved), '--sha256', args[-1], code=1)
+        self.write('uncommitted.txt', 'dirty')
+        self.cli(*args, code=1)
+        self.commit()
+        self.cli(*args, code=1)
+
+    def test_saved_plan_checks_raw_digest_json_shape_and_bounded_regular_file(self):
+        selected = self.cli('plan', '--base', self.base)
+        raw = json.dumps(selected).encode()
+        saved = self.temp / 'plan.json'
+        saved.write_bytes(raw)
+        for digest in ('a' * 64, 'not-a-digest'):
+            result = self.cli('validate-plan', '--base', self.base, '--plan', str(saved), '--sha256', digest, code=1)
+            self.assertEqual(result['status'], 'failed')
+        payloads = [b'', b'{', b'[]', b'null', b'"text"', b'\xff',
+                    b'{"version":1,"version":1}', b'{"value":NaN}',
+                    b'[' * 1100 + b']' * 1100, b' ' * (4 * 1024 * 1024 + 1)]
+        for value in payloads:
+            with self.subTest(length=len(value), prefix=value[:30]):
+                saved.write_bytes(value)
+                self.cli('validate-plan', '--base', self.base, '--plan', str(saved),
+                         '--sha256', hashlib.sha256(value).hexdigest(), code=1)
+        saved.write_bytes(raw)
+        linked = self.temp / 'symlink-plan.json'
+        linked.symlink_to(saved)
+        fifo = self.temp / 'fifo-plan'
+        os.mkfifo(fifo)
+        for path in (linked, fifo, self.temp, self.temp / 'missing.json'):
+            result = subprocess.run([sys.executable, '-B', str(self.root / 'tools/verify.py'),
+                'validate-plan', '--base', self.base, '--plan', str(path),
+                '--sha256', hashlib.sha256(raw).hexdigest()], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertEqual(json.loads(result.stdout)['status'], 'failed')
+
+    def test_saved_plan_preserves_existing_owners_for_normal_stacked_and_documentation_changes(self):
+        base = self.base
+        for stage in ('documentation', 'normal', 'stacked-documentation'):
+            if stage == 'normal':
+                self.write('python/workspace-runtime.lock', '# changed dependency policy\n')
+                self.commit()
+            elif stage == 'stacked-documentation':
+                base = self.git('rev-parse', 'HEAD')
+                self.git('checkout', '-qb', 'stacked-child')
+                self.write('docs/next.md', 'A child PR documentation change.\n')
+                self.commit()
+            with self.subTest(stage=stage):
+                selected = self.cli('plan', '--base', base)
+                source_change = stage == 'normal'
+                self.assertEqual(selected['architecture']['documentation_only'], not source_change)
+                self.assertEqual(selected['integration'], {'native': source_change, 'install': source_change, 'pages': False})
+                saved = self.temp / (stage + '.json')
+                saved.write_text(json.dumps(selected))
+                result = self.cli('validate-plan', '--base', base, '--plan', str(saved),
+                                 '--sha256', hashlib.sha256(saved.read_bytes()).hexdigest())
+                self.assertEqual(result['pending_requirements'], selected['pending_requirements'])
+                guard = subprocess.check_output([sys.executable, '-B', str(self.root / 'tools/architecture_guard.py'),
+                    'plan', '--base', base], cwd=self.root, text=True)
+                guarded = json.loads(guard)
+                self.assertEqual(guarded.pop('status'), 'planned')
+                for receipt_field in ('source_sha256', 'guard_sha256', 'runtime'):
+                    guarded.pop(receipt_field)
+                self.assertEqual(selected['architecture'], guarded)
+                scope = self.temp / (stage + '-scope.txt')
+                subprocess.run([sys.executable, '-B', str(self.root / 'tools/integration_scope.py'),
+                    '--base', base, '--github-output', str(scope)], cwd=self.root, check=True,
+                    env={**os.environ, 'GITHUB_EVENT_NAME': 'push'})
+                self.assertEqual(selected['integration'], {name: value == 'true' for name, value in
+                    (line.split('=') for line in scope.read_text().splitlines())})
+                release = subprocess.check_output([sys.executable, '-B', str(self.root / 'tools/desktop_release_plan.py'),
+                    '--base', base, '--head', selected['source']['head'], '--output', str(self.temp / (stage + '-release.json'))],
+                    cwd=self.root, text=True)
+                self.assertEqual(selected['desktop_release'], json.loads(release))
 
     def test_unknown_executable_change_keeps_full_regression_and_qualification(self):
         self.write('new-tool.py', 'print("unknown executable")\n')

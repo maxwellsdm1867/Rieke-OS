@@ -440,6 +440,52 @@
   ],
   "contracts": [
     {
+      "id": "verification-plan",
+      "contract": {
+        "path": "tools/AGENTS.md",
+        "heading": "Unified verification and saved plans"
+      },
+      "affected_paths": [
+        "tools/verify.py",
+        "python/tests/test_verify.py",
+        "tools/integration_scope.py",
+        "tools/desktop_release_plan.py",
+        "tools/AGENTS.md"
+      ],
+      "rules": [
+        {
+          "language": "python",
+          "file": "tools/verify.py",
+          "allow": [
+            "__future__",
+            "argparse",
+            "hashlib",
+            "importlib.metadata",
+            "json",
+            "os",
+            "pathlib",
+            "platform",
+            "re",
+            "shutil",
+            "signal",
+            "stat",
+            "subprocess",
+            "sys",
+            "time",
+            "architecture_guard",
+            "desktop_release_plan",
+            "integration_scope"
+          ]
+        }
+      ],
+      "tests": {
+        "python": [
+          "python/tests/test_verify.py"
+        ],
+        "javascript": []
+      }
+    },
+    {
       "id": "p03-selection-reader",
       "contract": {
         "path": "docs/architecture/0.1.8-first-port-slices.md",
