@@ -63,17 +63,23 @@ def specification(namespace):
         cell = {'uuid': ident(key), 'path': prep + '/sources/cell-' + ident(key),
                 'label': 'Synthetic cell ' + ('A' if cell_index == 0 else 'B'),
                 'group_uuid': ident(key + '/group'), 'group_path': group,
-                'block_uuid': ident(key + '/block'), 'block_path': block, 'epoch_ids': []}
+                'block_uuid': ident(key + '/block'), 'block_path': block,
+                'block_properties': {'dataFileName': 'synthetic\\cell-' + ('A' if cell_index == 0 else 'B') + '.bin'},
+                'parsed_data_file': 'synthetic/cell-' + ('A' if cell_index == 0 else 'B') + '/',
+                'epoch_ids': []}
         for local in range(count):
             ordinal = len(value['epochs'])
             epoch_id = ident(f'{key}/epoch/{local}')
             stream_id = ident(f'{key}/epoch/{local}/response')
             epoch_path = block + '/epochs/epoch-' + epoch_id
+            # Symphony2Reader follows the animal's experiment link. Keep that
+            # exact locator in the oracle; its target is the canonical H5 stream.
+            stream_path = animal + '/experiment' + epoch_path[len(root):] + '/responses/Amp1-' + stream_id
             start = origin + dt.timedelta(seconds=ordinal)
             value['epochs'].append({'uuid': epoch_id, 'cell_uuid': cell['uuid'],
                 'group_uuid': cell['group_uuid'], 'block_uuid': cell['block_uuid'],
                 'ordinal': ordinal, 'path': epoch_path, 'stream_uuid': stream_id,
-                'stream_path': epoch_path + '/responses/Amp1-' + stream_id,
+                'stream_path': stream_path,
                 'start_ticks': ticks(start), 'end_ticks': ticks(start + dt.timedelta(microseconds=25600)),
                 'start_time': start.strftime('%m/%d/%Y %H:%M:%S:%f'),
                 'end_time': (start+dt.timedelta(microseconds=25600)).strftime('%m/%d/%Y %H:%M:%S:%f'),
@@ -118,7 +124,9 @@ def generate(path, oracle, np, h5py):
             attrs(block, uuid=cell['block_uuid'], label='Synthetic block', protocolID=oracle['protocol'],
                   startTimeDotNetDateTimeOffsetTicks=np.int64(rows[0]['start_ticks']),
                   endTimeDotNetDateTimeOffsetTicks=np.int64(rows[-1]['end_ticks']))
-            block.create_group('properties')
+            # The pinned parser requires a recorded data-file name even for
+            # PATCH acquisition, where samples live in this H5 and no BIN is read.
+            attrs(block.create_group('properties'), **cell['block_properties'])
             params = block.create_group('protocolParameters')
             attrs(params, **({k: v for k, v in rows[0]['parameters'].items() if k not in ('fixtureOrdinal','fixtureOverride')} | {'fixtureOverride':-1}))
             for row in rows:
@@ -145,8 +153,13 @@ def verify_raw(path, oracle, np, h5py):
         root=h5[oracle['root_path']]
         assert root.attrs['uuid'].decode()==oracle['experiment_uuid'] and root.attrs['label'].decode()==oracle['root_label']
         assert {key:value.decode() for key,value in root['properties'].attrs.items()}==oracle['root_properties']
+        for cell in oracle['cells']:
+            properties = h5[cell['block_path'] + '/properties']
+            assert {key: value.decode() for key, value in properties.attrs.items()} == cell['block_properties']
         for row in oracle['epochs']:
             stream = h5[row['stream_path']]
+            canonical = h5[row['path'] + '/responses/Amp1-' + row['stream_uuid']]
+            assert stream.id == canonical.id
             assert stream.attrs['uuid'].decode() == row['stream_uuid']
             assert float(stream.attrs['sampleRate']) == oracle['sample_rate']
             data = stream['data'][:]
@@ -185,6 +198,10 @@ def parse_preflight(source, target, parser_file, oracle):
         assert len(group['epoch_blocks']) == 1
         block = group['epoch_blocks'][0]
         assert block['protocolID'] == oracle['protocol']
+        expected_cell = next(item for item in oracle['cells'] if item['uuid'] == cell['uuid'])
+        assert block['properties'] == dict(expected_cell['block_properties'],
+                                            frameTimesMs=[None] * len(expected_cell['epoch_ids']))
+        assert block['dataFile'] == expected_cell['parsed_data_file']
         ids = []
         for epoch in block['epochs']:
             row = expected[epoch['uuid']]

@@ -203,7 +203,7 @@ class ArchitectureGuardTests(unittest.TestCase):
         self.assertTrue(result['javascript_required'])
 
     def test_unknown_versions_and_python_policy_are_not_implicitly_adopted(self):
-        for version in (0, 6, 99):
+        for version in (0, 7, 99):
             with self.subTest(version=version):
                 self.catalog['version'] = version
                 self.write_catalog()
@@ -1197,6 +1197,172 @@ class PythonNamedEntryPolicyTests(unittest.TestCase):
             'import disco.backup.snapshot as s\ns.__dict__["private"]',
         ):
             with self.subTest(source=source): self.fault(source)
+
+
+class CurrentPythonCyclePolicyTests(unittest.TestCase):
+    def test_real_catalog_cannot_accidentally_opt_out_via_fixture_compatibility(self):
+        catalog = json.loads((ROOT / CATALOG).read_text())
+        self.assertEqual(catalog['version'], 6, 'Legacy schema support is for fixtures, not a production policy downgrade')
+        self.assertEqual(catalog['python_module_policy']['cycle_ratchet']['baseline_commit'],
+                         '892a0b2f9dc5576ffc7c526bad18ec90819eabde')
+
+
+class PythonNamedEntryVersion6Tests(PythonNamedEntryPolicyTests):
+    """The complete named-entry fixture suite also keeps its v5 behavior in v6."""
+    def setUp(self):
+        super().setUp()
+        self.catalog['version'] = 6
+        self.catalog['python_module_policy']['cycle_ratchet'] = {
+            'baseline_commit': '1' * 40, 'reviewed_edges': []}
+
+    def cli(self, *args, success=True):
+        # One inherited compatibility test deliberately downgrades its fixture.
+        # Old schemas must not receive a field they have never admitted.
+        if self.catalog['version'] < 6:
+            self.catalog['python_module_policy'].pop('cycle_ratchet', None)
+        return super().cli(*args, success=success)
+
+
+class PythonCyclePolicyTests(unittest.TestCase):
+    """Actual guard CLI, synthetic source only; inspected code is never imported."""
+    write = PythonPackagePolicyTests.write
+    git = PythonPackagePolicyTests.git
+    cli = PythonPackagePolicyTests.cli
+    check = PythonPackagePolicyTests.check
+    fault = PythonPackagePolicyTests.fault
+    BACKUP = 'python/disco/backup'
+    RECOVERY = 'python/disco/recovery'
+    BRIDGE = 'python/bridge.py'
+    CLOCK = BACKUP + '/clock.py'
+    IMPLEMENTATION = RECOVERY + '/implementation.py'
+
+    def setUp(self):
+        PythonNamedEntryPolicyTests.setUp(self)
+        self.catalog['version'] = 6
+        self.ratchet = {'baseline_commit': '1' * 40, 'reviewed_edges': []}
+        self.catalog['python_module_policy']['cycle_ratchet'] = self.ratchet
+
+    def source(self, name, text, *allowed):
+        self.write(name, text)
+        for contract in self.catalog['contracts']:
+            for rule in contract['rules']:
+                if rule['file'] == name:
+                    rule['allow'] = list(allowed)
+                    return
+
+    def accept(self, pairs):
+        self.ratchet['reviewed_edges'] = [{'from': left, 'to': right} for left, right in sorted(pairs)]
+
+    def direct_cycle(self):
+        self.source(self.CLOCK, 'from disco.recovery import callback\nLIMIT = 8\ndef tick(): return 1\n', 'disco.recovery')
+        self.source(self.IMPLEMENTATION, 'from disco.backup.clock import tick\ndef callback(value): return value\n', 'disco.backup.clock')
+        return [(self.BACKUP, self.RECOVERY), (self.RECOVERY, self.BACKUP)]
+
+    def composition_cycle(self):
+        self.source(self.CLOCK, 'from disco.recovery import callback\nLIMIT = 8\ndef tick(): return 1\n', 'disco.recovery')
+        self.source(self.IMPLEMENTATION, 'import bridge\ndef callback(value): return value\n', 'bridge')
+        self.source(self.BRIDGE, 'from disco.backup.clock import tick\n')
+        return [(self.BACKUP, self.RECOVERY), (self.RECOVERY, self.BRIDGE), (self.BRIDGE, self.BACKUP)]
+
+    def test_public_import_cycle_fails_until_exact_edges_are_reviewed(self):
+        pairs = self.direct_cycle()
+        result = self.check(False)
+        self.assertIn('New cyclic Python dependency', result['error'])
+        self.assertRegex(result['error'], r'site python/disco/backup/clock.py:1 ->')
+        self.assertIn('return path ' + self.RECOVERY + ' -> ' + self.BACKUP, result['error'])
+        self.accept(pairs)
+        self.assertEqual(self.check()['checked'], ['metadata', 'python'])
+
+    def test_composition_file_cannot_hide_a_cross_owner_cycle(self):
+        self.composition_cycle()
+        error = self.check(False)['error']
+        self.assertIn('New cyclic Python dependency', error)
+        self.assertIn('return path ' + self.BACKUP + ' -> ' + self.RECOVERY + ' -> ' + self.BRIDGE, error)
+
+    def test_new_chord_inside_an_existing_component_is_rejected(self):
+        self.accept(self.composition_cycle())
+        self.check()
+        self.source(self.CLOCK, 'import bridge\nfrom disco.recovery import callback\nLIMIT = 8\ndef tick(): return 1\n',
+                    'bridge', 'disco.recovery')
+        error = self.check(False)['error']
+        self.assertIn('New cyclic Python dependency: ' + self.BACKUP + ' -> ' + self.BRIDGE, error)
+        self.assertIn('return path ' + self.BRIDGE + ' -> ' + self.BACKUP, error)
+
+    def test_permitted_acyclic_edges_and_test_imports_are_not_cycle_debt(self):
+        self.source(self.CLOCK, 'from disco.recovery import callback\nLIMIT = 8\ndef tick(): return 1\n', 'disco.recovery')
+        self.source(self.IMPLEMENTATION, 'import bridge\ndef callback(value): return value\n', 'bridge')
+        self.source(self.BRIDGE, 'VALUE = 3\n')
+        self.check()
+        self.write('python/tests/test_central.py', 'from disco.backup.clock import tick\nfrom disco.recovery import callback\n')
+        self.check()
+
+    def test_removed_cycle_requires_pruning_then_passes(self):
+        self.accept(self.direct_cycle())
+        self.check()
+        self.source(self.IMPLEMENTATION, 'def callback(value): return value\n')
+        self.assertIn('Unused Python cycle exception', self.check(False)['error'])
+        self.accept([])
+        self.check()
+
+    def test_relative_and_nested_imports_cannot_hide_cycle(self):
+        self.source(self.CLOCK, 'LIMIT = 8\ndef tick():\n from ..recovery import callback\n return 1\n', 'disco.recovery')
+        self.source(self.IMPLEMENTATION, 'def callback(value):\n from ..backup.clock import tick\n return value\n', 'disco.backup.clock')
+        self.assertIn('New cyclic Python dependency', self.check(False)['error'])
+
+    def test_version_five_retains_its_original_non_cycle_policy(self):
+        self.direct_cycle()
+        self.catalog['version'] = 5
+        del self.catalog['python_module_policy']['cycle_ratchet']
+        self.check()
+        self.catalog['version'] = 6
+        self.catalog['python_module_policy']['cycle_ratchet'] = self.ratchet
+        self.assertIn('New cyclic Python dependency', self.check(False)['error'])
+
+    def test_cycle_exceptions_do_not_waive_private_test_or_loader_policy(self):
+        self.accept(self.direct_cycle())
+        for source, message in (
+            ('import disco.backup.private as hidden\n', 'private Python'),
+            ('from fixture_support import VALUE\n', 'production cannot import Python test'),
+            ('from importlib import import_module as load\nload("disco.backup.clock")\n', 'dynamic access'),
+        ):
+            with self.subTest(source=source):
+                self.assertIn(message, self.fault(source))
+
+    def test_unknown_duplicate_unsorted_test_and_internal_nodes_fail_shape_validation(self):
+        pairs = self.direct_cycle()
+        bad_edges = [
+            [{'from': self.BACKUP, 'to': 'python/missing.py'}],
+            [{'from': self.BACKUP, 'to': self.BACKUP}],
+            [{'from': self.BACKUP, 'to': 'python/tests/test_central.py'}],
+            [{'from': self.CLOCK, 'to': self.RECOVERY}],
+            [{'from': self.BACKUP, 'to': self.RECOVERY}] * 2,
+            [{'from': a, 'to': b} for a, b in reversed(sorted(pairs))],
+        ]
+        for entries in bad_edges:
+            with self.subTest(entries=entries):
+                self.ratchet['reviewed_edges'] = entries
+                self.assertIn('cycle', self.check(False, 'metadata')['error'])
+        self.ratchet['reviewed_edges'] = []
+        self.ratchet['baseline_commit'] = 'HEAD'
+        self.assertIn('exact source commit', self.check(False, 'metadata')['error'])
+        self.ratchet['baseline_commit'] = '1' * 40
+        del self.catalog['python_module_policy']['cycle_ratchet']
+        self.assertIn('Invalid catalog fields', self.check(False, 'metadata')['error'])
+
+    def test_v6_keeps_frontend_named_entry_and_duplicate_test_validation(self):
+        entries = self.catalog['javascript_module_policy']['modules'][0]['public_entries']
+        self.check(language='metadata')
+        entries[0]['exports'] = ['*']
+        self.assertIn('Public exports cannot contain a star', self.check(False, 'metadata')['error'])
+        entries[0]['exports'] = ['value']
+        self.catalog['contracts'][0]['tests']['python'].append('python/tests/test_central.py')
+        self.assertIn('Duplicate test path', self.check(False, 'metadata')['error'])
+
+    def test_inspected_application_code_is_never_executed(self):
+        marker = self.root / 'must-not-exist'
+        self.source(self.BRIDGE, 'from pathlib import Path\nPath(' + repr(str(marker)) + ').touch()\n')
+        self.check()
+        self.assertFalse(marker.exists())
 
 
 class MappedRunnerFailureTests(unittest.TestCase):
