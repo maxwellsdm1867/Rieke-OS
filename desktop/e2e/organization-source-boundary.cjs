@@ -775,15 +775,15 @@ class SourceBoundary {
     for(const [cell,offset] of [[0,0],[0,60],[1,0]])witness.push(await this.treePage(a.oracle,cell,offset,true));
     const focusProof=await this.moveSelectionFocus();
     const next=a.oracle.epochs[61];
-    await a.page.getByRole('button',{name:'Split tree',exact:true}).click();
+    const listCollapse=await this.collapseLiveList(label,focusProof,bar,before.query_revision);
     const priorFocus=(await this.treePage(a.oracle,0,60,true))[0];
     const defocused={...priorFocus,focused_epoch_uuid:next.uuid};
     await bar.getByLabel('63 epochs selected',{exact:true}).waitFor();
     const selected=selectedWitness(witness,a.oracle,defocused);
-    await this.save(label+'-selected-dom',{pages:witness,defocused,focus_proof:focusProof,selected_epoch_uuids:selected,...complete});
+    await this.save(label+'-selected-dom',{pages:witness,defocused,focus_proof:focusProof,list_collapse:listCollapse,selected_epoch_uuids:selected,...complete});
     await bar.getByRole('button',{name:'Deselect all',exact:true}).click();await bar.waitFor({state:'hidden'});
     const trace=await this.trace(a.oracle,a.fixtureReceipt.h5_sha256);
-    await a.screenshot(label);return {complete_selection:complete,visible_selected_epoch_ids:selected,trace};
+    await a.screenshot(label);return {complete_selection:complete,visible_selected_epoch_ids:selected,list_collapse:listCollapse,trace};
   }
   async listDates(browser) {
     const dates=browser.locator('details.cell-tree-date');
@@ -813,6 +813,61 @@ class SourceBoundary {
     assert.match(await current.getAttribute('aria-label'),/ epoch 1$/);
     return {focused_epoch_uuid:cell.epoch_ids[0],cell_uuid:cell.uuid,visible_cell_row:1,
       renderer_page_request_id:receipt.request_id,keyboard_action:'ArrowDown'};
+  }
+  async collapseLiveList(label,focus,bar,queryRevision) {
+    const a=this.a,page=a.page,session=a.session,protocol=this.pinId,cell=a.oracle.cells[1];
+    assert.ok(['live-first','main-return','reopened-main'].includes(label));
+    assert.equal(focus.cell_uuid,cell.uuid);assert.equal(focus.focused_epoch_uuid,cell.epoch_ids[0]);
+    const read=this.requestObservations.find(row=>row.request_id===focus.renderer_page_request_id);
+    assert.ok(read&&read.page===page&&read.session_id===session&&!read.controller_read&&!read.frozen_window);
+    assert.equal(read.phase,'main');assert.equal(read.method,'GET');assert.equal(read.path,`/api/protocols/${protocol}/epochs`);
+    await a.poll(()=>read.transport_state!=='pending');
+    const receipt=auxiliaryCellRead(read,a.oracle,queryRevision,this.binding);
+    assert.equal(receipt.cell_uuid,cell.uuid);assert.equal(receipt.offset,0);
+    const panel=page.locator('[data-retained-panel="inspect"][data-retained-panel-active="true"]:visible');
+    const inspector=panel.locator('.epoch-inspector-mode:visible');
+    const button=name=>inspector.getByRole('button',{name,exact:true});
+    const list=inspector.locator('.tree-scroll[aria-label="Date, cell and epoch overview"]:visible');
+    const visible=async control=>{assert.equal(await control.count(),1);assert.ok(await control.isVisible());};
+    const selected=async()=>{
+      assert.equal(this.phase,'main');assert.ok(!this.frozenWindowActive);assert.deepEqual(a.receipt.failures,[]);
+      assert.equal(a.page,page);assert.equal(a.session,session);assert.equal(this.pinId,protocol);
+      await visible(panel);await visible(inspector);
+      const pin=page.locator(`[data-protocol-shortcut="${protocol}"]:visible button.protocol-nav`);
+      await visible(pin);assert.equal(await pin.getAttribute('aria-current'),'page');
+      assert.equal(await panel.locator('[role="alert"]:visible, .ht-preparation:visible').count(),0);
+      await visible(bar);
+      for(const metric of ['63 epochs selected','2 selected cells'])await visible(bar.getByLabel(metric,{exact:true}));
+    };
+    const snapshot=async()=>{
+      await selected();await visible(list);
+      assert.equal(await button('Epochs').getAttribute('aria-pressed'),'true');
+      assert.equal(await button('Split tree').getAttribute('aria-pressed'),'false');
+      // Count mounted descendants including hidden descendants of closed details.
+      const count=selector=>list.locator(selector).count();
+      assert.equal(await count('.inspection-cell-tree[data-inspection-membership-ready="true"]'),1);
+      assert.equal(await count('details.cell-tree-date'),1);assert.equal(await count('details.cell-tree-cell'),2);
+      assert.equal(await count('[role="alert"]'),0);
+      return {open_dates:await count('details.cell-tree-date[open]'),open_cells:await count('details.cell-tree-cell[open]'),
+        mounted_page_nodes:await count('[data-inspection-page-ready]'),epoch_rows:await count('.cell-tree-epoch')};
+    };
+    const before=await snapshot();
+    assert.equal(before.open_dates,1);assert.ok(before.open_cells>0&&before.mounted_page_nodes>0&&before.epoch_rows>=2);
+    const current=list.locator('.cell-tree-epoch > button[aria-current="true"]');
+    await visible(current);assert.match(await current.getAttribute('aria-label'),/ epoch 1$/);
+    const collapse=button('Collapse all');await visible(collapse);assert.ok(await collapse.isEnabled());
+    await collapse.click();
+    const closed=await a.poll(async()=>{
+      const state=await snapshot();return Object.values(state).every(count=>count===0)?state:false;
+    });
+    assert.ok(closed,'Live Epochs pages remain mounted');
+    const split=button('Split tree');await visible(split);assert.ok(await split.isEnabled());await split.click();
+    assert.ok(await a.poll(async()=>await split.getAttribute('aria-pressed')==='true'&&
+      await button('Epochs').getAttribute('aria-pressed')==='false'&&await list.count()===0),'Split tree did not replace Epochs');
+    await selected();
+    return {transition:label,session_id:session,protocol_uuid:protocol,action:'Collapse all',
+      focus_read:{...receipt,transport_state:read.transport_state,status:read.completion.status,query_revision:queryRevision,binding_version:this.binding},
+      dates:1,cells:2,before,closed,selected_epochs:63,selected_cells:2,split_tree_active:true,visible_lists:0};
   }
   async importSecond() {
     const a=this.a;this.phase='second-import';await this.fixture();await this.stageSecond();

@@ -295,3 +295,93 @@ test('observer decodes real bounded binary bytes and refuses scientific writes',
   page.emit('request',request(origin+`/api/protocols/${protocol}/workbench/merge-all`,'POST',{}));
   assert.equal(a.receipt.failures[0].kind,'boundary-request-observation');assert.throws(()=>scenario.current());
 });
+
+function liveCollapseFixture(fault='none'){
+  const {a,page,scenario:s}=observed(),calls=[];
+  a.oracle=oracle();a.poll=async fn=>{for(let i=0;i<3;i++){const value=await fn();if(value)return value;}throw Error('Bounded observation expired');};
+  s.phase='main';s.pinId=protocol;s.binding=1;
+  const cell=a.oracle.cells[1],focus={cell_uuid:cell.uuid,focused_epoch_uuid:cell.epoch_ids[0],renderer_page_request_id:107};
+  const read={request_id:107,page,session_id:a.session,phase:'main',controller_read:false,frozen_window:false,
+    method:'GET',path:'/api/protocols/'+protocol+'/epochs',transport_state:'finished',
+    completion:{status:200,sha256:'a'.repeat(64),value:{expected_binding_version:1,query_revision:'query',offset:0,limit:60,total:2,
+      epochs:cell.epoch_ids.map(epoch_uuid=>({epoch_uuid,cell_uuid:cell.uuid}))}}};
+  read.url=origin+read.path+'?cell_uuid='+cell.uuid+'&limit=60&offset=0';s.requestObservations.push(read);
+  let closed=false,split=false;
+  const visible={count:async()=>1,isVisible:async()=>true,isEnabled:async()=>true};
+  const node=n=>({count:async()=>n,isVisible:async()=>n>0});
+  const bar={...visible,getByLabel:(label,{exact})=>{
+    assert.equal(exact,true);assert.ok(['63 epochs selected','2 selected cells'].includes(label));
+    return node(closed&&fault===label?0:1);
+  }};
+  const list={...visible,count:async()=>split&&fault!=='list-remains'?0:fault==='duplicate-list'?2:1,
+    locator:q=>{
+      switch(q){
+        case '.inspection-cell-tree[data-inspection-membership-ready="true"]':return node(fault==='unready'?0:1);
+        case 'details.cell-tree-date':return node(fault==='lost-date'&&closed?0:1);
+        case 'details.cell-tree-cell':return node(fault==='lost-cell'&&closed?1:2);
+        case '[role="alert"]':return node(fault==='hidden-error'?1:0);
+        case 'details.cell-tree-date[open]':return node(!closed||fault==='open-date'?1:0);
+        case 'details.cell-tree-cell[open]':return node(!closed||fault==='open-cell'?1:0);
+        case '[data-inspection-page-ready]':return node(!closed||fault==='mounted-page'?2:0);
+        case '.cell-tree-epoch':return node(!closed||fault==='mounted-row'?2:0);
+        case '.cell-tree-epoch > button[aria-current="true"]':return {...visible,getAttribute:async()=>fault==='wrong-focus'?'Cell epoch 2':'Cell epoch 1'};
+        default:throw Error('Unexpected list selector '+q);
+      }
+    }};
+  const inspector={...visible,locator:q=>{assert.equal(q,'.tree-scroll[aria-label="Date, cell and epoch overview"]:visible');return list;},
+    getByRole:(role,{name,exact})=>{
+      assert.equal(role,'button');assert.equal(exact,true);
+      if(name==='Collapse all')return {...visible,count:async()=>fault==='duplicate-button'?2:1,isEnabled:async()=>fault!=='disabled',
+        click:async()=>{assert.ok(!closed&&!split);calls.push(name);closed=true;}};
+      assert.ok(['Epochs','Split tree'].includes(name));
+      return {...visible,getAttribute:async attr=>{
+        assert.equal(attr,'aria-pressed');return String(name==='Epochs'?!split&&fault!=='wrong-mode':split&&fault!=='split-inactive');
+      },click:async()=>{assert.equal(name,'Split tree');assert.ok(closed&&!split);calls.push(name);split=true;}};
+    }};
+  const panel={...visible,locator:q=>q==='.epoch-inspector-mode:visible'?inspector:node(fault==='alert'?1:0)};
+  page.locator=q=>q.startsWith('[data-retained-panel=')?panel:{...visible,getAttribute:async()=>fault==='foreign-pin'?null:'page'};
+  return {a,s,read,focus,calls,bar,run:(label='live-first')=>s.collapseLiveList(label,focus,bar,'query')};
+}
+for(const label of ['live-first','main-return','reopened-main'])test('live Epochs collapses before Split tree with complete selection '+label,async()=>{
+  const f=liveCollapseFixture(),proof=await f.run(label);
+  assert.deepEqual(f.calls,['Collapse all','Split tree']);assert.equal(proof.focus_read.request_id,107);
+  assert.equal(proof.focus_read.response_sha256,'a'.repeat(64));assert.equal(proof.session_id,f.a.session);
+  assert.equal(proof.transition,label);assert.deepEqual(proof.closed,{open_dates:0,open_cells:0,mounted_page_nodes:0,epoch_rows:0});
+  assert.equal(proof.selected_epochs,63);assert.equal(proof.selected_cells,2);assert.equal(proof.visible_lists,0);
+});
+for(const fault of ['duplicate-list','duplicate-button','disabled','alert','wrong-mode','foreign-pin','unready','hidden-error','wrong-focus',
+  'open-date','open-cell','mounted-page','mounted-row','lost-date','lost-cell','63 epochs selected','2 selected cells','list-remains','split-inactive'])
+  test('live list collapse refuses '+fault,async()=>{
+    const f=liveCollapseFixture(fault);await assert.rejects(f.run());
+    assert.equal(f.calls.includes('Split tree'),['list-remains','split-inactive'].includes(fault));
+    assert.ok(f.calls.filter(name=>name==='Collapse all').length<=1);
+  });
+for(const [name,change] of [
+  ['frozen',f=>f.s.frozenWindowActive=true],['not live Main',f=>f.s.phase='main-entry'],['foreign page',f=>f.read.page={}],
+  ['old session',f=>f.read.session_id='old'],['controller',f=>f.read.controller_read=true],['wrong cell',f=>f.focus.cell_uuid=uid(999)],
+  ['wrong focus',f=>f.focus.focused_epoch_uuid=uid(999)],['pending',f=>f.read.transport_state='pending'],
+  ['failed',f=>f.read.transport_state='failed'],['undecoded',f=>delete f.read.completion],['HTTP failure',f=>f.read.completion.status=409],
+  ['wrong query',f=>f.read.completion.value.query_revision='other'],['wrong membership',f=>f.read.completion.value.epochs=[]],
+  ['different binding',f=>f.read.completion.value.expected_binding_version=2]
+])test('live collapse requires the actual current focus receipt '+name,async()=>{
+  const f=liveCollapseFixture();change(f);await assert.rejects(f.run());assert.deepEqual(f.calls,[]);
+});
+test('live workflow records the collapse between focus and defocused row check before deselection',async()=>{
+  const {s,a,focus,calls,bar}=liveCollapseFixture(),page=a.page,locate=page.locator;
+  page.locator=q=>q.startsWith('.hierarchy-tree')?{click:async()=>{}}:locate(q);
+  page.getByRole=(role,{name})=>{assert.equal(role,'status');assert.equal(name,'Current selection');return bar;};
+  const metric=bar.getByLabel;
+  bar.getByLabel=(...args)=>({...metric(...args),waitFor:async()=>{}});
+  bar.waitFor=async()=>{};bar.getByRole=(_role,{name})=>({click:async()=>calls.push(name)});
+  s.openMain=async()=>{};s.mainSnapshot=async()=>({binding:1,query_revision:'query'});
+  s.current=()=>selection(a.oracle).map(row=>({...row,path:'/api/protocols/'+protocol+'/epochs'}));
+  const pages=dom(a.oracle);
+  s.treePage=async(_truth,index,offset)=>{if(calls.includes('Split tree'))calls.push('check-defocused');return pages[index===1?2:offset===60?1:0];};
+  s.moveSelectionFocus=async()=>{calls.push('focus');return focus;};
+  let saved;s.save=async(name,value)=>{saved=value;calls.push(name);};
+  a.fixtureReceipt={};s.trace=async()=>({});a.screenshot=async()=>{};
+  const result=await s.live('live-first');
+  assert.deepEqual(calls,['Select all','focus','Collapse all','Split tree','check-defocused','live-first-selected-dom','Deselect all']);
+  assert.deepEqual(result.list_collapse,saved.list_collapse);assert.equal(saved.list_collapse.focus_read.transport_state,'finished');
+  assert.equal(saved.list_collapse.focus_read.status,200);assert.equal(saved.selected_epoch_uuids.length,63);
+});

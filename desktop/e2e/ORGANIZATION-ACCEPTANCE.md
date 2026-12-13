@@ -769,8 +769,15 @@ query/selection/binding authority. Visible hierarchy UUIDs and selected states
 are collected across cell A's 60/1 pages and cell B's 2 rows. Because hierarchy
 styling also marks the focused row, the documented ArrowDown inspector shortcut
 moves focus without changing targets. The cell list's public current-row marker,
-bound to its renderer page, proves the new focus; the former focus must still be
-selected in the hierarchy. This proves the final
+bound to its renderer page, proves the new focus. While the live Main Epochs
+list is still active, the harness verifies the finished and decoded cell page,
+then clicks the ordinary Collapse all button once. The single date and both
+cell disclosures must remain mounted with no open branches, mounted page
+nodes, epoch rows or list errors. The current selection must remain 63 epochs
+and two cells. Only then may Split tree replace the list. The selected DOM
+artifact and live receipt retain a bounded `list_collapse` witness with the
+focus request identity, session, transition and counts. The former focus must
+still be selected in the hierarchy. This proves the final
 63-UUID selection, not absence of transient partial publication.
 
 UI import B must leave Main at A63 and produce pending B63. Opening Workbench
