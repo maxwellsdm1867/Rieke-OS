@@ -1402,10 +1402,58 @@ class SourceBoundary {
     this.branchNavigation=null;this.frozenWindowActive=false;return result;
   }
   async trace(oracle,source,context=null) {
-    const a=this.a,epoch=oracle.epochs[60];await this.treePage(oracle,0,60);
-    const after=this.sequence;await a.page.locator(`.hierarchy-tree:visible [data-epoch-uuid="${epoch.uuid}"]`).click();
-    await a.page.getByRole('region',{name:'Recorded response viewer',exact:true}).waitFor();
-    await a.page.waitForFunction(()=>{const canvas=document.querySelector('.tv-base');return canvas?.width>0&&!document.querySelector('.tv-loading')&&!document.querySelector('.tv-error');});
+    const a=this.a,epoch=oracle.epochs[60],page=a.page,session=a.session,project=a.project,protocol=this.pinId,binding=this.binding;
+    const scope=context?'workbench':'inspect',candidate=context?.candidate_revision_uuid,revision=context?.candidate_scope_revision;
+    const panel=page.locator(`[data-retained-panel="${scope}"][data-retained-panel-active="true"]:visible`);
+    const owner=context?panel.locator('.incoming-browser[aria-label="Incoming epoch browser"]:visible'):panel;
+    const inspector=owner.locator('.epoch-inspector-mode:visible');
+    const tab=page.getByRole('tab',{name:context?'Workbench':'Inspect',exact:true});
+    const pin=page.locator(`[data-protocol-shortcut="${protocol}"]:visible button.protocol-nav`);
+    const unique=async(locator,name)=>{
+      assert.equal(await locator.count(),1,'Expected one active '+name);
+      assert.ok(await locator.isVisible(),'Hidden '+name);
+    };
+    const current=()=>{
+      assert.ok(a.page===page&&a.session===session&&a.project===project&&this.pinId===protocol&&this.binding===binding,
+        'Trace page or service authority changed');
+      assert.deepEqual(a.receipt.failures,[]);
+      if(context)assert.ok(this.phase==='frozen-browse'&&this.frozenWindowActive&&this.context===context&&
+        context.candidate_scope_revision===revision&&context.candidate_revision_uuid===candidate&&
+        context.expected_binding_version===binding&&this.second.oracle===oracle,'Incoming trace authority changed');
+      else assert.ok(this.phase==='main'&&!this.frozenWindowActive&&a.oracle===oracle,'Main trace authority changed');
+    };
+    const active=async()=>{
+      current();
+      await unique(tab,'trace tab');assert.equal(await tab.getAttribute('aria-selected'),'true');
+      await unique(pin,'trace pin');assert.equal(await pin.getAttribute('aria-current'),'page');
+      await unique(panel,'trace panel');if(context)await unique(owner,'Incoming browser');
+      await unique(inspector,'epoch inspector');
+      current();
+    };
+    await this.treePage(oracle,0,60);
+    if(context)this.frozenStage='trace';
+    await active();
+    const target=inspector.locator(`.hierarchy-tree:visible [data-epoch-uuid="${epoch.uuid}"]`);
+    await unique(target,'trace epoch');assert.ok(await target.isEnabled());
+    const after=this.sequence;await target.click();
+    const viewer=inspector.getByRole('region',{name:'Recorded response viewer',exact:true});
+    const canvas=viewer.locator('canvas.tv-base:visible');
+    const cursor=viewer.getByRole('spinbutton',{name:'Exact sample index for cursor',exact:true});
+    const output=viewer.getByRole('status',{name:'Recorded sample readout',exact:true});
+    const position=inspector.locator('.epoch-navigation:visible > span:visible');
+    const ready=async()=>{
+      await active();
+      const count=await viewer.count();assert.ok(count<=1,'Duplicate active trace viewers');
+      if(!count||!await viewer.isVisible())return false;
+      assert.equal(await viewer.locator('.tv-error, [role="alert"]').count(),0,'Active trace error');
+      if(await viewer.locator('.tv-loading, .tv-previous-trace').count())return false;
+      if(!await position.count()||await position.textContent()!=='Epoch 61 of 63 matching epochs')return false;
+      await unique(canvas,'trace canvas');
+      if(!await canvas.evaluate(node=>node.width>0&&node.height>0))return false;
+      await unique(cursor,'trace cursor');await unique(output,'trace readout');
+      return cursor.isEnabled();
+    };
+    await a.poll(ready);
     const detailPath=context?'/api'+context.root+`/epochs/${epoch.uuid}`:`/api/epochs/${epoch.uuid}`;
     const detail=await a.api(detailPath+(context?'?candidate_scope_revision='+encodeURIComponent(context.candidate_scope_revision):''));
     // A prior focus in the same current authority may reuse its real observed
@@ -1413,11 +1461,29 @@ class SourceBoundary {
     const record=await a.poll(()=>this.current().filter(row=>row.path.endsWith(`/epochs/${epoch.uuid}/trace`)&&row.status===200).at(-1));
     const offered=context?(this.current().filter(row=>row.value?.trace_read_context&&row.value.candidate_scope_revision===context.candidate_scope_revision).at(-1)?.value.trace_read_context||context.trace_read_context||context):null;
     const proof=traceWitness(record,detail,oracle,source,context?traceAuthority(offered,context,a.project,this.pinId):null);
-    await a.page.getByRole('spinbutton',{name:'Exact sample index for cursor',exact:true}).fill('17');
-    await a.poll(async()=>await a.page.getByLabel('Recorded sample index',{exact:true}).textContent()==='17'&&
-      await a.page.getByLabel('Time from stream start in seconds',{exact:true}).textContent()==='0.0017 s'&&
-      await a.page.getByLabel('Recorded response and scientific units',{exact:true}).textContent()==='60.06640625 pA');
-    return {...proof,reused_observed_request:record.request_id<=after,cursor_sample:17,cursor_value:60.06640625};
+    assert.ok(await ready(),'Trace viewer lost readiness before cursor input');
+    const handle=await viewer.elementHandle();
+    try{
+      await cursor.fill('17');
+      const fields=[['Recorded sample index','17'],['Time from stream start in seconds','0.0017 s'],
+        ['Recorded response and scientific units','60.06640625 pA']];
+      await a.poll(async()=>{
+        assert.ok(await ready(),'Trace viewer lost readiness during cursor readback');
+        assert.ok(await viewer.evaluate((node,prior)=>node===prior,handle),'Active trace viewer was replaced');
+        if(await cursor.inputValue()!=='17')return false;
+        for(const [name,expected] of fields){
+          const label=output.getByLabel(name,{exact:true});
+          await unique(label,name);
+          if(await label.textContent()!==expected)return false;
+        }
+        await active();
+        assert.ok(await viewer.evaluate((node,prior)=>node===prior,handle),'Trace viewer changed during sample check');
+        current();return true;
+      });
+    }finally{await handle.dispose();}
+    current();
+    return {...proof,reused_observed_request:record.request_id<=after,cursor_sample:17,cursor_value:60.06640625,
+      cursor_time_seconds:0.0017,active_panel:scope,unique_visible_viewer:true};
   }
   async reopen() {
     await this.a.reopenProject();

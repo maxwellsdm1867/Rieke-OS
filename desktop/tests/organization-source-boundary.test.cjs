@@ -385,3 +385,78 @@ test('live workflow records the collapse between focus and defocused row check b
   assert.deepEqual(result.list_collapse,saved.list_collapse);assert.equal(saved.list_collapse.focus_read.transport_state,'finished');
   assert.equal(saved.list_collapse.focus_read.status,200);assert.equal(saved.selected_epoch_uuids.length,63);
 });
+
+function traceViewerFixture(incoming,fault=''){
+  const {page,a,scenario:s}=observed(),truth=oracle(incoming),sample=trace(truth),events=[];
+  const panelName=incoming?'workbench':'inspect',ctx=incoming?{...context,candidate_revision_uuid:candidate,expected_binding_version:1}:null;
+  const path='/api'+(incoming?ctx.root:'')+'/epochs/'+sample.row.uuid+'/trace';
+  const query='?stream_uuid='+sample.row.stream_uuid+(incoming?'&candidate_scope_revision=scope':'');
+  s.records.push({...sample.record,page,session_id:a.session,path,url:origin+path+query,controller_read:false,sha256:'c'.repeat(64)});
+  a.project='project';a.oracle=incoming?oracle():truth;a.api=async()=>sample.detail;
+  a.poll=async fn=>{for(let i=0;i<2;i++){const result=await fn();if(result)return result;}throw Error('Bounded observation expired');};
+  Object.assign(s,{phase:incoming?'frozen-browse':'main',context:ctx,second:{oracle:truth},pinId:protocol,binding:1,
+    frozenWindowActive:incoming,treePage:async()=>{s.frozenStage='tree-page';}});
+  const control=(name,extra={})=>({count:async()=>fault==='duplicate-'+name?2:1,isVisible:async()=>fault!=='hidden-'+name,
+    isEnabled:async()=>fault!=='disabled-'+name,...extra});
+  const viewerNode={},handle={dispose:async()=>events.push('released')};
+  const fieldValues=new Map([['Recorded sample index','17'],['Time from stream start in seconds','0.0017 s'],['Recorded response and scientific units','60.06640625 pA']]);
+  const output=control('output',{getByLabel:(name,options)=>{
+    assert.ok(options.exact&&fieldValues.has(name));
+    return control('field',{textContent:async()=>fault===name?'incorrect':fieldValues.get(name)});
+  }});
+  const cursor=control('cursor',{fill:async value=>{
+    assert.equal(value,'17');events.push('fill');
+    if(fault==='page')a.page={};
+    if(fault==='session')a.session='changed';
+    if(fault==='project')a.project='changed';
+    if(fault==='pin')s.pinId='changed';
+    if(fault==='binding')s.binding++;
+    if(fault==='context')s.context={...ctx};
+    if(fault==='scope')ctx.candidate_scope_revision='changed';
+    if(fault==='phase')s.phase='other';
+    if(fault==='guard')s.frozenWindowActive=false;
+  },inputValue:async()=>fault==='cursor-index'?'18':'17'});
+  const viewer=control('viewer',{elementHandle:async()=>handle,
+    evaluate:async(fn,expected)=>{assert.equal(expected,handle);return fn(viewerNode,fault==='replacement'?{}:viewerNode);},
+    getByRole:(role,{name,exact})=>{
+      assert.equal(exact,true);
+      if(role==='spinbutton'){assert.equal(name,'Exact sample index for cursor');return cursor;}
+      assert.equal(role,'status');assert.equal(name,'Recorded sample readout');return output;
+    },locator:selector=>{
+      if(selector==='canvas.tv-base:visible')return control('canvas',{evaluate:async fn=>fn({width:fault==='empty-canvas'?0:100,height:50})});
+      return {count:async()=>selector.includes('.tv-error')?Number(fault==='error'):Number(fault==='loading')};
+    }});
+  const inspector=control('inspector',{
+    locator:selector=>{
+      if(selector.includes('epoch-navigation'))return control('position',{textContent:async()=>fault==='position'?'Wrong':'Epoch 61 of 63 matching epochs'});
+      assert.ok(selector.includes(sample.row.uuid));return control('epoch',{click:async()=>events.push('focus')});
+    },
+    getByRole:(role,{name,exact})=>{assert.equal(role,'region');assert.equal(name,'Recorded response viewer');assert.equal(exact,true);return viewer;}
+  });
+  const owner=control('owner',{locator:selector=>{assert.equal(selector,'.epoch-inspector-mode:visible');return inspector;}});
+  const panel=control('panel',{locator:selector=>{
+    if(!incoming)return owner.locator(selector);
+    assert.equal(selector,'.incoming-browser[aria-label="Incoming epoch browser"]:visible');return owner;
+  }});
+  page.getByRole=(role,{name,exact})=>{assert.equal(role,'tab');assert.equal(name,incoming?'Workbench':'Inspect');assert.ok(exact);
+    return control('tab',{getAttribute:async()=>fault==='inactive'?'false':'true'});};
+  page.locator=selector=>{
+    if(selector.startsWith('[data-protocol-shortcut'))return control('shortcut',{getAttribute:async()=>fault==='wrong-pin'?null:'page'});
+    assert.equal(selector,`[data-retained-panel="${panelName}"][data-retained-panel-active="true"]:visible`);return panel;
+  };
+  return {events,s,run:()=>s.trace(truth,sample.source,ctx)};
+}
+for(const incoming of [false,true])test('Task05 sample and canvas use only the active '+(incoming?'Incoming':'Main')+' viewer',async()=>{
+  const f=traceViewerFixture(incoming),proof=await f.run();
+  assert.deepEqual(f.events,['focus','fill','released']);assert.equal(proof.active_panel,incoming?'workbench':'inspect');
+  assert.equal(proof.unique_visible_viewer,true);assert.equal(proof.cursor_sample,17);assert.equal(proof.cursor_value,60.06640625);
+  assert.equal(proof.analytic_exact,true);if(incoming)assert.equal(f.s.frozenStage,'trace');
+});
+for(const fault of ['duplicate-panel','hidden-owner','inactive','wrong-pin','duplicate-viewer','hidden-viewer','duplicate-canvas',
+  'empty-canvas','loading','error','disabled-cursor','duplicate-cursor','duplicate-output','hidden-output','duplicate-field',
+  'hidden-field','position','cursor-index','Recorded sample index','Time from stream start in seconds','Recorded response and scientific units',
+  'page','session','project','pin','binding','context','scope','phase','guard','replacement'])
+  test('Task05 trace refuses '+fault,async()=>{
+    const f=traceViewerFixture(true,fault);await assert.rejects(f.run());assert.equal(f.s.frozenStage,'trace');
+    if(f.events.includes('fill'))assert.equal(f.events.at(-1),'released');
+  });

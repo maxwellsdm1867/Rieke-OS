@@ -916,6 +916,20 @@ targeting Whole cell tags. The harness verifies finished candidate list
 receipts for all three pages, exact membership and focus, and all 63 explicit
 selection switches off. It never clicks an annotation editor or switch.
 
+A retained hidden trace must never supply the canvas or cursor witness.
+Task05 binds Main to the active visible Inspect panel and Incoming to the
+unique visible Incoming browser in the active Workbench panel. The selected
+tab, current pin, project, service session, page, binding and applicable
+candidate revision and scope must remain current. Inside that panel's
+visible inspector the harness clicks the exact ordinal-60 hierarchy leaf,
+requires Epoch 61 of 63 and one visible Recorded response viewer, and checks
+its nonempty base canvas. Loading, previous paint and error states cannot
+qualify. The same viewer must retain the enabled exact-sample cursor at 17
+and a single visible recorded readout with sample 17, time 0.0017 s and
+response 60.06640625 pA. A second active viewer, stale owner or viewer
+replacement during readback fails. No hidden label or page-wide canvas can
+satisfy these checks.
+
 Each trace witness binds epoch, stream and source hash as well as all 256 exact
 analytic values and the visible sample-17 cursor. Frozen prepared traces use
 their published display context. The helper independently decodes the existing
