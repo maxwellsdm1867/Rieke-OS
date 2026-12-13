@@ -245,8 +245,11 @@ async function readBound(filename,limit=2*1024*1024) {
 const DIAGNOSTIC_LIMIT=2048,DIAGNOSTIC_BYTES=2*1024*1024;
 const semanticKey=/^(protocol_uuid|project_uuid|candidate_revision_uuid|epoch_uuid|cell_uuid|stream_uuid|actor|candidate_scope_revision|query_revision|revision|expected_binding_version|offset|limit|include_cells|include_ancestors|anchor_uuid|path|splits|split_order)$/;
 function diagnosticValue(value,key='',depth=0) {
+  if(key&&!semanticKey.test(key))return {sha256:digest(JSON.stringify(value))};
+  if(key&&value&&typeof value==='object'&&!Array.isArray(value))return {sha256:digest(JSON.stringify(value))};
   if(depth>5)return {sha256:digest(JSON.stringify(value))};
-  if(value===null||typeof value==='boolean'||typeof value==='number')return value;
+  if(value===null||typeof value==='boolean'||typeof value==='number')return (/^(offset|limit|expected_binding_version)$/.test(key)&&typeof value==='number'&&Number.isSafeInteger(value)&&value>=0)||
+    (/^(include_cells|include_ancestors)$/.test(key)&&typeof value==='boolean')?value:{sha256:digest(JSON.stringify(value))};
   if(typeof value==='string')return semanticKey.test(key)&&
     (/^[a-f0-9-]{1,64}$/.test(value)||/^protocol-state-v5:[a-f0-9]{64}$/.test(value)||/^(date|cell|block)$/.test(value))?
     value:{sha256:digest(value)};
@@ -255,19 +258,33 @@ function diagnosticValue(value,key='',depth=0) {
     [semanticKey.test(k)?k:'field-'+digest(k).slice(0,16),diagnosticValue(v,k,depth+1)]));
   return null;
 }
+const diagnosticRoutes=[
+  'api/tree-pages','api/overview','api/explore/epochs','api/explore/revisions/:uuid',
+  'api/protocols','api/protocols/:uuid','api/protocols/:uuid/overview','api/protocols/:uuid/tree-layout',
+  'api/protocols/:uuid/epochs','api/protocols/:uuid/epochs/:uuid','api/protocols/:uuid/epochs/:uuid/trace',
+  'api/protocols/:uuid/workbench','api/protocols/:uuid/workbench/prepare',
+  ...['context','epochs','cells','tree/page'].map(tail=>'api/protocols/:uuid/workbench/candidates/:uuid/'+tail),
+  'api/protocols/:uuid/workbench/candidates/:uuid/epochs/:uuid',
+  'api/protocols/:uuid/workbench/candidates/:uuid/epochs/:uuid/trace',
+  'api/epochs/:uuid','api/epochs/:uuid/trace','api/epochs/:uuid/metadata',
+  'api/trace-views/:opaque/epochs/:uuid/trace',
+].map(route=>route.split('/'));
 function diagnosticUrl(raw) {
   try {
-    const url=new URL(raw),parts=url.pathname.split('/');
-    const pathname=parts.map((part,index)=>{
-      if(parts[index-1]==='trace-views')return 'sha256-'+digest(part);
-      if(!part||/^[a-zA-Z][a-zA-Z0-9_.-]{0,100}$/.test(part)||/^[a-f0-9-]{36}$/.test(part))return part;
-      return 'sha256-'+digest(part);
+    const url=new URL(raw),parts=url.pathname.split('/').slice(1);
+    let routes=diagnosticRoutes;
+    const pathname='/'+parts.map((part,index)=>{
+      const candidates=routes.filter(route=>route[index]?.startsWith(':')||route[index]===part);
+      const retain=candidates.some(route=>route[index]===part||route[index]===':uuid'&&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(part));
+      routes=candidates;
+      return retain?part:'sha256-'+digest(part);
     }).join('/');
     return {path:pathname,query:[...url.searchParams].slice(0,64).map(([key,value])=>({key:semanticKey.test(key)?key:'field-'+digest(key).slice(0,16),value:diagnosticValue(value,key)}))};
   }catch{return {url_sha256:digest(String(raw))};}
 }
 class BoundaryDiagnostics {
-  constructor(){this.requests=[];this.initiators=[];this.markers=[];this.attachments=[];this.bytes=0;this.truncated=false;this.clock=0;this.pageSequence=0;this.pages=new WeakMap();}
+  constructor(){this.requests=[];this.initiators=[];this.markers=[];this.attachments=[];this.bytes=0;this.truncated=false;this.clock=0;this.pageSequence=0;this.pages=new WeakMap();this.pageAttachments=new WeakMap();}
   page(page){if(!this.pages.has(page))this.pages.set(page,++this.pageSequence);return this.pages.get(page);}
   add(list,row){
     const bytes=Buffer.byteLength(JSON.stringify(row));
@@ -311,9 +328,20 @@ class BoundaryDiagnostics {
           {status:candidates.length?'ambiguous':'missing',candidate_count:candidates.length,candidate_ordinals:candidates.slice(0,16).map(other=>other.ordinal)}};
       })};
   }
-  async attach(page,session,{timeout=2000}={}) {
+  attach(page,session,options={}) {
+    let sessions=this.pageAttachments.get(page);
+    if(!sessions){sessions=new Map();this.pageAttachments.set(page,sessions);}
+    if(sessions.has(session))return sessions.get(session).promise;
+    for(const prior of sessions.values()){prior.retired=true;prior.retire?.();}
+    const state={};sessions.set(session,state);
+    state.promise=Promise.resolve().then(()=>this.attachOnce(page,session,state,options));
+    return state.promise;
+  }
+  async attachOnce(page,session,state,{timeout=2000}={}) {
     const record=this.add(this.attachments,{session_id:session,page_id:this.page(page),status:'pending'});
-    let cdp,timer,expired=false;
+    let cdp,timer,expired=!!state.retired;
+    if(expired){if(record)record.status='retired';return;}
+    state.retire=()=>{expired=true;if(record&&record.status!=='unavailable')record.status='retired';if(cdp)void cdp.detach().catch(()=>{});};
     const operation=(async()=>{
       cdp=await page.context().newCDPSession(page);
       if(expired){void cdp.detach().catch(()=>{});return;}
@@ -322,7 +350,7 @@ class BoundaryDiagnostics {
         try{this.initiator(event,{session,page,origin:new URL(page.url()).origin});}
         catch{if(record)record.event_capture_incomplete=true;}
       });
-      page.once('close',()=>{expired=true;void cdp.detach().catch(()=>{});});
+      page.once('close',state.retire);
       await cdp.send('Network.enable');
       if(!expired&&record)record.status='attached';
     })();

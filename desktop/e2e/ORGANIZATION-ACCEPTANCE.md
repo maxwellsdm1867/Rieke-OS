@@ -799,13 +799,16 @@ Task05 also retains a diagnostic-only request ledger before classification,
 including refusals. It records exact admitted service session, a local identifier
 for the already bound page, phase, monotonic observation order/time, method,
 redacted URL/body structure and body digest. Semantic protocol/scope UUIDs remain;
-other string values and token-like fields are hashed. Headers, cookies, raw
+unknown/token-like fields are hashed as whole values before type or nested-field inspection.
+Only closed route literals and scientific UUID positions remain in URL paths;
+unknown components and script paths are hashed for mapping against sealed assets. Headers, cookies, raw
 response contexts and request credentials are never collected. Metadata is capped
 at 2 MiB and 2,048 entries per category; bodies over 64 KiB are digest-only,
 structures cap depth/entries, and initiator stacks cap at 16 frames.
 
 A passive public CDP session on that same page enables Network events only and
-detaches on closure. Its browser request/frame/loader IDs, timestamp and bounded
+detaches on closure. Attachment is idempotent per page/session, including pending
+calls; a different session retires the prior observer and cannot reactivate it. Its browser request/frame/loader IDs, timestamp and bounded
 initiator frames support diagnosis; missing instrumentation grants no authority.
 Correlation requires one unique matching request in both directions with the
 same session/page/method/URL digest/body digest. Missing POST bodies, duplicates

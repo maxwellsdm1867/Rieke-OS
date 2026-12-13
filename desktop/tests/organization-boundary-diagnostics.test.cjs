@@ -3,7 +3,7 @@
 const assert=require('node:assert/strict'),{test}=require('node:test'),{EventEmitter}=require('node:events');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {compileFunction}=require('node:vm'),{createRequire}=require('node:module');
-const {BoundaryDiagnostics,SourceBoundary}=require('../e2e/organization-source-boundary.cjs');
+const {BoundaryDiagnostics,SourceBoundary,diagnosticValue,diagnosticUrl}=require('../e2e/organization-source-boundary.cjs');
 const origin='http://127.0.0.1:4199',id='11111111-2222-4333-8444-555555555555';
 const page=()=>Object.assign(new EventEmitter(),{url:()=>origin+'/'});
 const request=(url='/api/tree-pages',body={protocol_uuid:id,token:'secret-value'})=>({url:()=>origin+url,
@@ -32,7 +32,7 @@ test('ledger hashes secrets, retains semantic UUID/body digest, omits all header
   const saved=d.snapshot(),text=JSON.stringify(saved);
   for(const secret of ['query-secret','body-secret','nested-secret','private-tag','header-secret','cookie-secret','stack-secret','frame-secret'])assert.ok(!text.includes(secret));
   assert.equal(saved.requests[0].body.protocol_uuid,id);assert.match(saved.requests[0].body_sha256,/^[a-f0-9]{64}$/);
-  assert.equal(saved.initiators[0].frames[0].script.path,'/assets/index.js');
+  assert.ok(!saved.initiators[0].frames[0].script.path.includes('index.js'));
   assert.equal(saved.initiators[0].frames[0].line,7);assert.ok(!text.includes('headers'));
   const trace=request('/api/trace-views/'+id+'/epochs/'+id+'/trace',null);capture(d,p,trace);
   assert.match(d.snapshot().requests[1].path,/trace-views\/sha256-/);
@@ -109,4 +109,48 @@ test('ledger deadline cannot delay Quit or acquire a late sealed hash',async t=>
   assert.ok(Date.now()-start<500);assert.equal(a.quitCalled,true);assert.equal(signal.aborted,true);
   const proof=a.receipt.failure_diagnostics;assert.equal(proof.status,'unavailable');assert.ok(!JSON.stringify(proof).includes('sha256'));
   finish({sha256:'f'.repeat(64)});await new Promise(done=>setTimeout(done,0));assert.equal(a.receipt.failure_diagnostics,proof);assert.ok(!JSON.stringify(proof).includes('sha256'));
+});
+
+test('closed diagnostic route positions preserve scientific UUIDs and hash unknown path components',()=>{
+  for(const raw of ['/api/protocols/bearer-secret-ABCD/epochs','/api/unknown-secret/epochs',
+    '/assets/script-secret.js','/api/protocols/'+id+'/unexpected-secret', '/assets/'+id+'.js']) {
+    const output=JSON.stringify(diagnosticUrl(origin+raw));
+    for(const secret of ['bearer-secret-ABCD','unknown-secret','script-secret.js','unexpected-secret',id+'.js'])assert.ok(!output.includes(secret));
+  }
+  assert.equal(diagnosticUrl(origin+'/api/protocols/'+id+'/epochs').path,'/api/protocols/'+id+'/epochs');
+  assert.equal(diagnosticUrl(origin+'/api/protocols/'+id+'/workbench/candidates/'+id+'/tree/page').path,
+    '/api/protocols/'+id+'/workbench/candidates/'+id+'/tree/page');
+  assert.ok(!diagnosticUrl(origin+'/api/protocols/epochs/epochs').path.includes('/protocols/epochs/'));
+  assert.ok(!diagnosticUrl(origin+'/assets/'+id).path.includes(id));
+});
+test('unknown scalar types are hashed while approved numeric and boolean semantics remain',()=>{
+  const result=diagnosticValue({selection_token:987654321,authorization:876543219,cookie:true,token:null,
+    secret:[false,765432198],authorization_container:{offset:987654322,include_cells:true},token_container:[{limit:987654323}],offset:60,limit:60,include_cells:true,expected_binding_version:1});
+  const text=JSON.stringify(result);for(const secret of ['987654321','876543219','765432198','987654322','987654323'])assert.ok(!text.includes(secret));
+  for(const key of ['cookie','token'])assert.match(diagnosticValue({[key]:key==='cookie'?true:null})[Object.keys(diagnosticValue({[key]:true}))[0]].sha256,/^[a-f0-9]{64}$/);
+  assert.equal(result.offset,60);assert.equal(result.limit,60);assert.equal(result.include_cells,true);assert.equal(result.expected_binding_version,1);
+});
+test('same-page/session attachment is idempotent while pending and after completion',async()=>{
+  const d=new BoundaryDiagnostics(),p=page(),cdp=new EventEmitter();let finish,opened=0;
+  cdp.send=()=>new Promise(resolve=>{finish=resolve;});cdp.detach=async()=>{};
+  p.context=()=>({newCDPSession:async()=>{opened++;return cdp;}});
+  const first=d.attach(p,'session-a'),second=d.attach(p,'session-a');assert.equal(first,second);
+  await new Promise(resolve=>setTimeout(resolve,0));assert.equal(opened,1);finish();await first;await d.attach(p,'session-a');assert.equal(opened,1);
+  const r=request();capture(d,p,r);cdp.emit('Network.requestWillBeSent',event(r));
+  assert.equal(d.initiators.length,1);assert.equal(d.snapshot().requests[0].initiator_correlation.status,'unique');
+});
+test('new session retires old page observer and old session cannot reactivate',async()=>{
+  const d=new BoundaryDiagnostics(),p=page(),sessions=[];
+  p.context=()=>({newCDPSession:async()=>{const cdp=new EventEmitter();cdp.send=async()=>{};cdp.detach=async()=>{cdp.detached=true;};sessions.push(cdp);return cdp;}});
+  await d.attach(p,'session-a');await d.attach(p,'session-b');await d.attach(p,'session-a');
+  assert.equal(sessions.length,2);assert.equal(sessions[0].detached,true);
+  sessions[0].emit('Network.requestWillBeSent',event(request()));sessions[1].emit('Network.requestWillBeSent',event(request()));
+  assert.equal(d.initiators.length,1);assert.equal(d.initiators[0].session_id,'session-b');
+});
+
+test('different session supersedes even an attachment not yet started',async()=>{
+  const d=new BoundaryDiagnostics(),p=page(),cdp=new EventEmitter();let opened=0;
+  cdp.send=async()=>{};cdp.detach=async()=>{};p.context=()=>({newCDPSession:async()=>{opened++;return cdp;}});
+  await Promise.all([d.attach(p,'old'),d.attach(p,'new')]);assert.equal(opened,1);
+  cdp.emit('Network.requestWillBeSent',event(request()));assert.equal(d.initiators.length,1);assert.equal(d.initiators[0].session_id,'new');
 });
