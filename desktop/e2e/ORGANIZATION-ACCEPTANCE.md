@@ -413,7 +413,14 @@ A missing process during the snapshot, a zombie, an incomplete observation
 or a contradictory rediscovery fails the probe. The fully verified row
 continues to participate in descendant discovery, ordinary JS validation,
 endpoint retention and post-Quit exit checks even if later scans omit it.
-This does not change Quit-phase ordering or helper admission.
+For this immediate snapshot alone, an isolation refusal reports only the
+validated PID, parent PID and creation time plus fixed stage, reason and
+category. Distinguish missing, null, empty and different HOME from a different
+effective preferences directory. Separate unavailable reads, guarded retry
+failures, denial, disappearance, zombies and other exceptions. Do not report
+environment values, exception names or messages. No diagnostic initiates
+another read or permits admission. This does not change Quit-phase ordering
+or helper admission.
 
 One existing native-runtime exception is explicit: MySQL uses a short socket
 directory `/tmp/rieke-mysql-<uid>-<token>` on macOS. The observer verifies token

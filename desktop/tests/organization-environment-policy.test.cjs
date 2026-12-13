@@ -194,7 +194,19 @@ class Proc:
             if mode=='env-zombie':raise Zombie('secret')
             if mode=='env-gone':raise Gone('secret')
             if mode=='late-gone' and iteration>1:raise Gone('secret')
-            if mode=='env-foreign':return {'HOME':'/foreign'}
+            if mode=='env-foreign':return {'HOME':'/foreign/secret'}
+            if mode=='env-unavailable':return None
+            if mode=='env-fault':raise type('secretClass',(Exception,),{})('secret')
+            if mode=='env-os':raise OSError('secret')
+            if mode=='env-denied':raise Denied('secret')
+            if mode=='env-retry-missing':
+                if self.number==1:raise Denied('secret')
+                raise Gone('secret')
+            if mode=='env-no-home':return {'SECRET':'secret'}
+            if mode=='env-empty':return {'HOME':'','SECRET':'secret'}
+            if mode=='env-null':return {'HOME':None}
+            if mode=='preferences-empty':return {'HOME':home,'RIEKE_PREFERENCES_DIR':''}
+            if mode=='preferences-null':return {'HOME':home,'RIEKE_PREFERENCES_DIR':None}
             if mode=='preferences':return {'HOME':home,'RIEKE_PREFERENCES_DIR':'/foreign'}
         return {'HOME':home,'SECRET':'secret'}
     def net_connections(self,kind):
@@ -251,7 +263,7 @@ sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1100','null',home+'/state
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode],{encoding:'utf8',timeout:10000});
   assert.ifError(result.error);assert.doesNotMatch(result.stdout+result.stderr,/secret/);return result;
 }
-for(const mode of ['first-scan','second-scan','late-gone','unreviewed','quit','other','alias'])
+for(const mode of ['first-scan','second-scan','late-gone','preferences-null','unreviewed','quit','other','alias'])
   test('bundled Python observation order and complete descendant graph: '+mode,()=>{
     const result=pythonSweep(mode);assert.equal(result.status,0,result.stderr);
     const events=JSON.parse(result.stderr),{rows}=JSON.parse(result.stdout);
@@ -261,12 +273,12 @@ for(const mode of ['first-scan','second-scan','late-gone','unreviewed','quit','o
     assert.deepEqual(worker.ports,[4312]);assert.deepEqual(worker.listeners,[{host:'127.0.0.1',port:4312}]);
     assert.deepEqual(worker.sockets,['/owned/home/worker.sock']);
     assert.deepEqual(events.filter(([,pid])=>pid===200),[['env',200],['network',200]]);
-    const now=['first-scan','second-scan','late-gone'].includes(mode);
+    const now=['first-scan','second-scan','late-gone','preferences-null'].includes(mode);
     assert.deepEqual(events.filter(([name])=>name==='direct-image'||name==='fresh'||name==='public-exe'),
       now?[['fresh',1],['direct-image',1],['fresh',2],['direct-image',2]]:[]);
     assert.equal(events.findIndex(([name,pid])=>name==='network'&&pid===200)<events.findIndex(([name])=>name==='past-worker'),now);
   });
-for(const mode of ['initial-gone','initial-zombie','env-gone','env-zombie','env-foreign','preferences','network-gone','network-zombie',
+for(const mode of ['initial-gone','initial-zombie','network-gone','network-zombie',
   'network-denied','status-zombie','status-denied','final-zombie','changed','uid','ppid','reused','foreign-child',
   'contradictory-exe','contradictory-ppid','contradictory-create_time','initial-drift','kernel-reuse','initial-lookup',
   'final-lookup','empty-image','missing-image','denied-image','alias-image','no-adapter','wrong-adapter','same-handle',
@@ -274,9 +286,24 @@ for(const mode of ['initial-gone','initial-zombie','env-gone','env-zombie','env-
   'rediscovery-zombie','rediscovery-missing'])
   test('no partial bundled Python observation or hidden descendant: '+mode,()=>{
     const result=pythonSweep(mode);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
-    assert.match(result.stderr,mode==='foreign-child'?/Unexpected descendant executable/:mode==='env-zombie'?
-      /Owned environment observation unconfirmed/:/Bundled Python snapshot/);
+    assert.match(result.stderr,mode==='foreign-child'?/Unexpected descendant executable/:/Bundled Python snapshot/);
   });
+for(const [mode,reason,category] of [
+  ['env-no-home','home-missing','mismatch'],['env-empty','home-empty','mismatch'],
+  ['env-null','home-null','mismatch'],['env-foreign','home-different','mismatch'],
+  ['preferences','preferences-different','mismatch'],['preferences-empty','preferences-different','mismatch'],
+  ['env-unavailable','environment-unavailable','unavailable'],['env-fault','environment-exception','exception'],
+  ['env-os','environment-exception','os-error'],['env-gone','environment-exception','missing'],
+  ['env-zombie','environment','zombie'],['env-denied','environment-deadline','denied'],
+  ['env-retry-missing','environment-unavailable','missing'],['retry-image','identity-before-environment','denied']
+]) test('immediate Python isolation refusal identifies only validated process facts and fixed categories: '+mode,()=>{
+  const result=pythonSweep(mode);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+  assert.doesNotMatch(result.stderr,/secret|foreign|owned\/home|During handling|direct cause/i);
+  const line=result.stderr.trim().split('\n').at(-1);
+  const prefix='PythonIsolationError: Bundled Python snapshot unconfirmed: ';
+  assert.ok(line.startsWith(prefix)&&line.length<256,result.stderr);
+  assert.deepEqual(JSON.parse(line.slice(prefix.length)),{pid:200,ppid:100,created:1200,stage:'isolation',reason,category});
+});
 test('cached iterator rediscovery uses a new direct identity, never a second environment or network sweep',()=>{
   const result=pythonSweep('rediscovery-stable');assert.equal(result.status,0,result.stderr);
   const events=JSON.parse(result.stderr);

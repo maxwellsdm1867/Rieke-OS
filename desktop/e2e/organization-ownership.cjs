@@ -73,11 +73,13 @@ def stable(process, item, executable):
     assert process.uids().real == os.getuid(), 'Process user changed'
     assert os.path.realpath(process.exe()) == executable, 'Process executable changed'
 
-def observed_environment(process, item, executable, deadline=None, verify=stable):
+def observed_environment(process, item, executable, deadline=None, verify=stable, failure=None):
     # Darwin can report KERN_PROCARGS2 EINVAL as AccessDenied as a process
     # exits. An error is never proof of exit or of inherited isolation.
     attempts = 0
     def fail(stage, error):
+        if failure is not None:
+            failure(stage, error)
         detail = dict(stage=stage, pid=process.pid, created=item['create_time'],
             ppid=item['ppid'], uid=os.getuid(), executable_sha256=hashlib.sha256(executable.encode()).hexdigest(),
             error_type=type(error).__name__, attempts=attempts)
@@ -131,13 +133,20 @@ def observed_environment(process, item, executable, deadline=None, verify=stable
             fail('environment-deadline', denied)
         time.sleep(min(.01, remaining))
 
-def isolated(process, item, executable, deadline=None, verify=stable):
-    env = observed_environment(process, item, executable, deadline, verify)
+def isolated(process, item, executable, deadline=None, verify=stable, failure=None):
+    env = observed_environment(process, item, executable, deadline, verify, failure)
+    if failure is not None and env is None:
+        failure('environment-unavailable')
     result = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
+    if failure is not None and result['HOME'] != home:
+        failure('home-missing' if 'HOME' not in env else 'home-null' if result['HOME'] is None
+                else 'home-empty' if result['HOME'] == '' else 'home-different')
     assert result['HOME'] == home, 'Owned helper HOME differs'
     effective = result['RIEKE_PREFERENCES_DIR']
     if effective is None:
         effective = os.path.join(result['HOME'], '.rieke-os')
+    if failure is not None and effective != preferences:
+        failure('preferences-different')
     assert effective == preferences, 'Owned helper preferences differ'
     return result
 
@@ -847,6 +856,38 @@ def python_verifier(discovery, identity):
         assert current._proc.exe() == executable == python_path
     return verify
 
+class PythonIsolationError(RuntimeError):
+    pass
+
+def python_isolation(process, item, exe, verify):
+    # Only entered after validating the discovery numbers and fresh image.
+    # Never include environment values, exception text or dynamic type names.
+    def failure(reason, error=None):
+        if error is None:
+            category = 'unavailable' if reason == 'environment-unavailable' else 'mismatch'
+        elif isinstance(error, psutil.ZombieProcess):
+            category = 'zombie'
+        elif isinstance(error, psutil.NoSuchProcess):
+            category = 'missing'
+        elif isinstance(error, (psutil.AccessDenied, PermissionError)):
+            category = 'denied'
+        elif isinstance(error, OSError):
+            category = 'os-error'
+        elif isinstance(error, AssertionError):
+            category = 'assertion'
+        else:
+            category = 'exception'
+        detail = dict(stage='isolation', reason=reason, category=category,
+                      pid=item['pid'], ppid=item['ppid'], created=item['create_time'])
+        raise PythonIsolationError('Bundled Python snapshot unconfirmed: ' +
+            json.dumps(detail, sort_keys=True, allow_nan=False)) from None
+    try:
+        return isolated(process, item, exe, verify=verify, failure=failure)
+    except PythonIsolationError:
+        raise
+    except Exception as error:
+        failure('environment-exception', error)
+
 def discovered_row(process, item, exe, operation=None):
     assert item['pid'] not in python_snapshots, 'Bundled Python snapshot duplicated'
     if python_path is not None and exe == python_path == item['exe'] and operation is None:
@@ -862,7 +903,7 @@ def discovered_row(process, item, exe, operation=None):
             current = psutil.Process(pid)
             verify(current, item, exe)
             stage = 'isolation'
-            isolation = isolated(current, item, exe, verify=verify)
+            isolation = python_isolation(current, item, exe, verify)
             stage = 'endpoints'
             network = endpoints(current)
             stage = 'singleton-proofs'
