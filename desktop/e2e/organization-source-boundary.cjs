@@ -1186,6 +1186,8 @@ class SourceBoundary {
     await this.save(label+'-selected-dom',{pages:witness,defocused,focus_proof:focusProof,selected_branch_keys:navigation.keys,list_collapse:listCollapse,selected_epoch_uuids:selected,...complete});
     await bar.getByRole('button',{name:'Deselect all',exact:true}).click();await bar.waitFor({state:'hidden'});
     const trace=await this.trace(a.oracle,a.fixtureReceipt.h5_sha256);
+    this.completedMainSelection={label,after,complete,session:navigation.session,page:navigation.page,project:navigation.project,
+      protocol:navigation.protocol,oracle:navigation.oracle,binding:navigation.binding,revision:this.mainRevision};
     await a.screenshot(label);return {complete_selection:complete,visible_selected_epoch_ids:selected,selected_branch_keys:navigation.keys,list_collapse:listCollapse,trace};
   }
   async listDates(browser) {
@@ -1340,6 +1342,96 @@ class SourceBoundary {
       frozenListWitness(row,context,this.second.oracle);
     return {reads,bound};
   }
+  async renewMainPages(label,comparison,panel,checkPin) {
+    const a=this.a,base='/api/protocols/'+this.pinId+'/epochs';
+    const renderer=()=>this.requestObservations.filter(row=>row.page===a.page&&row.session_id===a.session&&!row.controller_read);
+    const global=row=>row.path===base&&row.method==='GET'&&!new URL(row.url).searchParams.has('cell_uuid');
+    const latest=renderer().filter(global).at(-1);
+    if(!latest||!new URL(latest.url).searchParams.has('selection_receipt'))return null;
+    const run=this.completedMainSelection;
+    const owner=async()=>{
+      await checkPin();
+      assert.ok(run&&run===this.completedMainSelection&&run.page===a.page&&run.session===a.session&&
+        run.project===a.project&&run.protocol===this.pinId&&run.oracle===a.oracle&&run.binding===this.binding&&
+        run.revision===this.mainRevision&&run.complete.query_revision===comparison.query_revision&&
+        run.label===({'frozen-first':'live-first','frozen-return':'main-return','reopened-frozen':'reopened-main'})[label],
+        'Main selection owner changed');
+      assert.equal(await panel.getByRole('status',{name:'Current selection',exact:true}).count(),0);
+      assert.equal(await panel.getByRole('button',{name:'Split tree',exact:true}).getAttribute('aria-pressed'),'true');
+      assert.equal(await panel.locator('.ht-error:visible, [role="alert"]:visible').count(),0);
+    };
+    await owner();
+    const receipts=renderer().filter(row=>row.request_id>run.after&&global(row)&&new URL(row.url).searchParams.has('selection_receipt'));
+    assert.ok(receipts.at(-1)===latest&&latest.request_id===run.complete.request_ids[1]);
+    for(const row of receipts){
+      assert.ok(row.phase==='main'&&!row.frozen_window&&row.transport_state==='finished'&&row.completion);
+      assert.deepEqual([...new URL(row.url).searchParams.keys()].sort(),['limit','offset','selection_receipt']);
+    }
+    assert.deepEqual(completeSelection(receipts.map(row=>row.completion),run.oracle,run.binding,comparison.query_revision),run.complete);
+    const nav=panel.locator('.epoch-navigation:visible');
+    const ready=async position=>{
+      await a.waitForHierarchyReady();await owner();
+      assert.equal(await nav.count(),1);
+      const status=nav.locator(':scope > span:visible');
+      if(await status.count()!==1||await status.textContent()!=='Epoch '+position+' of 63 matching epochs')return false;
+      const target=run.oracle.epochs[position-1].uuid;
+      const leaf=panel.locator(`.hierarchy-tree:visible button.selected[data-epoch-uuid="${target}"]`);
+      if(await leaf.count()!==1||!await leaf.isVisible()||!await leaf.isEnabled())return false;
+      const visible=await leaf.locator('xpath=../..').locator('[data-epoch-uuid]').evaluateAll(nodes=>nodes.map(node=>node.dataset.epochUuid));
+      assert.deepEqual(visible,run.oracle.cells[0].epoch_ids.slice(position===60?0:60,position===60?60:61));
+      return true;
+    };
+    const steps=[];
+    await a.poll(()=>ready(61));
+    for(const [action,position,offset] of [['Previous epoch',60,0],['Next epoch',61,60]]){
+      const button=nav.getByRole('button',{name:action,exact:true});
+      assert.equal(await button.count(),1);assert.ok(await button.isVisible()&&await button.isEnabled());
+      await owner();
+      const before=this.sequence;
+      if(steps.length)assert.equal(renderer().filter(row=>row.path==='/api/tree-pages').at(-1)?.request_id,steps[0].tree_request_id);
+      assert.equal(renderer().filter(global).at(-1)?.request_id,steps[0]?.list_request_id??latest.request_id);
+      await button.click();
+      const step=await a.poll(async()=>{
+        if(!await ready(position))return false;
+        const fresh=renderer().filter(row=>row.request_id>before);
+        const lists=fresh.filter(global),trees=fresh.filter(row=>row.path==='/api/tree-pages');
+        if(!lists.length||!trees.length)return false;
+        assert.equal(lists.length,1);assert.equal(trees.length,1);
+        const [list]=lists,[tree]=trees;
+        for(const row of [list,tree]){
+          assert.equal(row.phase,'main-entry');assert.equal(row.frozen_window,false);
+          if(row.transport_state==='pending')return false;
+          assert.equal(row.transport_state,'finished');
+          if(!row.completion)return false;
+          assert.equal(row.completion.status,200);assert.match(row.completion.sha256,/^[a-f0-9]{64}$/);
+        }
+        const query=new URL(list.url).searchParams,expected={limit:'60',offset:String(offset)};
+        if(query.has('include_cells'))Object.assign(expected,{include_cells:'true',cells_limit:'200'});
+        assert.equal(query.size,Object.keys(expected).length);assert.deepEqual(Object.fromEntries(query),expected);
+        const l=list.completion.value,t=tree.completion.value,anchor=run.oracle.epochs[position-1].uuid;
+        assert.equal(l.query_revision,comparison.query_revision);assert.equal(l.expected_binding_version,run.binding);
+        assert.equal(l.total,63);assert.equal(t.total,61);assert.equal(t.total_epochs,63);
+        for(const page of [l,t]){
+          assert.equal(page.offset,offset);assert.equal(page.limit,60);
+          assert.deepEqual(page.epochs.map(row=>[row.epoch_uuid,row.cell_uuid]),
+            run.oracle.epochs.slice(offset,Math.min(offset+60,page.total)).map(row=>[row.uuid,row.cell_uuid]));
+        }
+        assert.equal(tree.method,'POST');assert.equal(tree.posted.protocol_uuid,run.protocol);
+        assert.deepEqual(tree.posted.path,[]);assert.equal(tree.posted.offset,0);assert.equal(tree.posted.limit,60);
+        assert.equal(tree.posted.anchor_uuid,anchor);assert.equal(tree.posted.counts_only,true);assert.deepEqual(tree.posted.filters,{});
+        assert.equal(tree.posted.candidate_scope_revision,undefined);assert.equal(t.candidate_scope_revision,undefined);
+        assert.equal(tree.posted.revision,t.revision);assert.match(t.revision,/^[a-f0-9]{64}$/);
+        assert.equal(tree.posted.splits,t.split_order.join(','));assert.equal(t.kind,'epochs');
+        assert.equal(t.anchor.epoch_uuid,anchor);assert.equal(t.anchor.index,position-1);assert.equal(t.anchor.offset,offset);
+        assert.deepEqual(t.anchor.path,t.path);
+        if(steps.length)assert.equal(steps[0].tree_revision,t.revision);
+        return {action,position,offset,anchor_uuid:anchor,tree_revision:t.revision,list_request_id:list.request_id,
+          list_sha256:list.completion.sha256,tree_request_id:tree.request_id,tree_sha256:tree.completion.sha256};
+      });
+      assert.ok(step);steps.push(step);
+    }
+    return {session_id:run.session,transition:label,prior_selection_ids:run.complete.request_ids,steps};
+  }
   async mainReady(label,after) {
     const a=this.a,anchor=a.oracle.epochs[60].uuid;
     await a.page.getByRole('tab',{name:'Inspect',exact:true}).click();
@@ -1384,6 +1476,7 @@ class SourceBoundary {
     await this.treePage(a.oracle,0,60);
     await panel.locator(`.hierarchy-tree:visible [data-epoch-uuid="${anchor}"]`).click();
     const comparison=await this.mainSnapshot();assert.equal(comparison.binding,this.binding);
+    const renewal=await this.renewMainPages(label,comparison,panel,checkPin);
     const witness=await a.poll(async()=>{
       assert.deepEqual(a.receipt.failures,[]);
       await a.waitForHierarchyReady();
@@ -1403,6 +1496,12 @@ class SourceBoundary {
         project:a.project,revision:this.mainRevision,binding:this.binding,queryRevision:comparison.query_revision,oracle:a.oracle,dom,after,recovery});
     });
     assert.ok(witness,'Main renderer proof missing');
+    if(renewal){
+      const last=renewal.steps.at(-1);
+      assert.equal(witness.renderer_reads[1].request_id,last.tree_request_id);
+      assert.equal(witness.renderer_reads[2].request_id,last.list_request_id);
+      witness.global_page_renewal=renewal;
+    }
     await this.save(label+'-main-ready',witness);
     await checkPin();
     assert.equal(await panel.locator('.ht-error:visible, [role="alert"]:visible, .ht-scroll[aria-busy="true"], .ht-loading:visible').count(),0);

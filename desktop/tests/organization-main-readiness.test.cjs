@@ -268,3 +268,78 @@ test('post-refresh auxiliary cancellation still blocks Main readiness',async()=>
   };
   await assert.rejects(r.s.mainReady('frozen-first',0),/Post-refresh/);assert.equal(r.s.diagnostics.markers.length,0);
 });
+
+// Main Inspector's cross-page turns must each deliver both renderer responses.
+function renewalFixture(change=()=>{}){
+  const ui=uiFixture(),{a,f,s,panel,calls}=ui;
+  const rows=(offset,total)=>f.oracle.epochs.slice(offset,Math.min(offset+60,total)).map(row=>({epoch_uuid:row.uuid,cell_uuid:row.cell_uuid}));
+  const list=(offset,receipt=false)=>{
+    const old=f.requests[2],request_id=++s.sequence,url=old.url.split('?')[0]+'?limit=60&offset='+offset+(receipt?'&selection_receipt=true':'');
+    return {...old,request_id,url,phase:receipt?'main':'main-entry',frozen_window:false,
+      completion:{...old.completion,request_id,url,method:'GET',value:{...old.completion.value,offset,epochs:rows(offset,63),...(receipt?{selection_revision:'s'}:{})}}};
+  };
+  const pair=[list(0,true),list(60,true)];f.requests.push(...pair);
+  const complete=require('../e2e/organization-source-boundary.cjs').completeSelection(pair.map(row=>row.completion),f.oracle,f.binding,f.queryRevision);
+  s.completedMainSelection={label:'main-return',after:3,complete,session:f.session,page:f.page,project:f.project,protocol:f.protocol,
+    oracle:f.oracle,binding:f.binding,revision:f.revision};
+  let position=61;
+  a.poll=async fn=>{const value=await fn();assert.ok(value,'Page is not ready');return value;};
+  const nav={count:async()=>1,locator:()=>({count:async()=>1,textContent:async()=>f.dom.epoch_position}),
+    getByRole:(role,{name,exact})=>{
+      assert.equal(role,'button');assert.equal(exact,true);
+      return {count:async()=>1,isVisible:async()=>true,isEnabled:async()=>true,click:async()=>{
+        calls.push(name);
+        position=name==='Previous epoch'?60:61;
+        const offset=position===60?0:60,anchor=uuid(position-1),page=list(offset),old=f.requests[1],revision=old.completion.value.revision;
+        const tree={...old,request_id:++s.sequence,phase:'main-entry',frozen_window:false,posted:{...old.posted,revision,anchor_uuid:anchor},
+          completion:{...old.completion,value:{...old.completion.value,total_epochs:63,offset,path:['p'],epochs:rows(offset,61),
+            anchor:{epoch_uuid:anchor,index:position-1,offset,path:['p']}}}};
+        f.dom.epoch_position='Epoch '+position+' of 63 matching epochs';f.dom.epoch_ids=rows(offset,61).map(row=>row.epoch_uuid);
+        f.requests.push(page,tree);change({page,tree,position,...ui});
+      }};
+    }};
+  const locate=panel.locator;
+  panel.getByRole=(role,{name})=>role==='status'&&name==='Current selection'?{count:async()=>0}:{getAttribute:async()=> 'true'};
+  panel.locator=selector=>selector==='.epoch-navigation:visible'?nav:
+    selector===`.hierarchy-tree:visible button.selected[data-epoch-uuid="${uuid(position-1)}"]`?
+      {...locate('.hierarchy-tree:visible [data-epoch-uuid=]'),isEnabled:async()=>true}:locate(selector);
+  return {...ui,nav};
+}
+test('after deselection both fresh global pages and hierarchy anchors must be visible before arming',async()=>{
+  const {s,calls}=renewalFixture();
+  const proof=await s.mainReady('frozen-return',5);
+  assert.deepEqual(calls,['inspect','split-tree','tree-page','anchor','Previous epoch','Next epoch','save']);
+  assert.deepEqual(proof.global_page_renewal.prior_selection_ids,[4,5]);
+  assert.deepEqual(proof.global_page_renewal.steps.map(x=>[x.position,x.offset,x.list_request_id,x.tree_request_id]),[[60,0,6,7],[61,60,8,9]]);
+  assert.deepEqual(proof.renderer_reads.map(row=>row.request_id),[1,9,8]);
+  assert.equal(s.saved.proof.global_page_renewal,proof.global_page_renewal);
+});
+for(const [name,change] of [
+  ['unproven owner',({s})=>{delete s.completedMainSelection;}],
+  ['foreign session',({s})=>s.completedMainSelection.session='old'],
+  ['previous visit',({s})=>s.completedMainSelection.label='live-first'],
+  ['failed receipt',({f})=>f.requests[4].transport_state='failed'],
+  ['filtered receipt',({f})=>f.requests[4].url+='&tag=x'],
+  ['duplicate receipt',({f})=>f.requests.push({...f.requests[4],request_id:6})],
+  ['still selected',({panel})=>panel.getByRole=()=>({count:async()=>1})],
+  ['frozen window',({s})=>s.frozenWindowActive=true],
+  ['disabled Previous',({nav})=>nav.getByRole=()=>({count:async()=>1,isVisible:async()=>true,isEnabled:async()=>false})]
+])test('no navigation for '+name,async()=>{
+  const ui=renewalFixture();change(ui);await assert.rejects(ui.s.mainReady('frozen-return',5));
+  assert.ok(!ui.calls.includes('Previous epoch'));assert.equal(ui.s.diagnostics.markers.length,0);
+});
+for(const target of [60,61])for(const [name,change] of [
+  ['pending list',({page})=>page.transport_state='pending'],['failed tree',({tree})=>tree.transport_state='failed'],
+  ['controller list',({page})=>page.controller_read=true],['foreign tree',({tree})=>tree.page={}],
+  ['missing fresh tree',({f})=>f.requests.pop()],['duplicate pages',({page,f})=>f.requests.push({...page,request_id:10})],
+  ['selection page',({page})=>page.url+='&selection_receipt=true'],['duplicate query',({page})=>page.url+='&limit=60'],
+  ['filtered list',({page})=>page.url+='&tag=x'],['changed binding',({page})=>page.completion.value.expected_binding_version++],
+  ['changed query',({page})=>page.completion.value.query_revision='other'],['HTTP error',({tree})=>tree.completion.status=409],
+  ['wrong list order',({page})=>page.completion.value.epochs.reverse()],['wrong tree member',({tree})=>tree.completion.value.epochs[0].epoch_uuid=uuid(80)],
+  ['wrong tree anchor',({tree})=>tree.posted.anchor_uuid=uuid(80)],['stale position',({f})=>f.dom.epoch_position='Epoch 62 of 63 matching epochs'],
+  ['wrong visible page',({f})=>f.dom.epoch_ids.pop()],['session change',({a})=>a.session='other']
+])test('turn to '+target+' rejects '+name+' before continuing',async()=>{
+  const {s,calls}=renewalFixture(ui=>{if(ui.position===target)change(ui);});
+  await assert.rejects(s.mainReady('frozen-return',5));
+  assert.equal(calls.includes('Next epoch'),target===61);assert.equal(s.diagnostics.markers.length,0);
+});

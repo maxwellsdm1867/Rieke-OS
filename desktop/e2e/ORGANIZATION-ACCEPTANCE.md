@@ -860,7 +860,17 @@ the ordinary renderer list must return A's exact last page at offset60, limit60,
 total63 with the same query/binding. Its query permits only the Inspector's
 ordinary offset/anchor and optional include_cells=true/cells_limit=200 fields;
 Select-all selection_receipt, cell-specific and filtered reads cannot substitute.
-The latest non-cell page remains mandatory. A later auxiliary cell page must
+The latest non-cell page remains mandatory. If the last non-cell request
+is the just-verified Select all pair's second receipt after deselection,
+the same live Main Inspector must navigate Previous epoch then Next epoch
+(61 → 60 → 61 of 63) before arming. Each step requires a new ordinary
+renderer offset page and new A hierarchy anchor response, exact ordered
+membership, current binding and query, matching tree revision, visible
+focused A leaf and visible hierarchy page. Record both steps' IDs and
+response hashes with the prior selection IDs. The final pair must remain
+latest at readiness. No selection receipt may stand in for either page.
+No retry, selection or filter change is permitted during this navigation.
+A later auxiliary cell page must
 independently match its exact A cell UUID, offset, limit, total, epoch IDs,
 query revision and binding, with completed transport and HTTP 200. Its request
 ID and hash are recorded separately. The visible navigation must show Epoch 61
