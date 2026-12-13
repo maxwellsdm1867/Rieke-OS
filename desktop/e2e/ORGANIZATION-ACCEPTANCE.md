@@ -664,6 +664,25 @@ so no selection token or presentation key is admitted as read authority. Live
 membership Select all/Remove controls must not appear in the frozen browser.
 Main/Workbench returns and cold reopen repeat the identity checks.
 
+The frozen observation window begins before the Workbench click. Its first
+prepare/context response must carry the closed `workbench_initial_page`
+bootstrap, with the exact project, protocol, candidate root, scope revision,
+binding and original B first-60 membership plus both cell counts. The context's
+candidate recipe hash must equal the independently read A+B recipe content hash.
+The bootstrap is retained as request/session/hash evidence even when Inspector
+consumes it without a second page fetch; a same-session return may reuse that
+already validated witness. Opening and subsequent list responses are both
+checked for exact B membership.
+
+Actual request initiation in that window rejects global epoch detail/metadata,
+live tree/list and foreign-protocol navigation immediately. Completed requests
+must match the candidate authority or an explicitly classified endpoint role:
+the current pin's workbench queue/preparation/context, saved tree-layout read,
+catalog overview read, or a candidate-bound prepared trace. These classifications
+describe source-defined endpoint contracts; they do not infer React component
+ownership from URLs. Unknown scientific routes fail, including failed or
+unclassified navigation; no broad background-request exception is granted.
+
 Each trace witness binds epoch, stream and source hash as well as all 256 exact
 analytic values and the visible sample-17 cursor. Frozen prepared traces use
 their published display context. The helper independently decodes the existing

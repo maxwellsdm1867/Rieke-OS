@@ -145,9 +145,11 @@ function traceAuthority(offered,context,project,protocol) {
 }
 function frozenRead(record,context,protocol) {
   const url=new URL(record.url),root='/api'+context.root;
+  assert.equal(url.pathname,record.path,'Observed request path differs');
   if(record.path.startsWith(`/api/protocols/${protocol}/workbench/candidates/`)&&/\/(epochs|cells|tree)(\/|$)/.test(record.path))
     assert.ok(record.path.startsWith(root+'/'),'Frozen navigation changed candidate identity');
   if(record.path.startsWith(root+'/')&&(/\/(epochs|cells|tree)(\/|$)/.test(record.path.slice(root.length)))) {
+    assert.equal(record.status,200,'Frozen navigation response failed');
     const authority=record.method==='GET'?url.searchParams.get('candidate_scope_revision'):record.posted?.candidate_scope_revision;
     assert.equal(authority,context.candidate_scope_revision,'Frozen read authority differs');
     assert.equal(record.value.candidate_scope_revision,context.candidate_scope_revision);
@@ -157,11 +159,80 @@ function frozenRead(record,context,protocol) {
     assert.ok(!record.posted?.cohort_key&&!record.posted?.selection_view_key);
     return true;
   }
-  // These exact reads belong to the active Inspector, not unrelated catalog or
-  // background overview reads. Do not prohibit every request on the WebContents.
-  assert.ok(!record.path.startsWith(`/api/protocols/${protocol}/epochs`)&&
-    !(record.path==='/api/tree-pages'&&record.posted?.protocol_uuid===protocol),'Frozen Inspector fell back to Main');
+  frozenNonNavigationRole(record,context,protocol);
   return false;
+}
+function requireFrozenRequest(record,protocol) {
+  const base=`/api/protocols/${protocol}`,path=record.path,method=record.method;
+  const candidate=path.startsWith(base+'/workbench/candidates/')&&
+    /^\/api\/protocols\/[^/]+\/workbench\/candidates\/[^/]+\/(context|epochs|cells|tree)(\/|$)/.test(path);
+  const control=(method==='GET'&&[base+'/workbench',base+'/tree-layout',base+'/overview','/api/overview'].includes(path))||
+    (method==='POST'&&path===base+'/workbench/prepare');
+  const trace=method==='GET'&&/^\/api\/trace-views\/[^/]+\/epochs\/[^/]+\/trace$/.test(path);
+  assert.ok(candidate||control||trace,'Unclassified scientific navigation during frozen window: '+method+' '+path);
+}
+function frozenNonNavigationRole(record,context,protocol) {
+  const root='/api'+context.root,queue=`/api/protocols/${protocol}/workbench`;
+  assert.ok([200,201].includes(record.status),'Frozen-window request failed');
+  // These are endpoint contracts, not inferred React component owners. The
+  // observer already requires actual same-page/session request initiation.
+  if(record.path===queue&&record.method==='GET')return 'workbench-queue'; // useWorkbenchQueue.js
+  if(record.path===queue+'/prepare'&&record.method==='POST')return 'workbench-preparation'; // CumulativeIncomingReview.jsx
+  if(record.path===root+'/context'&&record.method==='GET')return 'candidate-context'; // FrozenIncomingReview.jsx
+  if(record.path===`/api/protocols/${protocol}/tree-layout`&&record.method==='GET') {
+    assert.ok(Array.isArray(record.value.split_order)&&Number.isInteger(record.value.version));
+    return 'saved-tree-layout'; // useProtocolTreeLayout.js: layout only, no epoch membership.
+  }
+  if(record.method==='GET'&&(record.path==='/api/overview'||record.path===`/api/protocols/${protocol}/overview`))
+    return 'catalog-overview'; // useOverviewResource/useOverviewCells; aggregate catalog endpoint only.
+  if(record.method==='GET'&&/^\/api\/trace-views\/[^/]+\/epochs\/[^/]+\/trace$/.test(record.path)) {
+    const offered=traceAuthority(record.value.read_context,context,context.protocol.definition.project_uuid,protocol);
+    assert.equal(offered.kind,'prepared_display');
+    assert.equal(record.path,`/api/trace-views/${offered.token}/epochs/${record.value.epoch_uuid}/trace`);
+    return 'candidate-prepared-trace';
+  }
+  assert.fail('Unclassified scientific navigation during frozen browse: '+record.method+' '+record.path);
+}
+function bootstrapWitness(record,context,oracle,project,protocol) {
+  const value=record.value.bootstrap,page=value?.page;
+  assert.ok(value,'Opening frozen context requires its initial bootstrap');
+  assert.equal(value.contract_version,1);assert.equal(value.kind,'workbench_initial_page');
+  assert.equal(value.root,context.root);assert.equal(value.project_uuid,project);
+  assert.equal(value.protocol_uuid,protocol);assert.equal(value.candidate_revision_uuid,context.candidate_revision_uuid);
+  assert.equal(value.actor,context.actor);text(value.actor);
+  assert.equal(value.context.candidate_revision_uuid,context.candidate_revision_uuid);
+  assert.equal(value.context.candidate_scope_revision,context.candidate_scope_revision);
+  assert.equal(value.context.candidate_recipe_sha256,context.candidate_recipe_sha256);
+  assert.equal(value.context.expected_binding_version,context.expected_binding_version);
+  assert.equal(value.context.protocol.definition.protocol_uuid,protocol);
+  assert.equal(value.context.protocol.definition.project_uuid,project);
+  assert.equal(value.context.protocol.query_revision,context.candidate_scope_revision);
+  assert.equal(value.context.protocol.expected_binding_version,context.expected_binding_version);
+  assert.deepEqual(value.request,{filters:{},offset:0,limit:60,include_cells:true});
+  assert.equal(page.candidate_scope_revision,context.candidate_scope_revision);assert.equal(page.query_revision,context.candidate_scope_revision);
+  assert.equal(page.expected_binding_version,context.expected_binding_version);assert.deepEqual(page.generation,context.generation);
+  assert.ok(context.generation&&typeof context.generation==='object');
+  assert.equal(page.offset,0);assert.equal(page.limit,60);assert.equal(page.total,63);
+  exactMembership(page.epochs.map(row=>row.epoch_uuid),ids(oracle).slice(0,60),'Frozen bootstrap initial membership');
+  for(const row of page.epochs)assert.equal(row.cell_uuid,oracle.epochs.find(epoch=>epoch.uuid===row.epoch_uuid).cell_uuid);
+  exactMembership(page.cells.map(row=>row.cell_uuid),oracle.cells.map(cell=>cell.uuid),'Frozen bootstrap cells');
+  for(const row of page.cells)assert.equal(row.epochs,oracle.cells.find(cell=>cell.uuid===row.cell_uuid).epoch_ids.length);
+  return {request_id:record.request_id,session_id:record.session_id,response_sha256:record.sha256,
+    root:value.root,candidate_revision_uuid:context.candidate_revision_uuid,candidate_scope_revision:context.candidate_scope_revision,
+    candidate_recipe_sha256:context.candidate_recipe_sha256,epoch_ids:page.epochs.map(row=>row.epoch_uuid),total:page.total};
+}
+function frozenListWitness(record,context,oracle) {
+  const url=new URL(record.url),page=record.value;
+  assert.equal(record.method,'GET');assert.equal(record.status,200);
+  assert.equal(record.path,'/api'+context.root+'/epochs');
+  const cell=url.searchParams.get('cell_uuid'),expected=cell?oracle.cells.find(row=>row.uuid===cell):null;
+  if(cell)assert.ok(expected,'Frozen list requested a foreign cell');
+  const members=expected?expected.epoch_ids:ids(oracle);
+  assert.ok(Number.isSafeInteger(page.offset)&&page.offset>=0&&page.offset<members.length);
+  assert.equal(page.limit,60);assert.equal(page.total,members.length);
+  exactMembership(page.epochs.map(row=>row.epoch_uuid),members.slice(page.offset,page.offset+60),'Frozen list page');
+  for(const row of page.epochs)assert.equal(row.cell_uuid,oracle.epochs.find(epoch=>epoch.uuid===row.epoch_uuid).cell_uuid);
+  return page.epochs.map(row=>row.epoch_uuid);
 }
 async function readBound(filename,limit=2*1024*1024) {
   assert.equal(await fs.realpath(filename),filename,'Fixture path must be canonical');
@@ -201,6 +272,8 @@ class SourceBoundary {
         if(page!==a.page||!['fetch','xhr'].includes(request.resourceType()))return;
         const url=new URL(request.url());
         if(url.origin!==new URL(page.url()).origin||!/^\/api\/(explore|protocols|tree-pages|epochs|trace-views)(\/|$)/.test(url.pathname))return;
+        if(this.frozenWindowActive&&!a.controllerReads.has(url.pathname+url.search))
+          requireFrozenRequest({path:url.pathname,method:request.method()},this.pinId);
         assert.ok(!/\/(curation|membership\/remove|masks\/import|draft|accept|merge-all|finish|selected-review|exports)(\/|$)/.test(url.pathname)||request.method()==='GET',
           'Task05 grants no scientific mutation beyond import, saved selection and pin creation');
         assert.ok(this.sequence<2048,'Boundary request observation limit');
@@ -403,10 +476,11 @@ class SourceBoundary {
   }
   async contextAfter(after) {
     const a=this.a,root=`/api/protocols/${this.pinId}/workbench`;
-    const row=await this.response(after,record=>(record.path===root+'/prepare'&&record.method==='POST'&&record.context_fresh)||
+    const row=await this.response(after,record=>(record.path===root+'/prepare'&&record.method==='POST'&&record.value?.bootstrap)||
       (record.path.startsWith(root+'/candidates/')&&record.path.endsWith('/context')&&record.method==='GET'));
     assert.ok(row.method==='POST'?[200,201].includes(row.status):row.status===200);
-    const value=row.value,context=value.context||value;
+    const value=row.value,context=value.bootstrap?.context;
+    assert.ok(context,'Frozen opening must carry its fresh bootstrap context');
     if(row.method==='POST') {
       assert.equal(row.posted.expected_queue_revision,value.queue_revision);
       const queue=this.current().filter(record=>record.request_id<row.request_id&&record.path===root&&record.method==='GET'&&record.status===200).at(-1);
@@ -417,28 +491,47 @@ class SourceBoundary {
     assert.equal(context.expected_binding_version,this.binding);assert.equal(context.publication_blocked,false);
     assert.equal(context.counts.pending_epochs,63);assert.equal(context.counts.pending_cells,2);
     assert.equal(context.protocol.counts.epochs,63);assert.equal(context.protocol.review_scope,'incoming_candidate');
-    this.context={...context,root:`/protocols/${this.pinId}/workbench/candidates/${context.candidate_revision_uuid}`};
-    if(value.root)assert.equal(value.root,this.context.root);
+    const bound={...context,root:`/protocols/${this.pinId}/workbench/candidates/${context.candidate_revision_uuid}`};
+    if(value.root)assert.equal(value.root,bound.root);
+    if(row.method==='GET')assert.equal(row.path,'/api'+bound.root+'/context');
     const recipe=(await a.api('/api/explore/revisions/'+context.candidate_revision_uuid)).recipe;
+    assert.match(recipe.content_sha256||'',/^[0-9a-f]{64}$/);
+    assert.equal(context.candidate_recipe_sha256,recipe.content_sha256,'Candidate context recipe hash differs from independent saved recipe');
     exactMembership(recipe.epochs.map(epoch=>epoch.uuid),[...ids(a.oracle),...ids(this.second.oracle)],'Combined candidate recipe');
     exactMembership(recipe.source_revisions,[a.fixtureReceipt.h5_sha256,this.second.receipt.h5_sha256],'Candidate sources');
+    this.bootstrap=bootstrapWitness(row,bound,this.second.oracle,a.project,this.pinId);
+    this.context=bound;
     this.contextRecord=row;return row;
   }
+  auditFrozen(after) {
+    const context=this.context,reads=this.current(after).filter(row=>['frozen-open','frozen-browse'].includes(row.phase));
+    for(const row of reads) {
+      requireFrozenRequest(row,this.pinId);
+      if(row.path==='/api'+context.root+'/context'||row.path===`/api/protocols/${this.pinId}/workbench/prepare`)
+        bootstrapWitness(row,context,this.second.oracle,this.a.project,this.pinId);
+    }
+    const bound=reads.filter(row=>frozenRead(row,context,this.pinId));
+    for(const row of bound)if(row.path==='/api'+context.root+'/epochs'&&row.method==='GET')
+      frozenListWitness(row,context,this.second.oracle);
+    return {reads,bound};
+  }
   async frozen(label) {
-    const a=this.a;this.phase='frozen-open';const after=this.sequence;
+    const a=this.a;this.phase='frozen-open';
     await showProjectSidebar(a.page);
     const pin=a.page.locator(`[data-protocol-shortcut="${this.pinId}"]:visible button.protocol-nav`);
     await pin.click();await a.poll(async()=>await pin.getAttribute('aria-current')==='page');
+    const openingStart=this.sequence;
+    this.frozenWindowActive=true;
     await a.page.getByRole('tab',{name:'Workbench',exact:true}).click();
     const browser=a.page.getByLabel('Incoming epoch browser',{exact:true});await browser.waitFor();
     // A retained Workbench may reuse its observed, unchanged context in this
     // session. A cold process must provide its own preparation/context receipt.
-    if(!this.contextRecord||this.contextRecord.session_id!==a.session)await this.contextAfter(after);
+    if(!this.contextRecord||this.contextRecord.session_id!==a.session)await this.contextAfter(openingStart);
     await Promise.all(this.pending);
-    const fresh=this.current(after).find(row=>row.path===`/api/protocols/${this.pinId}/workbench/prepare`&&row.context_fresh||
+    const fresh=this.current(openingStart).find(row=>row.path===`/api/protocols/${this.pinId}/workbench/prepare`&&row.value?.bootstrap||
       row.path.startsWith(`/api/protocols/${this.pinId}/workbench/candidates/`)&&row.path.endsWith('/context'));
-    if(fresh)await this.contextAfter(after);
-    const context=this.context;this.phase='frozen-browse';const navigationStart=this.sequence;
+    if(fresh)await this.contextAfter(openingStart);
+    const context=this.context;this.phase='frozen-browse';
     assert.equal(await browser.getByRole('button',{name:'Select all',exact:true}).count(),0);
     assert.equal(await browser.getByRole('button',{name:'Remove from pin',exact:true}).count(),0);
     await browser.getByRole('button',{name:'Split tree',exact:true}).click();
@@ -456,13 +549,14 @@ class SourceBoundary {
       const more=cell.getByRole('button',{name:'Load more epochs',exact:true});
       if(await more.isVisible())await more.click();
     }
-    const reads=await a.poll(()=>{
-      const rows=this.current(navigationStart).filter(row=>row.phase==='frozen-browse');
+    await a.poll(()=>{
+      const rows=this.current(openingStart).filter(row=>['frozen-open','frozen-browse'].includes(row.phase));
       const pages=rows.filter(row=>row.path==='/api'+context.root+'/epochs'&&row.method==='GET'&&new URL(row.url).searchParams.has('cell_uuid'));
       const seen=pages.flatMap(row=>row.value.epochs||[]).map(row=>row.epoch_uuid);
       return new Set(seen).size===63?rows:false;
     });
-    const bound=reads.filter(row=>frozenRead(row,context,this.pinId));
+    await Promise.all(this.pending);
+    const {reads,bound}=this.auditFrozen(openingStart);
     const pages=bound.filter(row=>row.path==='/api'+context.root+'/epochs'&&new URL(row.url).searchParams.has('cell_uuid'));
     const all=new Set();for(const row of pages) {
       assert.equal(row.status,200);const cell=new URL(row.url).searchParams.get('cell_uuid');
@@ -473,9 +567,14 @@ class SourceBoundary {
     }
     exactMembership([...all],ids(this.second.oracle),'Frozen list coverage');
     const result={candidate_revision_uuid:context.candidate_revision_uuid,candidate_scope_revision:context.candidate_scope_revision,
+      candidate_recipe_sha256:context.candidate_recipe_sha256,initial_bootstrap:this.bootstrap,
+      initial_bootstrap_reused:this.contextRecord.request_id<=openingStart,
       context_request_id:this.contextRecord.request_id,context_session_id:this.contextRecord.session_id,
+      non_navigation_requests:reads.filter(row=>!bound.includes(row)).map(row=>({request_id:row.request_id,
+        role:frozenNonNavigationRole(row,context,this.pinId),path:row.path,method:row.method})),
       visible_epoch_ids:ids(this.second.oracle),candidate_read_requests:bound.map(row=>({request_id:row.request_id,path:row.path,method:row.method})),trace};
-    await this.save(label+'-frozen',result);await a.screenshot(label);return result;
+    await this.save(label+'-frozen',result);await a.screenshot(label);
+    this.frozenWindowActive=false;return result;
   }
   async trace(oracle,source,context=null) {
     const a=this.a,epoch=oracle.epochs[60];await this.treePage(oracle,0,60);
@@ -508,4 +607,4 @@ class SourceBoundary {
 }
 
 module.exports={SCENARIO,AUTHORITY,SOURCE,STEPS,gateFields,validateFixturePair,completeSelection,
-  selectedWitness,traceWitness,traceAuthority,frozenRead,decodeTrace,SourceBoundary};
+  selectedWitness,traceWitness,traceAuthority,frozenRead,requireFrozenRequest,frozenNonNavigationRole,bootstrapWitness,frozenListWitness,decodeTrace,SourceBoundary};

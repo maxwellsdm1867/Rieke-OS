@@ -9,7 +9,7 @@ const {compileFunction}=require('node:vm');
 const {createRequire}=require('node:module');
 const {createHash}=require('node:crypto');
 const {SCENARIO,AUTHORITY,STEPS,gateFields,validateFixturePair,completeSelection,selectedWitness,
-  traceWitness,traceAuthority,frozenRead,decodeTrace,SourceBoundary}=require('../e2e/organization-source-boundary.cjs');
+  traceWitness,traceAuthority,frozenRead,requireFrozenRequest,frozenNonNavigationRole,bootstrapWitness,frozenListWitness,decodeTrace,SourceBoundary}=require('../e2e/organization-source-boundary.cjs');
 const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs');
 const {Acceptance,argumentsFrom,gateVersion}=compileFunction(fs.readFileSync(filename,'utf8')+
   '\nreturn {Acceptance,argumentsFrom,gateVersion};',['require','module','__dirname'])(
@@ -184,7 +184,7 @@ test('prepared display tokens retain project, protocol, candidate and pending-vi
   }
 });
 test('frozen reads cannot borrow live, foreign candidate, presentation or selection authority',()=>{
-  const row={path:'/api'+context.root+'/epochs',url:origin+'/api'+context.root+'/epochs?candidate_scope_revision=scope',method:'GET',value:{candidate_scope_revision:'scope',query_revision:'scope'}};
+  const row={path:'/api'+context.root+'/epochs',url:origin+'/api'+context.root+'/epochs?candidate_scope_revision=scope',method:'GET',status:200,value:{candidate_scope_revision:'scope',query_revision:'scope'}};
   assert.equal(frozenRead(row,context,protocol),true);
   for(const mutate of [r=>r.url=r.url.replace('=scope','=presentation'),r=>r.value.query_revision='live',
     r=>r.url+='&cohort_key=presentation',r=>r.url+='&selection_token=unissued',
@@ -192,7 +192,87 @@ test('frozen reads cannot borrow live, foreign candidate, presentation or select
     r=>{r.path='/api/tree-pages';r.posted={protocol_uuid:protocol};}]) {
     const changed=structuredClone(row);mutate(changed);assert.throws(()=>frozenRead(changed,context,protocol));
   }
-  assert.equal(frozenRead({path:'/api/overview',url:origin+'/api/overview'},context,protocol),false);
+  assert.equal(frozenRead({path:'/api/overview',url:origin+'/api/overview',method:'GET',status:200},context,protocol),false);
+});
+function frozenOpening() {
+  const fixture=observed(),{a,page,scenario}=fixture,A=oracle(),B=oracle(true),project=uid(9001);
+  const bound={...context,candidate_revision_uuid:candidate,candidate_recipe_sha256:'d'.repeat(64),actor:uid(9002),
+    expected_binding_version:1,publication_blocked:false,generation:{generation:1},counts:{pending_epochs:63,pending_cells:2},
+    protocol:{definition:{protocol_uuid:protocol,project_uuid:project},counts:{epochs:63},review_scope:'incoming_candidate',
+      query_revision:'scope',expected_binding_version:1}};
+  const initial={contract_version:1,kind:'workbench_initial_page',root:bound.root,project_uuid:project,
+    protocol_uuid:protocol,candidate_revision_uuid:candidate,actor:bound.actor,context:bound,
+    request:{filters:{},offset:0,limit:60,include_cells:true},page:{offset:0,limit:60,total:63,
+      candidate_scope_revision:'scope',query_revision:'scope',expected_binding_version:1,generation:bound.generation,
+      epochs:B.epochs.slice(0,60).map(row=>({epoch_uuid:row.uuid,cell_uuid:row.cell_uuid})),
+      cells:B.cells.map(row=>({cell_uuid:row.uuid,epochs:row.epoch_ids.length}))}};
+  const base={session_id:a.session,page,controller_read:false,phase:'frozen-open',status:200};
+  const queue={...base,request_id:1,method:'GET',path:`/api/protocols/${protocol}/workbench`,
+    value:{queue_revision:'queue',pending_epoch_count:63}};
+  queue.url=origin+queue.path+'?limit=20';
+  const row={...base,request_id:2,method:'POST',path:queue.path+'/prepare',sha256:'e'.repeat(64),
+    posted:{expected_queue_revision:'queue'},context_fresh:true,value:{root:bound.root,queue_revision:'queue',bootstrap:initial,context:bound}};
+  row.url=origin+row.path+'?include_initial_page=true';
+  const recipe={content_sha256:bound.candidate_recipe_sha256,epochs:[...A.epochs,...B.epochs],source_revisions:['a'.repeat(64),'b'.repeat(64)]};
+  Object.assign(a,{oracle:A,project,fixtureReceipt:{h5_sha256:'a'.repeat(64)},poll:fn=>fn(),api:async path=>{
+    assert.equal(path,'/api/explore/revisions/'+candidate);return {recipe};}});
+  Object.assign(scenario,{pinId:protocol,binding:1,second:{oracle:B,receipt:{h5_sha256:'b'.repeat(64)}},records:[queue,row]});
+  return {...fixture,A,B,bound,row,queue,recipe,initial};
+}
+test('actual context opening validates bootstrap without requiring a duplicate epoch-page fetch',async()=>{
+  const f=frozenOpening();await f.scenario.contextAfter(0);
+  assert.equal(f.scenario.context.candidate_recipe_sha256,f.recipe.content_sha256);
+  assert.deepEqual(f.scenario.bootstrap.epoch_ids,f.B.epochs.slice(0,60).map(row=>row.uuid));
+  assert.equal(f.scenario.bootstrap.request_id,2);assert.equal(f.scenario.records.length,2);
+  assert.equal(f.scenario.auditFrozen(0).reads.length,2);
+});
+test('opening audit includes initial page responses initiated before later frozen browsing',async()=>{
+  const f=frozenOpening();await f.scenario.contextAfter(0);
+  const initial={...f.row,request_id:3,method:'GET',path:'/api'+f.bound.root+'/epochs',posted:undefined,
+    url:origin+'/api'+f.bound.root+'/epochs?candidate_scope_revision=scope',value:structuredClone(f.initial.page)};
+  f.scenario.records.push(initial);f.scenario.phase='frozen-browse';
+  assert.equal(f.scenario.auditFrozen(0).bound.length,1);
+  initial.value.epochs[0].epoch_uuid=f.A.epochs[0].uuid;
+  assert.throws(()=>f.scenario.auditFrozen(0),/Frozen list page/);
+});
+for(const [name,change] of [
+  ['wrong bootstrap root',f=>{f.initial.root='/protocols/foreign/workbench/candidates/foreign';}],
+  ['wrong bootstrap revision',f=>{f.initial.page.candidate_scope_revision='wrong';}],
+  ['wrong bootstrap query revision',f=>{f.initial.page.query_revision='wrong';}],
+  ['wrong initial membership',f=>{f.initial.page.epochs[0].epoch_uuid=f.A.epochs[0].uuid;}],
+  ['wrong initial cell identity',f=>{f.initial.page.epochs[0].cell_uuid=f.A.cells[0].uuid;}],
+  ['missing initial epoch',f=>{f.initial.page.epochs.pop();}],
+  ['foreign bootstrap project',f=>{f.initial.project_uuid=uid(9003);}],
+  ['wrong context recipe hash',f=>{f.bound.candidate_recipe_sha256='f'.repeat(64);}],
+  ['wrong independent recipe hash',f=>{f.recipe.content_sha256='f'.repeat(64);}],
+  ['absent bootstrap',f=>{delete f.row.value.bootstrap;}],
+])test('actual frozen context opening refuses '+name,async()=>{
+  const f=frozenOpening();change(f);
+  await assert.rejects(f.scenario.contextAfter(0));assert.equal(f.scenario.context,undefined);
+});
+test('initial standalone frozen list pages validate membership as well as scope',()=>{
+  const f=frozenOpening(),row={method:'GET',status:200,path:'/api'+f.bound.root+'/epochs',
+    url:origin+'/api'+f.bound.root+'/epochs?candidate_scope_revision=scope',value:structuredClone(f.initial.page)};
+  assert.equal(frozenRead(row,f.bound,protocol),true);
+  assert.deepEqual(frozenListWitness(row,f.bound,f.B),f.B.epochs.slice(0,60).map(row=>row.uuid));
+  row.value.epochs[0].epoch_uuid=f.A.epochs[0].uuid;
+  assert.throws(()=>frozenListWitness(row,f.bound,f.B));
+});
+for(const fallback of [`/api/epochs/${uid(9010)}`,`/api/epochs/${uid(9010)}/metadata`,
+  `/api/epochs/${uid(9010)}/trace`,`/api/protocols/${uid(9011)}/epochs`,
+  `/api/protocols/${uid(9011)}/workbench/candidates/${candidate}/epochs`,
+  `/api/protocols/${protocol}/cells`,'/api/tree-pages','/api/explore/epochs'])
+  test('frozen initiation rejects unclassified navigation before any response '+fallback,async()=>{
+    const {a,page,scenario}=observed();scenario.pinId=protocol;scenario.phase='frozen-open';scenario.frozenWindowActive=true;
+    const req=request(origin+fallback);page.emit('request',req);
+    assert.equal(a.receipt.failures.length,1);assert.match(a.receipt.failures[0].message,/Unclassified scientific navigation/);
+    assert.throws(()=>frozenRead({path:fallback,url:origin+fallback,method:'GET',status:200,value:{}},context,protocol));
+  });
+test('frozen-window exceptions are explicit endpoint roles, not component-ownership guesses',()=>{
+  const row={path:`/api/protocols/${protocol}/overview`,url:origin+`/api/protocols/${protocol}/overview`,method:'GET',status:200};
+  requireFrozenRequest(row,protocol);assert.equal(frozenNonNavigationRole(row,context,protocol),'catalog-overview');
+  for(const path of [row.path+'/epochs',`/api/protocols/${uid(9020)}/overview`,'/api/explore/unknown'])
+    assert.throws(()=>requireFrozenRequest({...row,path},protocol));
 });
 test('request provenance excludes missing initiation, wrong page/origin, controller and old session',async()=>{
   const {a,page,scenario}=observed(),req=request();respond(page,req);await Promise.all(scenario.pending);assert.equal(scenario.current().length,0);
