@@ -54,6 +54,8 @@ The remaining presentation owners are grouped by responsibility:
 These folders retain named public entries and existing authority boundaries. See
 also the [architecture map](../../ARCHITECTURE.md).
 
+From `workspace-app`, prepare the [source checker](epoch-browser/AGENTS.md#checked-source-variants)
+with `npm ci --prefix ../tools/epoch-types --ignore-scripts`.
 Run `npm test` from `workspace-app` for recursive `.test.js` discovery with the
 React preload, or use a module's explicit command. Do not import test support into
 production. The [catalog](../../docs/architecture/adopted-port-checks.json) guards

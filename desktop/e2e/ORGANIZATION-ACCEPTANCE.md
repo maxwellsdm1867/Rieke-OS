@@ -302,6 +302,19 @@ deferred quit, lingering owned children, reused-port ambiguity or surviving sock
 files fail cleanup and preserve the fixture. Parent handles any subsequent normal
 recovery; never retry by launching another instance.
 
+Darwin can report a disappearing process's environment read as `AccessDenied`
+instead of `NoSuchProcess`. Only that environment error (or `PermissionError`)
+gets a single 250 ms observation budget. Each retry constructs fresh process
+objects and checks creation time, executable, UID and parent against the original
+identity before and after the actual environment read. Only a fresh
+`NoSuchProcess` inspection may use the existing vanished-process path; zombies,
+changed identity, unavailable identity proof and persistent live permission denial
+remain failures. Actual HOME/preferences are never inferred from a parent.
+Failure diagnostics retain bounded identity hashes, stage and error type, not
+environment values, argv or raw exception text. The inert
+`organization-environment-policy.test.cjs` controls exercise these distinctions;
+they do not establish the cause of an earlier failed native observation.
+
 One existing native-runtime exception is explicit: MySQL uses a short socket
 directory `/tmp/rieke-mysql-<uid>-<token>` on macOS. The observer verifies token
 derivation from this exact project path and descriptor instance UUID, current UID,
@@ -487,6 +500,33 @@ external sockets still fail cleanup unless covered by the existing independent
 native MySQL proof. Both singleton spellings must disappear after normal Quit;
 absence without the earlier ownership proof does not count as cleanup success.
 
+Before ordinary Quit delivery, the controller finishes any pending work-phase
+capture and then marks subsequent probe invocations as quitting. The timer stays
+active; failed captures remain permanent errors and never prevent ordinary Quit
+delivery. A work-phase probe cannot gain permission retrospectively. Each owned
+launch has a fresh observation-session UUID; prior singleton proofs are bound to
+that session, root PID/birth/parent/executable and exact profile.
+
+Only ENOENT from the initial lstat of that exact profile's SingletonSocket link,
+after observing the anchored root socket, permits one fresh root snapshot during
+quitting. Its exact socket must already have the complete live proof above. One
+shared 250 ms monotonic budget covers fresh identity, actual environment, all
+socket/listener reads and complete singleton revalidation; an environment retry
+cannot reset that budget. A surviving singleton with a missing link, foreign or
+unproved path, changed identity, unavailable metadata, zombie, other filesystem
+error, second failure or expired budget fails. Only a fresh identity inspection
+returning NoSuchProcess may report the root absent; a socket/environment syscall
+error alone is insufficient.
+
+The fresh row contains only fresh facts. The discarded snapshot's endpoints are
+retained separately in cumulative cleanup sets; an unproved external endpoint in
+either snapshot fails. Refresh never grants an external path admission merely
+because it disappeared. Both previously verified singleton aliases, every
+observed port/socket, all PID/birth identities, admission and native cleanup
+remain subject to the unchanged final checks. A bounded refresh observation is
+retained in a successful Quit receipt, but actual Quit delivery and every final
+shutdown proof are still required. Existing failed native receipts stay failed.
+
 The per-user temporary root lookup is explicitly Darwin-only and uses numeric
 `confstr(65537)`, the `_CS_DARWIN_USER_TEMP_DIR` selector in Darwin `unistd.h`.
 CPython 3.11 may omit its symbolic name despite supporting the numeric selector.
@@ -597,6 +637,49 @@ does not change the scientific coverage adapter. Focused source controls are
 `node --test desktop/tests/organization-mask.test.cjs desktop/tests/organization-provenance.test.cjs`
 and `python -m unittest python.tests.test_organization_mask_readback`.
 
+The mask scenario alone records admitted request lifecycles from initiation.
+Successful completion requires both the terminal request-finished event and the
+bounded, parsed response body. A response/body alone, an empty fence or a saved
+download never replaces an action's required fresh renderer witness. The actual
+new desktop-service session is read and validated before mask page observation
+attaches, including on cold reopen; requests never acquire a different session
+after initiation. The canonical regular service record must match the exact
+packaged Python executable/entry and candidate source/version. Fresh ownership
+captures bracket a repeated unchanged record read, bind the backend's PID/birth
+and direct current-Electron ancestry, and prove its exact loopback listener.
+One shared 45-second startup bound permits an otherwise validated backend to
+finish binding its listener; changed or unavailable process identity fails.
+The receipt retains the observed backend/root births and session. Baseline v1/v2 retains its request categories and body-error
+verdicts without these new lifecycle or fence prerequisites.
+
+Before mask focus/page changes, curation/import actions, Overview/cell navigation,
+cell-scope clearing, split-tree transitions and Save JSON mask, the controller
+waits for admitted outstanding requests. It also waits after focus control
+readiness and committed curation/download readback. Each fence has one five-second
+budget capped by the existing work deadline, includes matching requests initiated
+while it waits, and admits at most 2,048 lifecycle records for the run. It uses
+event completion rather than sleeps or browser-wide network idle. The observer
+stays attached after a fence resolves. The fence proves only completion of the
+observed request set, not that no future request can begin.
+
+Cancellation (including ERR_ABORTED), missing bodies, invalid JSON, oversized
+bodies, timeouts, pending reads losing their page/session, and navigation/closure
+while reads remain pending are permanent failures. Old-owner requests cannot be
+silently filtered out of a fence. Late success, body failure or cancellation never
+clears a previous failure. No body refetch, diagnostic request retrigger, action
+retry, interception, held response or product cancellation change is used.
+Failure receipts retain bounded method/path (without host/query), request/session/
+owner identity, resource type, response status, action label and event ordering;
+raw bodies, headers, URLs and error payloads are not copied into these diagnostics.
+Observed main-frame navigation is recorded without asserting that it caused a
+body-read error. Playwright's generic navigation hint is not causal evidence.
+
+Only successful mask first/final Quit steps use the completion fence before the
+existing ordinary Quit path, followed by a final check for late/incomplete reads.
+Failure cleanup calls ordinary Quit directly: a failed or expired fence cannot
+block its delivery or turn a failed run green. Every original scientific readback,
+download, process, socket, admission and native cleanup requirement remains.
+
 ## Task05 live selection and frozen browsing: gate version 5
 
 `--scenario live-complete-selection-frozen-browse-v1` selects the inert
@@ -703,6 +786,10 @@ final qualification; two distinct owned native repetitions remain required.
 
 Focused source checks are
 `node --test desktop/tests/organization-source-boundary.test.cjs desktop/tests/organization-provenance.test.cjs`.
+The merged observer composition is covered by
+`desktop/tests/organization-source-boundary-integration.test.cjs`: v5 retains its
+bounded binary decoder, baseline retains JSON observation, and only mask v3
+acquires mask lifecycle/fence requirements.
 They do not launch an app, generate a scientific fixture, or establish native
 qualification. Retain failed native receipts and apply the existing orderly
 shutdown/ownership/evidence/cleanup contract without weakening any assertion.

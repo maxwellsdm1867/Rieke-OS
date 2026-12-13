@@ -60,14 +60,14 @@ def readlink(name):
     links+=1
     return target+'changed' if failure=='changed-link' and links>1 else target
 os.readlink=readlink
-sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1000','null',profile if failure!='wrong-profile' else '/other/state']
+sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1000','null',profile if failure!='wrong-profile' else '/other/state',json.dumps({'phase':'work','session':'00000000-0000-4000-8000-000000000001','singletons':[]})]
 `;
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+exported.exports.TestProbe,failure],{encoding:'utf8',timeout:10000});
   assert.ifError(result.error);return result;
 }
 test('live root proof binds profile link, private OS temp directory and exact socket aliases',()=>{
   const result=probe();assert.equal(result.status,0,result.stderr);
-  const rows=JSON.parse(result.stdout);assert.equal(rows.length,1);
+  const {rows,singleton_refreshes}=JSON.parse(result.stdout);assert.deepEqual(singleton_refreshes,[]);assert.equal(rows.length,1);
   assert.deepEqual(rows[0].chromium_singleton_sockets,[{socket:'/var/folders/owned/T/scoped_dirABC123/SingletonSocket',canonical_socket:'/private/var/folders/owned/T/scoped_dirABC123/SingletonSocket',profile_link:'/owned/home/state/SingletonSocket'}]);
 });
 for(const failure of ['non-darwin','outside-temp','wrong-directory-name','other-link','pid-reuse','foreign-process','wrong-home','lost-socket','public-directory','foreign-directory','symlink-directory','not-socket','foreign-socket','not-link','foreign-link','foreign-profile','changed-socket','changed-link','wrong-profile'])test('singleton proof refuses '+failure,()=>{
@@ -79,7 +79,7 @@ function exitFixture({verified,exists=false}) {
     if(name==='node:fs/promises')return {lstat:async name=>{assert.equal(name,socket);reads++;if(exists)return {};throw Object.assign(Error('absent'),{code:'ENOENT'});}};
     if(name==='node:child_process')return {spawn:(_file,_args,{stdio})=>{
       const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.stdin=new EventEmitter();
-      const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from('[]'));child.emit('close',0);});
+      const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from(_args.includes(exported.exports.TestProbe)?'{"rows":[],"singleton_refreshes":[]}':'[]'));child.emit('close',0);});
       if(stdio[0]==='ignore'){child.stdin=null;complete();}
       else child.stdin.end=complete;
       return child;
@@ -97,6 +97,198 @@ test('external socket absence cannot substitute for earlier live ownership proof
 test('verified external socket must still disappear after normal quit',async()=>{
   const absent=exitFixture({verified:true});assert.equal((await absent.owner.assertExited()).sockets_removed,1);
   const present=exitFixture({verified:true,exists:true});await assert.rejects(present.owner.assertExited(),/Missing expected rejection/);
+});
+
+function refreshProbe(mode) {
+  const mock=String.raw`
+import errno, json, os, stat, sys, time, types
+mode=sys.argv[1]; sys.platform='darwin'; uid=os.getuid(); clock=0.; refreshing=False; fresh_count=0; link_reads=0
+home='/owned/home'; profile=home+'/state'; bundle=home+'/Disco.app'; exe=bundle+'/Contents/MacOS/Disco'
+base='/private/var/folders/owned/T'; directory=base+'/scoped_dirABC123'; target=directory+'/SingletonSocket'
+observed=target.replace('/private/var/','/var/'); link=profile+'/SingletonSocket'
+session='00000000-0000-4000-8000-000000000001'
+class Gone(Exception):pass
+class Zombie(Gone):pass
+class Denied(Exception):pass
+def advance(seconds):
+    global clock
+    clock+=seconds
+time.monotonic=lambda:clock; time.sleep=advance
+class Proc:
+    pid=100
+    info={'pid':100,'ppid':50,'create_time':1000,'exe':exe}
+    def __init__(self, fresh=False):self.fresh=fresh
+    def status(self):
+        if self.fresh and mode=='status-denied':raise Denied('secret')
+        if self.fresh and mode=='status-zombie':return 'zombie'
+        if self.fresh and mode=='status-dead':return 'dead'
+        return 'running'
+    def create_time(self):return 1001 if self.fresh and mode=='pid-reuse' else 1000
+    def ppid(self):return 51 if self.fresh and mode=='parent-changed' else 50
+    def uids(self):
+        if self.fresh and mode=='identity-denied':raise Denied('secret')
+        return types.SimpleNamespace(real=uid+(1 if self.fresh and mode=='uid-changed' else 0))
+    def exe(self):return '/foreign' if self.fresh and mode=='exe-changed' else exe
+    def environ(self):
+        if self.fresh and mode=='environment-gone-alive':raise Gone('secret')
+        if self.fresh and mode=='environment-denied':
+            if clock==0:advance(.2)
+            raise Denied('secret')
+        return {'HOME':home,'RIEKE_PREFERENCES_DIR':home+'/.rieke-os'}
+    def net_connections(self,kind):
+        if self.fresh:
+            if mode in ('socket-gone-alive','socket-gone-absent'):raise Gone('secret')
+            if mode=='socket-denied':raise Denied('secret')
+            if mode=='late-snapshot':advance(.251)
+            sockets=[observed] if mode.startswith('restored') or mode=='persistent' else []
+            if mode=='foreign-fresh-socket':sockets.append('/foreign/new.sock')
+            if mode=='foreign-fresh-singleton':sockets.append(base+'/scoped_dirOTHER/SingletonSocket')
+        else:
+            sockets=[observed]
+            if mode=='foreign-initial-socket':sockets.append('/foreign/old.sock')
+            if mode=='historical-owned-socket':sockets.append(home+'/old.sock')
+        values=[types.SimpleNamespace(laddr=value,status='NONE') for value in sockets]
+        if kind=='all':values.append(types.SimpleNamespace(laddr=types.SimpleNamespace(ip='127.0.0.1',port=4321 if self.fresh else 4320),status='LISTEN'))
+        return values
+old=Proc()
+def process(pid):
+    global fresh_count
+    assert pid==100
+    if not refreshing:return old
+    fresh_count+=1
+    if mode=='fresh-gone' or mode=='socket-gone-absent' and fresh_count>=3:raise Gone('secret')
+    if mode=='fresh-zombie':raise Zombie('secret')
+    if mode=='late-gone':advance(.251);raise Gone('secret')
+    return Proc(True)
+psutil=types.ModuleType('psutil');psutil.NoSuchProcess=Gone;psutil.ZombieProcess=Zombie;psutil.AccessDenied=Denied;psutil.CONN_LISTEN='LISTEN';psutil.STATUS_ZOMBIE='zombie';psutil.STATUS_DEAD='dead'
+psutil.Process=process;psutil.process_iter=lambda fields:[old];sys.modules['psutil']=psutil
+os.path.realpath=lambda value:os.path.normpath(value).replace('/var/folders/','/private/var/folders/') if not value.startswith('/private/') else os.path.normpath(value)
+os.confstr=lambda name:base
+facts={profile:(stat.S_IFDIR|0o700,uid,1),link:(stat.S_IFLNK|0o777,uid,2),directory:(stat.S_IFDIR|0o700,uid,3),target:(stat.S_IFSOCK|0o600,uid,4)}
+def lstat(name):
+    global refreshing, link_reads
+    if name==link:
+        link_reads+=1
+        if mode=='permission':raise PermissionError(errno.EACCES,'secret',link)
+        if mode=='other-errno':raise OSError(errno.EIO,'secret',link)
+        if mode=='wrong-error-path':raise FileNotFoundError(errno.ENOENT,'secret','/foreign/link')
+        if mode not in ('target-missing','directory-missing','readlink-missing') and (link_reads==1 or not mode.startswith('restored')):
+            refreshing=True
+            raise FileNotFoundError(errno.ENOENT,'secret',link)
+    if mode=='target-missing' and name==target or mode=='directory-missing' and name==directory:
+        raise FileNotFoundError(errno.ENOENT,'secret',name)
+    mode_bits,owner,inode=facts[name]
+    if mode=='restored-bad-mode' and name==directory:mode_bits=stat.S_IFDIR|0o755
+    return types.SimpleNamespace(st_mode=mode_bits,st_uid=owner,st_ino=inode,st_dev=1,st_mtime_ns=1)
+os.lstat=lstat
+def readlink(name):
+    if mode=='readlink-missing':raise FileNotFoundError(errno.ENOENT,'secret',name)
+    return target+'foreign' if mode=='restored-foreign-target' else target
+os.readlink=readlink
+prior={'pid':100,'created':1000,'ppid':50,'executable':exe,'session':session,'profile_link':link,'socket':observed,'canonical_socket':target}
+if mode=='prior-session':prior['session']='00000000-0000-4000-8000-000000000002'
+if mode=='prior-birth':prior['created']=999
+if mode=='prior-profile':prior['profile_link']='/other/SingletonSocket'
+if mode=='prior-pid':prior['pid']=101
+observation={'phase':'work' if mode=='work-phase' else 'quitting','session':session,'singletons':[] if mode=='no-prior' else [prior]}
+sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1000','null',profile,json.dumps(observation)]
+`;
+  const program=mock+'\ntry:\n    exec('+JSON.stringify(exported.exports.TestProbe)+')\nexcept Exception:\n    sys.stderr.write("TEST_REFRESH_METRICS="+json.dumps(dict(elapsed=clock,fresh=fresh_count))+"\\n")\n    raise\n';
+  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);return result;
+}
+for(const mode of ['removed','historical-owned-socket','restored','fresh-gone','socket-gone-absent'])test('bounded singleton refresh preserves full snapshot and history: '+mode,()=>{
+  const result=refreshProbe(mode);assert.equal(result.status,0,result.stderr);
+  const {rows,singleton_refreshes:events}=JSON.parse(result.stdout);assert.equal(events.length,1);
+  const event=events[0];assert.equal(event.refresh_count,1);assert.equal(event.historical_endpoints.ports[0],4320);
+  assert.ok(event.historical_endpoints.sockets.includes('/var/folders/owned/T/scoped_dirABC123/SingletonSocket'));
+  if(mode==='historical-owned-socket')assert.ok(event.historical_endpoints.sockets.includes('/owned/home/old.sock'));
+  if(mode.includes('gone')){assert.equal(rows.length,0);assert.equal(event.status,'fresh-root-absent');}
+  else {
+    assert.equal(rows.length,1);assert.deepEqual(rows[0].ports,[4321]);
+    assert.equal(event.status,mode==='restored'?'socket-reproved':'socket-removed');
+    if(mode==='restored')assert.equal(rows[0].chromium_singleton_sockets.length,1);
+    else {assert.deepEqual(rows[0].sockets,[]);assert.equal(rows[0].chromium_singleton_sockets,undefined);}
+  }
+});
+for(const mode of ['persistent','restored-bad-mode','restored-foreign-target','no-prior','prior-session','prior-birth','prior-profile','prior-pid','work-phase','pid-reuse',
+  'parent-changed','uid-changed','exe-changed','identity-denied','fresh-zombie','status-zombie','status-dead','status-denied','environment-gone-alive','environment-denied',
+  'socket-gone-alive','socket-denied','late-snapshot','late-gone','foreign-initial-socket','foreign-fresh-socket','foreign-fresh-singleton',
+  'permission','other-errno','wrong-error-path','target-missing','directory-missing','readlink-missing'])
+  test('singleton refresh fails closed: '+mode,()=>{
+    const result=refreshProbe(mode);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+    const metrics=JSON.parse(result.stderr.match(/TEST_REFRESH_METRICS=(.+)/)[1]);
+    if(mode==='environment-denied')assert.ok(metrics.elapsed>=.25&&metrics.elapsed<=.250001,'Nested environment retry must share the original budget');
+    if(['target-missing','directory-missing','readlink-missing','permission','other-errno','wrong-error-path','work-phase','no-prior'].includes(mode))assert.equal(metrics.fresh,0);
+  });
+
+test('Quit phase waits for work capture and retains failure without preventing delivery',async()=>{
+  const owner=new exported.exports.OwnedProcesses({python:'/inert',bundle:'/owned/app',home:'/owned/home',env:{}});
+  let reject;owner.pending=new Promise((_resolve,no)=>{reject=no;});
+  let delivered=false;const transition=owner.beginQuitObservation().then(()=>{delivered=true;});
+  await Promise.resolve();assert.equal(owner.observationPhase,'work');assert.equal(delivered,false);
+  reject(Error('Permanent work-phase failure'));await transition;
+  assert.equal(delivered,true);assert.equal(owner.observationPhase,'quitting');
+  assert.deepEqual([...owner.errors],['Permanent work-phase failure']);
+  owner.pending=null;await assert.rejects(owner.assertExited(),/Process observation incomplete/);
+});
+
+function refreshOwnerFixture({fault,remainingSocket=false}={}) {
+  const moduleObject={exports:{}},realRequire=createRequire(filename),phases=[],socketReads=[],ports=[];
+  const home='/owned/home',bundle=home+'/Disco.app',executable=bundle+'/Contents/MacOS/Disco';
+  const socket='/var/folders/owned/T/scoped_dirABC123/SingletonSocket',canonical_socket='/private/var/folders/owned/T/scoped_dirABC123/SingletonSocket';
+  const proof={socket,canonical_socket,profile_link:home+'/state/SingletonSocket'};let captures=0;
+  const row=network=>({pid:100,created:1000,ppid:50,executable,isolation:{HOME:home,RIEKE_PREFERENCES_DIR:home+'/.rieke-os'},...network});
+  function requireMock(name) {
+    if(name==='node:fs/promises')return {realpath:async value=>value,lstat:async value=>{
+      socketReads.push(value);if(remainingSocket&&value===canonical_socket)return {};
+      throw Object.assign(Error('absent'),{code:'ENOENT'});
+    }};
+    if(name==='node:net')return {createConnection:({port})=>{ports.push(port);const stream=new EventEmitter();stream.destroy=()=>{};stream.setTimeout=()=>{};
+      queueMicrotask(()=>stream.emit('error',{code:'ECONNREFUSED'}));return stream;}};
+    if(name==='node:child_process')return {spawn:(_file,args,{stdio})=>{
+      const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.stdin=new EventEmitter();
+      let value=[];
+      if(args.includes(exported.exports.TestProbe)) {
+        const observation=JSON.parse(args.at(-1));phases.push(observation.phase);captures++;
+        value={rows:[],singleton_refreshes:[]};
+        if(captures===1)value.rows=[{...row({ports:[4319],listeners:[{host:'127.0.0.1',port:4319}],sockets:[socket]}),chromium_singleton_sockets:[proof]}];
+        if(captures===2) {
+          const prior=observation.singletons[0];assert.ok(prior);
+          const event={...prior,prior_singleton:prior,historical_endpoints:{ports:[4320],listeners:[{host:'127.0.0.1',port:4320}],sockets:[socket,home+'/old.sock']},refresh_count:1,status:'socket-removed'};
+          delete event.socket;delete event.canonical_socket;
+          if(fault==='old-session')event.session='00000000-0000-4000-8000-000000000000';
+          if(fault==='foreign-history')event.historical_endpoints.sockets.push('/foreign/socket');
+          if(fault==='changed-proof')event.prior_singleton={...prior,created:999};
+          value={rows:[row({ports:[4321],listeners:[{host:'127.0.0.1',port:4321}],sockets:[]})],singleton_refreshes:[event]};
+        }
+      }
+      const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from(JSON.stringify(value)));child.emit('close',0);});
+      if(stdio[0]==='ignore'){child.stdin=null;complete();}else child.stdin.end=complete;
+      return child;
+    }};
+    return realRequire(name);
+  }
+  new vm.Script(source,{filename}).runInNewContext({require:requireMock,module:moduleObject,process,Buffer,setTimeout,clearTimeout,setInterval,clearInterval});
+  const owner=new moduleObject.exports.OwnedProcesses({python:'/inert',bundle,home,preferences:home+'/.rieke-os',userData:home+'/state',env:{}});
+  owner.rootPid=100;owner.rootCreated=1000;
+  return {owner,phases,socketReads,ports,socket,canonical_socket};
+}
+test('fresh snapshot preserves all historical endpoints without granting new external admission',async()=>{
+  const f=refreshOwnerFixture();await f.owner.capture();await f.owner.beginQuitObservation();
+  const rows=await f.owner.capture();assert.deepEqual([...rows[0].ports],[4321]);assert.deepEqual([...rows[0].sockets],[]);
+  assert.deepEqual([...f.owner.ports],[4319,4320,4321]);
+  assert.deepEqual([...f.owner.verifiedExternalSockets],[f.socket,f.canonical_socket]);
+  const proof=await f.owner.assertExited();assert.equal(proof.singleton_refreshes.length,1);assert.equal(proof.sockets_removed,3);
+  assert.deepEqual(f.ports,[4319,4320,4321]);assert.ok(f.socketReads.includes(f.socket)&&f.socketReads.includes(f.canonical_socket)&&f.socketReads.includes('/owned/home/old.sock'));
+  assert.deepEqual(f.phases,['work','quitting','quitting']);
+});
+for(const fault of ['old-session','foreign-history','changed-proof'])test('capture refuses broadened refresh evidence: '+fault,async()=>{
+  const {owner}=refreshOwnerFixture({fault});await owner.capture();await owner.beginQuitObservation();await assert.rejects(owner.capture());
+});
+test('snapshot removal does not excuse a surviving previously verified singleton file',async()=>{
+  const {owner}=refreshOwnerFixture({remainingSocket:true});await owner.capture();await owner.beginQuitObservation();await owner.capture();
+  await assert.rejects(owner.assertExited(),/Missing expected rejection/);
 });
 
 test('real interpreter resolves Darwin temp root even when CPython omits its symbolic confstr name',()=>{

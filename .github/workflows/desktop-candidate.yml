@@ -139,6 +139,16 @@ jobs:
         working-directory: workspace-app
       - name: Validate adopted architecture boundaries
         run: python3 -B tools/architecture_guard.py check
+      - name: Prepare isolated source checker
+        run: |
+          # A reviewed tag may predate the checker. A partial checker must fail.
+          driver=workspace-app/src/epoch-browser/epochBrowserTypes.test.js
+          if [[ -e "$driver" || -e tools/epoch-types/package.json || -e tools/epoch-types/package-lock.json ]]; then
+            test -f "$driver"
+            test -f tools/epoch-types/package.json
+            test -f tools/epoch-types/package-lock.json
+            npm ci --prefix tools/epoch-types --ignore-scripts
+          fi
       - run: npm test && npm run build
         working-directory: workspace-app
       - run: npm ci && npm test

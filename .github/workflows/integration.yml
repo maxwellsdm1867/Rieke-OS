@@ -6,8 +6,8 @@ on:
         description: Parent commit of a staged release-page update
         required: true
         type: string
+  # Dependent PRs target their parent branch and need the same merge verdict.
   pull_request:
-    branches: [main, master]
   push:
     branches: [main, master]
 permissions:
@@ -26,9 +26,14 @@ jobs:
     outputs:
       reused: ${{ steps.proof.outputs.reused }}
       run_url: ${{ steps.proof.outputs.run_url }}
-      native: ${{ steps.scope.outputs.native }}
-      install: ${{ steps.scope.outputs.install }}
-      pages: ${{ steps.scope.outputs.pages }}
+      native: ${{ steps.plan.outputs.native }}
+      install: ${{ steps.plan.outputs.install }}
+      pages: ${{ steps.plan.outputs.pages }}
+      base: ${{ steps.plan.outputs.base }}
+      plan_validated: ${{ steps.plan.outputs.plan_validated }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+      plan_run_id: ${{ steps.context.outputs.plan_run_id }}
+      plan_run_attempt: ${{ steps.context.outputs.plan_run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,24 +43,47 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -B tools/integration_reuse.py check --output "$RUNNER_TEMP/integration-reuse.json" --github-output "$GITHUB_OUTPUT"
-      - id: scope
+      - id: context
         if: steps.proof.outputs.reused == 'false'
         env:
           BASE: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
-        run: python3 -B tools/integration_scope.py --base "$BASE" --github-output "$GITHUB_OUTPUT"
+        run: python3 -B tools/integration_scope.py --consumer integration.yml --base "$BASE" --github-output "$GITHUB_OUTPUT"
+      - id: plan
+        if: steps.proof.outputs.reused == 'false'
+        env:
+          BASE: ${{ steps.context.outputs.base }}
+        run: |
+          python3 -B tools/verify.py plan --base "$BASE" --profile pr > "$RUNNER_TEMP/plan.json"
+          PLAN_SHA256=$(python3 -c 'import hashlib,os; from pathlib import Path; print(hashlib.sha256((Path(os.environ["RUNNER_TEMP"])/"plan.json").read_bytes()).hexdigest())')
+          python3 -B tools/verify.py validate-plan --base "$BASE" --plan "$RUNNER_TEMP/plan.json" \
+            --sha256 "$PLAN_SHA256" --github-output "$GITHUB_OUTPUT" > "$RUNNER_TEMP/plan-validation.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.proof.outputs.reused == 'false'
+        with:
+          name: disco-verification-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/plan.json
+            ${{ runner.temp }}/plan-validation.json
+          if-no-files-found: error
   source:
     needs: scope
     if: needs.scope.outputs.reused == 'false'
     uses: ./.github/workflows/workspace-ci.yml
     with:
-      base_sha: ${{ inputs.base_sha || '' }}
+      base_sha: ${{ needs.scope.outputs.base }}
+      plan_sha256: ${{ needs.scope.outputs.plan_sha256 }}
+      plan_run_id: ${{ needs.scope.outputs.plan_run_id }}
+      plan_run_attempt: ${{ needs.scope.outputs.plan_run_attempt }}
   performance:
     needs: scope
     if: needs.scope.outputs.reused == 'false'
     uses: ./.github/workflows/everyday-million.yml
     with:
       timing_policy: integration
-      baseline_sha: ${{ inputs.base_sha || '' }}
+      baseline_sha: ${{ needs.scope.outputs.base }}
+      plan_sha256: ${{ needs.scope.outputs.plan_sha256 }}
+      plan_run_id: ${{ needs.scope.outputs.plan_run_id }}
+      plan_run_attempt: ${{ needs.scope.outputs.plan_run_attempt }}
   native:
     needs: scope
     if: needs.scope.outputs.native == 'true'
@@ -84,7 +112,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           python3 - <<'PY'
-          import json, os
+          import json, os, re
           from pathlib import Path
           jobs = json.loads(os.environ['RESULTS'])
           scope = jobs['scope']
@@ -93,6 +121,18 @@ jobs:
           errors = []
           if scope['result'] != 'success' or reused not in ('true', 'false'):
               errors.append('Check selection or proof validation did not complete.')
+          if reused == 'false':
+              digest = plan.get('plan_sha256', '')
+              if plan.get('plan_validated') != 'true' or not re.fullmatch('[0-9a-f]{64}', digest):
+                  errors.append('Shared verification plan did not validate.')
+              if plan.get('plan_run_id') != os.environ['GITHUB_RUN_ID']:
+                  errors.append('Shared plan belongs to another workflow run.')
+              if plan.get('plan_run_attempt') != os.environ['GITHUB_RUN_ATTEMPT']:
+                  errors.append('Shared plan belongs to another attempt; rerun all jobs to regenerate it.')
+              for name in ('source', 'performance'):
+                  consumed = jobs[name].get('outputs', {})
+                  if consumed.get('plan_validated') != 'true' or consumed.get('plan_sha256') != digest:
+                      errors.append(f'{name}: did not validate the same shared plan bytes.')
           for name, label in [('source','Source regression'), ('performance','Correctness and performance'),
                               ('native','Installed startup and Quit'), ('install','Source installation'),
                               ('pages','Release-page checks')]:

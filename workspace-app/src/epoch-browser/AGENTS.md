@@ -360,3 +360,26 @@ only local Search-export inclusion to its owning viewer. Existing 1,000-target
 ordinary action bounds and freshness gates apply. The explicit epoch-tag action
 in tree mode retires ephemeral cell targets before opening the epoch editor.
 Mounted examples: `bulkSelectionControls.test.js`, `inspectorCurationLifecycle.test.js`.
+
+## Checked source variants
+
+From `workspace-app`, run `npm ci`, then
+`npm ci --prefix ../tools/epoch-types --ignore-scripts`, then
+`npm run typecheck:epoch-source`. The separate source-only compiler lock keeps
+the measured frontend dependencies unchanged. The driver refuses a missing
+compiler, a different resolved path, an unexpected file hash or a version mismatch.
+The ordinary frontend suite also discovers this Node test. A strict TypeScript
+5.9.3 program checks the implementations of `epochBrowserSource.js`,
+`frozenReadContext.js`, `curationReceipts.js` and `../annotations/annotationReceipts.js`.
+The explicit [compiler inputs](../../type-fixtures/epoch-source.json) live
+outside the runtime source tree and do not change Vite resolution.
+
+A live protocol may browse without a revision. Complete selection requires
+a live protocol with a string query revision and numeric binding version.
+A frozen read carries both its candidate root and scope revision. Predicate
+requests use their own tree revision. The compiler checks the production calls
+within these four files and separate consumer fixtures. Inspector and other
+external callers remain unchecked. String fields remain interchangeable at
+compile time. A presentation key cannot serve as a context object, but a string
+in a revision field still requires the existing runtime checks. Static transport
+types do not authenticate a server response, a selection or a saved receipt.

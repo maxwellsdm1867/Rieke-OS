@@ -56,7 +56,7 @@ def process(pid):
     return processes[pid]
 psutil.Process=process; psutil.process_iter=lambda fields:list(processes.values())
 sys.modules['psutil']=psutil
-sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state')]
+sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state'),json.dumps({'phase':'work','session':'00000000-0000-4000-8000-000000000001','singletons':[]})]
 `;
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+f.probe],{input,encoding:'utf8',timeout:10000});
   assert.ifError(result.error);
@@ -69,7 +69,7 @@ for(const operation of ['plist','dock','processes'])test('admits only source-bou
   if(operation==='plist')child={...child,ppid:100,exe:'/usr/libexec/PlistBuddy',args:['/usr/libexec/PlistBuddy','-c','Print :DiscoRuntimeGenerationProtocol',f.plist]};
   if(operation==='processes')child={...child,exe:'/bin/ps',args:['/bin/ps','-axww','-o','pid=,command=']};
   const result=observe(f,{child});assert.equal(result.status,0,result.stderr);
-  const rows=JSON.parse(result.stdout),found=rows.find(row=>row.pid===300);
+  const {rows}=JSON.parse(result.stdout),found=rows.find(row=>row.pid===300);
   assert.equal(found.maintenance_operation,{plist:'front-door-generation-protocol',dock:'read-dock-references',processes:'read-generation-processes'}[operation]);
   assert.equal(found.created,1002);assert.equal(found.ppid,child.ppid);
   assert(!Object.hasOwn(found,'args'));assert(!Object.hasOwn(found,'env'));

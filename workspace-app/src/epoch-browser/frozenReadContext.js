@@ -1,5 +1,12 @@
 import {annotationFilterNeedsRefresh} from '../annotations/annotationReceipts.js';
+/**
+ * @typedef {{root:string, candidate_scope_revision:string, selection_token?:string|null,
+ *            actor?:string|null, cohort_key?:string|null, selection_view_key?:string|null}} FrozenCandidateReadContext
+ * @typedef {FrozenCandidateReadContext|null|undefined} ReadContext
+ */
+
 // Frozen candidate reads never fall back to a current protocol/global endpoint.
+/** @param {ReadContext} [context] */
 export function frozenReadQuery(context,query=''){
  const params=new URLSearchParams(query);
  if(context){
@@ -9,6 +16,11 @@ export function frozenReadQuery(context,query=''){
  }
  return params.toString();
 }
+/**
+ * @param {ReadContext} context
+ * @param {string} protocolId
+ * @param {string} suffix
+ */
 export function frozenReadPath(context,protocolId,suffix,query=''){
  const params=frozenReadQuery(context,query);
  return `${context?.root||`/protocols/${protocolId}`}${suffix}${params?'?'+params:''}`;
@@ -16,6 +28,10 @@ export function frozenReadPath(context,protocolId,suffix,query=''){
 
 // Presentation continuity is never a read or write receipt. Without an explicit
 // frozen-cohort key, a token change resets the view as before.
+/**
+ * @param {ReadContext} context
+ * @param {string} protocolId
+ */
 export function frozenPresentationScope(context,protocolId,query=''){
  const params=new URLSearchParams(query);
  const cohort=typeof context?.cohort_key==='string'&&context.cohort_key?context.cohort_key:null;
@@ -28,6 +44,10 @@ export function frozenPresentationScope(context,protocolId,query=''){
 // A stable cohort can retain navigation through tag/draft authority refreshes.
 // Annotation-dependent membership or grouping still needs fresh navigation.
 // This key is never sent to a read or command endpoint as authority.
+/**
+ * @param {{projectId?:string|null, protocolId:string, readContext?:ReadContext, filters?:Record<string,string>,
+ *          splits?:string, predicate?:unknown, expectedRevision?:string|null}} options
+ */
 export function frozenTreePresentationScope({projectId,protocolId,readContext,filters={},splits='',predicate,expectedRevision}){
  if(!readContext?.cohort_key||predicate||annotationFilterNeedsRefresh(filters)||typeof splits!=='string'
    ||splits.split(',').some(field=>/^(annotations\/|curation\/|tag$|tags$)/.test(field)))return null;
