@@ -497,9 +497,16 @@ def maintenance_helper(item, executable, owned, prior_operation=None, missing_ro
 def database_identity_snapshot(item, owned):
     # Separate from maintenance. No argv retries, absence or zombie exceptions.
     # Never persist argv, the service capability or the command's output.
+    started = time.monotonic()
+    parent = service = root = None
+    stage, subject = 'helper-executable', item
+    def mark(step, facts):
+        nonlocal stage, subject
+        stage, subject = step, facts
     try:
         command = '/usr/sbin/ioreg'
         assert database and root_pid and item['exe'] == command and os.path.realpath(command) == command
+        mark('runtime-paths', item)
         resources = os.path.join(bundle, 'Contents/Resources')
         runtime = os.path.join(resources, 'runtime')
         python = os.path.realpath(os.path.join(runtime, 'python/bin/python3.11'))
@@ -509,38 +516,62 @@ def database_identity_snapshot(item, owned):
         backend = os.path.join(user_data, 'backend')
         assert os.path.commonpath([home, bundle]) == home and os.path.commonpath([runtime, python]) == runtime
         assert user_data == os.path.join(home, 'state') and preferences == os.path.join(home, '.rieke-os')
+        mark('root-anchor', item)
         assert root_pid in owned
+        mark('project-lookup', item)
         _, parent, parent_exe, parent_role = owned[item['ppid']]
+        mark('service-lookup', parent)
         _, service, service_exe, service_role = owned[parent['ppid']]
+        mark('root-lookup', service)
         _, root, root_exe, root_role = owned[root_pid]
+        mark('lineage-roles', parent)
         assert parent_role is service_role is root_role is None
-        assert parent_exe == service_exe == python and service['ppid'] == root_pid
+        mark('project-executable', parent)
+        assert parent_exe == python
+        mark('service-lineage', service)
+        assert service_exe == python and service['ppid'] == root_pid
+        mark('root-executable', root)
         assert root_exe == os.path.join(bundle, 'Contents/MacOS/Disco') and root['create_time'] == root_created
         chain = [(item, command), (parent, python), (service, python), (root, root_exe)]
+        mark('distinct-pids', item)
         assert len({facts['pid'] for facts, _ in chain}) == 4
-        def verify(facts, exe):
+        def verify(facts, exe, step):
+            mark(step + '-metadata', facts)
             assert type(facts['pid']) is int and 0 < facts['pid'] < 2**31
             assert type(facts['ppid']) is int and 0 < facts['ppid'] < 2**31
             assert type(facts['create_time']) in (int, float) and 0 < facts['create_time'] < 253402300800
+            mark(step + '-lookup', facts)
             current = psutil.Process(facts['pid'])
+            mark(step + '-status', facts)
             assert current.pid == facts['pid'] and current.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+            mark(step + '-identity', facts)
             stable(current, facts, exe)
             return current
         def inspect(facts, exe):
-            proc = verify(facts, exe)
+            proc = verify(facts, exe, 'initial')
+            mark('argv-read', facts)
             args = proc.cmdline()
+            mark('isolation', facts)
             env = isolated(proc, facts, exe)
-            verify(facts, exe)
+            verify(facts, exe, 'after-isolation')
             return args, env
         args, isolation = inspect(item, command)
+        mark('helper-argv', item)
         assert args == [command, '-rd1', '-c', 'IOPlatformExpertDevice']
-        network = endpoints(verify(item, command))
+        helper = verify(item, command, 'before-endpoints')
+        mark('endpoints', item)
+        network = endpoints(helper)
         assert not any(network.values())
+        mark('birth-order', item)
         assert item['create_time'] >= parent['create_time'] >= service['create_time'] >= root_created
         parent_args, _ = inspect(parent, python)
         service_args, _ = inspect(service, python)
-        isolated(verify(root, root_exe), root, root_exe)
-        for directory in (home, project, backend):
+        electron = verify(root, root_exe, 'initial')
+        mark('isolation', root)
+        isolated(electron, root, root_exe)
+        for directory, step, facts in ((home, 'home-directory', root), (project, 'project-directory', parent),
+                                       (backend, 'backend-directory', service)):
+            mark(step, facts)
             info = os.lstat(directory)
             assert os.path.realpath(directory) == directory and stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
         def read(filename, limit):
@@ -552,12 +583,16 @@ def database_identity_snapshot(item, owned):
                 assert len(data) == info.st_size
                 return data
         for filename, key in [(entry, 'desktop_sha256'), (os.path.join(runtime, 'application/python/workspace_native_mysql.py'), 'mysql_sha256')]:
+            mark('desktop-source' if key == 'desktop_sha256' else 'database-source', parent)
             assert hashlib.sha256(read(filename, 1024*1024)).hexdigest() == database[key]
         # The registry uses disco.projects.runtime_state.process_birth_time,
         # not the potentially clock-adjusted psutil display time used by stable().
-        def project_birth():
+        def project_birth(step):
+            mark('birth-adapter', parent)
             assert sys.platform == 'darwin' and psutil.__version__ == '7.2.2'
-            birth = verify(parent, python)._proc.create_time(monotonic=True)
+            process = verify(parent, python, step)
+            mark(step + '-kernel', parent)
+            birth = process._proc.create_time(monotonic=True)
             assert type(birth) in (int, float) and 0 < birth < 253402300800
             return birth
         def unique(pairs):
@@ -569,46 +604,83 @@ def database_identity_snapshot(item, owned):
         def exact_json(actual, expected):
             # Python equality alone would treat True as 1.
             assert json.dumps(actual, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True, allow_nan=False)
+        mark('work-phase', item)
         assert observation['phase'] == 'work'
-        birth = project_birth()
+        birth = project_birth('before-registry')
+        mark('service-registry-read', service)
         registry = read_json(os.path.join(user_data, 'desktop-service.json'))
+        mark('project-registry-read', parent)
         children = read_json(os.path.join(backend, 'desktop-services.json'))
+        mark('manifest-read', parent)
         identity = read_json(os.path.join(project, 'project.json'), 1024*1024)
+        mark('manifest-format', parent)
         assert identity['format'] == 'recording-project' and type(identity['version']) is int and identity['version'] == 1
-        session, port, project_uuid = registry['session_id'], registry['port'], identity['project_uuid']
-        for value in (session, project_uuid):
+        mark('registry-fields', service)
+        session, port = registry['session_id'], registry['port']
+        mark('manifest-uuid', parent)
+        project_uuid = identity['project_uuid']
+        for value, facts in ((session, service), (project_uuid, parent)):
+            mark('registry-uuid', facts)
             assert re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', value)
         assert project_uuid != session
+        mark('service-port', service)
         assert type(port) is int and 1024 <= port <= 65535
+        mark('service-argv', service)
         assert service_args == [python, '-B', entry, '--host', '127.0.0.1', '--port', str(port),
             '--resources', resources, '--user-state', backend, '--manifest', manifest, '--session-id', session]
+        mark('project-argv-layout', parent)
         project_port, ready_fd = parent_args[11], parent_args[15]
+        mark('project-port', parent)
         assert re.fullmatch(r'[1-9][0-9]{0,4}', project_port) and 1024 <= int(project_port) <= 65535 and int(project_port) != port
+        mark('project-ready-fd', parent)
         assert re.fullmatch(r'[1-9][0-9]{0,5}', ready_fd) and 3 <= int(ready_fd) <= 65535
+        mark('project-argv', parent)
         assert parent_args == [python, entry, '--resources', resources, '--manifest', manifest, '--user-state', backend,
             '--session-id', session, '--port', project_port, '--project-dir', project, '--ready-fd', ready_fd]
         # authorizeProjectURL publishes this exact bound child before
         # project activation can initialize the native database.
+        mark('service-record', parent)
         services = [dict(pid=parent['pid'], port=int(project_port), executable=python, session_id=session,
             application_version='0.2.17', source_commit=database['source_commit'], workspace_formats=[1],
             database_compatibility=1, project_uuid=project_uuid, project_path=project, created_at=birth,
             bound=True, data_deferred=True)]
+        mark('service-registry-match', service)
         exact_json(registry, dict(pid=service['pid'], executable=python, entry=entry, session_id=session,
             port=port, source_commit=database['source_commit'], application_version='0.2.17', services=services))
+        mark('project-registry-match', parent)
         exact_json(children, dict(version=1, services=services, database_operations=[]))
-        assert project_birth() == birth
+        assert project_birth('after-registry') == birth
         for facts, exe in reversed(chain):
-            current = verify(facts, exe)
+            current = verify(facts, exe, 'final')
             if facts is not root:
                 expected = args if facts is item else parent_args if facts is parent else service_args
+                mark('final-argv', facts)
                 assert current.cmdline() == expected
-                verify(facts, exe)
+                verify(facts, exe, 'after-final-argv')
+        mark('proof', item)
         proof = dict(operation='database-machine-identity', session=observation['session'], source_commit=database['source_commit'],
             service_pid=service['pid'], service_created=service['create_time'], project_created=parent['create_time'])
         return dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'], executable=command,
             isolation=isolation, database_identity=proof, **network)
-    except Exception:
-        raise RuntimeError('Database identity helper ownership unconfirmed') from None
+    except Exception as error:
+        # Emit only code-owned labels and bounded discovery facts. Never
+        # stringify the exception, its class name or any process arguments.
+        classes = ((psutil.ZombieProcess, 'zombie'), (psutil.NoSuchProcess, 'missing'),
+                   (psutil.AccessDenied, 'denied'), (PermissionError, 'denied'),
+                   (FileNotFoundError, 'file-missing'), (OSError, 'os-error'),
+                   (AssertionError, 'mismatch'), (json.JSONDecodeError, 'invalid-json'),
+                   (LookupError, 'missing-field'), (ValueError, 'invalid-value'),
+                   (TypeError, 'invalid-type'), (RuntimeError, 'unconfirmed'))
+        category = next((name for kind, name in classes if isinstance(error, kind)), 'other')
+        role = 'helper' if subject is item else 'project' if subject is parent else 'service' if subject is service else 'electron'
+        def pid(value):
+            return value if type(value) is int and 0 < value < 2**31 else None
+        birth = subject.get('create_time')
+        detail = dict(stage=stage, role=role, error_class=category, pid=pid(subject.get('pid')),
+            elapsed_ms=min(9999, max(0, int((time.monotonic() - started) * 1000))),
+            ppid=pid(subject.get('ppid')), created=birth if type(birth) in (int, float) and 0 < birth < 253402300800 else None)
+        raise RuntimeError('Database identity helper ownership unconfirmed: ' + json.dumps(
+            detail, separators=(',', ':'), sort_keys=True, allow_nan=False)) from None
 
 def descendant_refusal(item, executable, parent_row):
     # Diagnostic only. Format the discovery snapshot without inspecting the

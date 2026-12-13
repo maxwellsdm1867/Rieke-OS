@@ -77,6 +77,13 @@ class Proc:
             if mode=='parent-retry' and self.pid==200 and calls[self.pid]==1:raise Denied('secret argv')
             return self.row['args']
         if mode in ('normal','database-quit','parent-retry','final-gone','final-zombie','final-unavailable'):return self.row['args']
+        if mode=='database-unknown-class':
+            clock+=12
+            raise type('SensitiveClassName',(Exception,),{})('secret argv')
+        if mode=='database-final-argv':
+            if calls[self.pid]==1:return self.row['args']
+            clock+=.012
+            raise Denied('secret argv')
         if mode=='io-error':raise OSError('secret argv')
         if mode=='both-gone':
             gone.update((self.pid,200))
@@ -107,6 +114,8 @@ class Proc:
             raise Gone('secret argv')
         return []
 processes={r['pid']:Proc(r) for r in spec['rows']}
+if mode=='database-malformed':
+    processes[300].info.update(pid='secret argv',ppid=200.0,create_time=float('nan'))
 if mode.startswith('refusal-'):
     # Catch extra inspection of the unrecognized descendant or parent.
     def forbidden(*args,**kwargs):raise RuntimeError('secret argv')
@@ -506,4 +515,48 @@ for(const [name,change] of [
   await fs.writeFile(f.projectFile,JSON.stringify(f.identity));
   const result=observe(f);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
   assert.match(result.stderr,/Database identity helper ownership unconfirmed/);
+});
+
+function databaseDiagnostic(result){
+  assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+  assert.doesNotMatch(result.stderr,/secret argv|SensitiveClassName|IOPlatform|--session-id|--project-dir|desktop-service\.json|00000000-0000|must never be emitted/);
+  const json=result.stderr.match(/Database identity helper ownership unconfirmed: (\{.+\})/)[1];
+  assert.ok(Buffer.byteLength(json)<256);
+  const detail=JSON.parse(json);
+  assert.deepEqual(Object.keys(detail).sort(),['created','elapsed_ms','error_class','pid','ppid','role','stage']);
+  return detail;
+}
+for(const [mode,stage,role,error_class,elapsed_ms=0] of [
+  ['no-initial-identity','initial-lookup','helper','missing'],
+  ['cmdline-gone-only','argv-read','helper','missing'],
+  ['parent-retry','argv-read','project','denied'],
+  ['final-zombie','endpoints','helper','zombie'],
+  ['io-error','argv-read','helper','os-error'],
+  ['database-unknown-class','argv-read','helper','other',9999],
+  ['database-final-argv','final-argv','helper','denied',12]
+])test('closed database refusal metadata for '+mode,async t=>{
+  const f=await databaseFixture(t);
+  const {pid,ppid,created}=role==='project'?f.parent:f.child;
+  assert.deepEqual(databaseDiagnostic(observe(f,{mode})),{pid,ppid,created,stage,role,error_class,elapsed_ms});
+});
+test('invalid database discovery facts are null without leaking values',async t=>{
+  const detail=databaseDiagnostic(observe(await databaseFixture(t),{mode:'database-malformed'}));
+  assert.deepEqual(detail,{pid:null,ppid:null,created:null,role:'helper',stage:'initial-metadata',elapsed_ms:0,error_class:'mismatch'});
+});
+for(const [stage,subject,alter,category='mismatch'] of [
+  ['helper-argv','child',f=>f.child.args.push('secret argv')],
+  ['service-argv','service',f=>f.service.args[4]='secret argv'],
+  ['project-argv','parent',f=>f.parent.args[13]='secret argv'],
+  ['isolation','rootProcess',f=>f.rootProcess.env={HOME:'secret argv'}],
+  ['desktop-source','parent',f=>fs.writeFile(f.entry,'secret argv')],
+  ['service-registry-read','service',f=>fs.writeFile(f.registry,'secret argv'),'invalid-json'],
+  ['service-registry-match','service',f=>fs.writeFile(f.registry,JSON.stringify({...f.record,unexpected:'secret argv'}))],
+  ['project-registry-match','parent',f=>fs.writeFile(f.backendFile,JSON.stringify({...f.children,services:[]}))],
+  ['manifest-read','parent',f=>fs.unlink(f.projectFile),'file-missing'],
+  ['after-registry-kernel','parent',f=>f.parent.birth[1]++]
+])test('database diagnostic stage and identity for '+stage,async t=>{
+  const f=await databaseFixture(t);await alter(f);
+  const {pid,ppid,created}=f[subject];
+  const role={rootProcess:'electron',parent:'project',service:'service',child:'helper'}[subject];
+  assert.deepEqual(databaseDiagnostic(observe(f)),{pid,ppid,created,role,stage,elapsed_ms:0,error_class:category});
 });

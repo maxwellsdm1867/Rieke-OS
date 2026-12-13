@@ -289,6 +289,15 @@ Never retain raw arguments, service secrets, host identity or command output.
 The helper PID and creation time remain subject to the normal post-Quit
 exit proof. Zombie uncertainty there also fails.
 
+A refused database identity snapshot reports only the code-defined stage,
+process role (helper, project, service or Electron), bounded PID, birth and
+parent PID from that role's discovery facts, an error category from a fixed
+set and elapsed monotonic milliseconds clamped to 0–9999. Invalid numeric
+facts become null. Unknown exceptions map to other. The diagnostic omits
+raw errors, class names, arguments, file paths, registry contents, service
+identifiers, environment and machine identity. It grants no admission or
+retry and emits no partial inventory.
+
 ## Managed-runtime maintenance observation
 
 The version 2 observer admits only these read-only system helpers used by the
