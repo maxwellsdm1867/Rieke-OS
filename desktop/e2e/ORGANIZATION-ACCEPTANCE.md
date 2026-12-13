@@ -766,6 +766,29 @@ so no selection token or presentation key is admitted as read authority. Live
 membership Select all/Remove controls must not appear in the frozen browser.
 Main/Workbench returns and cold reopen repeat the identity checks.
 
+Before arming that window, Task05 finishes ordinary Main entry through Inspect
+and Split tree. Sidebar `aria-current` alone does not establish readiness: the
+retained Main descriptor, hierarchy restoration and epoch page can still start
+reads while the next Playwright click waits for actionability. A bounded Main
+readiness barrier requires the active visible Inspect panel, a settled enabled
+hierarchy with the exact A anchor page, and completed renderer descriptor/tree/
+list responses in the current admitted page and service session. Request-finished
+and decoded-response completion are both required; outstanding Main reads block
+arming. A controller readback supplies the comparison identity only.
+
+The descriptor binds project, pin, saved revision, query revision and binding;
+the ordinary renderer list must return A's exact last page at offset60, limit60,
+total63 with the same query/binding. Its query permits only the Inspector's
+ordinary offset/anchor and optional include_cells=true/cells_limit=200 fields;
+Select-all selection_receipt, cell-specific and filtered reads cannot substitute.
+The live tree carries its actual tree revision and exact A leaf page; no invented
+live-tree query/binding fields are assumed. Matching same-session receipts may
+be reused only with unchanged current visible identity and no outstanding Main
+reads; cold sessions require their own observed receipts. New Main requests
+while saving the compact, hash-bound per-transition `*-main-ready.json` witness
+prevent arming. The `main-ready` marker precedes the unchanged strict window and
+Workbench click. No sleep, network-idle condition or live-route exception is added.
+
 The frozen observation window begins before the Workbench click. Its first
 prepare/context response must carry the closed `workbench_initial_page`
 bootstrap, with the exact project, protocol, candidate root, scope revision,

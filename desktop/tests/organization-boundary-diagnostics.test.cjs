@@ -76,10 +76,11 @@ test('existing UI actions retain order; markers are synchronous observations wit
   const pin={click:async()=>{calls.push(['pin',s.diagnostics.markers.at(-1).name]);},getAttribute:async()=> 'page'};
   p.locator=()=>pin;p.getByRole=(_role,{name})=>name==='Workbench'?{click:async()=>calls.push(['workbench',s.diagnostics.markers.at(-1).name])}:{isVisible:async()=>false};
   p.getByLabel=()=>({waitFor:async()=>calls.push(['visible',s.diagnostics.markers.at(-1).name])});
+  s.mainReady=async()=>{assert.equal(s.frozenWindowActive,undefined);s.diagnostics.marker('main-ready',a.session,s.phase);};
   s.contextAfter=async()=>{throw Error('stop before scientific assertions');};
   await assert.rejects(s.frozen('diagnostic'),/stop before/);
   assert.deepEqual(calls,[['pin','pin-click-start'],['workbench','workbench-click-start'],['visible','workbench-click-returned']]);
-  assert.deepEqual(s.diagnostics.markers.map(row=>row.name),['pin-click-start','pin-click-returned','pin-aria-current-observed','workbench-click-start','workbench-click-returned','incoming-browser-visible']);
+  assert.deepEqual(s.diagnostics.markers.map(row=>row.name),['pin-click-start','pin-click-returned','pin-aria-current-observed','main-ready','workbench-click-start','workbench-click-returned','incoming-browser-visible']);
 });
 async function acceptance(t){
   const file=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs');
