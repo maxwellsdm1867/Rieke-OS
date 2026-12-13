@@ -418,7 +418,7 @@ class Acceptance {
     try {await this.app.start();}finally{this.process=this.app.process();}
     // Bind the new service before restored renderers can issue observed reads.
     // Captured initiation identities are never relabeled after attachment.
-    if(this.mask)await this.bindLaunchSession();
+    if(this.mask||this.boundary)await this.bindLaunchSession();
     await this.bindRenderer();
     await this.owner.capture();
     const actual=await this.app.evaluate(({app})=>({packaged:app.isPackaged,name:app.getName(),version:app.getVersion(),
@@ -429,24 +429,25 @@ class Acceptance {
     assert.ok(within(this.bundle,actual.appPath)); assert.equal(actual.electron,'44.9.2');
     if(!this.firstSession)await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
     assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
-    if(!this.mask)await this.bindLaunchSession();
+    if(!this.mask&&!this.boundary)await this.bindLaunchSession();
     await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
     return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true,...await this.verifyAdmission()};
   }
   async bindLaunchSession() {
     const filename=path.join(this.userData,'desktop-service.json');
-    const end=this.mask?Date.now()+this.budget(45000):null;
+    const requireOwnedService=!!(this.mask||this.boundary);
+    const end=requireOwnedService?Date.now()+this.budget(45000):null;
     const remaining=()=>{assert.ok(Date.now()<end,'Owned service binding deadline');return end-Date.now();};
     const read=async()=>{
       try{
-        if(this.mask)await regularFile(filename,this.userData);
+        if(requireOwnedService)await regularFile(filename,this.userData);
         return JSON.parse(await fs.readFile(filename,'utf8'));
       }
-      catch(error){if(this.mask&&error.code==='ENOENT')return false;throw error;}
+      catch(error){if(requireOwnedService&&error.code==='ENOENT')return false;throw error;}
     };
-    const service=this.mask?await this.poll(read,{timeout:remaining()}):await read();
+    const service=requireOwnedService?await this.poll(read,{timeout:remaining()}):await read();
     assert.ok(within(this.bundle,service.executable));assert.ok(service.session_id);
-    if(this.mask) {
+    if(requireOwnedService) {
       assert.match(service.session_id,/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
       assert.notEqual(service.session_id,this.firstSession,'Reopen must bind a new service session before observation');
       assert.deepEqual(Object.keys(service).sort(),['application_version','entry','executable','pid','port','session_id','source_commit']);
@@ -478,8 +479,9 @@ class Acceptance {
         assert.ok(listeners.every(row=>['127.0.0.1','::1'].includes(row.host)),'Root service listener is not loopback');
         return listeners.length&&after.ports.includes(service.port)?after:false;
       },{timeout:remaining()});
-      this.receipt.mask_service_bindings||=[];
-      this.receipt.mask_service_bindings.push({session_id:service.session_id,pid:service.pid,created:backend.created,
+      const receiptKey=this.mask?'mask_service_bindings':'boundary_service_bindings';
+      this.receipt[receiptKey]||=[];
+      this.receipt[receiptKey].push({session_id:service.session_id,pid:service.pid,created:backend.created,
         root_pid:rootPid,root_created:rootCreated,source_commit:service.source_commit,application_version:service.application_version,
         port:service.port,owned_loopback_listener:true});
     }

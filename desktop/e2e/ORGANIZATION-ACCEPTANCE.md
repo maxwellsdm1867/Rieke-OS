@@ -690,6 +690,15 @@ it cannot satisfy the organization baseline or mask coverage adapters. Version 4
 is reserved and remains unsupported here. Baseline v1/v2 and mask v3 behavior
 remain unchanged. The ten-minute work and eleven-minute controller caps remain.
 
+On first launch and cold reopen, v5 binds the current owned service before
+attaching its renderer observer. It uses the existing read-only canonical-record,
+PID/birth, source/version, executable/entry, direct ancestry and loopback-listener
+proof under the same bounded startup window. Its receipt records this as
+`boundary_service_bindings`. An early request therefore captures the validated
+current session at initiation; later binding never relabels captured requests.
+This admission check does not add mask request ledgers, completion fences or
+request-failed policy to v5. Default baseline launch ordering remains unchanged.
+
 This scenario requires the complete version 2 source/runtime gate, with version
 5, exact `scenario: "live-complete-selection-frozen-browse-v1"`, and
 `control_authority: ["ordinary-ui-pinned-selection-frozen-browse"]`. Add only
