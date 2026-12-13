@@ -502,13 +502,33 @@ def database_identity_snapshot(item, owned):
                 return data
         for filename, key in [(entry, 'desktop_sha256'), (os.path.join(runtime, 'application/python/workspace_native_mysql.py'), 'mysql_sha256')]:
             assert hashlib.sha256(read(filename, 1024*1024)).hexdigest() == database[key]
-        registry = json.loads(read(os.path.join(user_data, 'desktop-service.json'), 65536))
-        session, port = registry['session_id'], registry['port']
-        assert re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', session)
+        # The registry uses disco.projects.runtime_state.process_birth_time,
+        # not the potentially clock-adjusted psutil display time used by stable().
+        def project_birth():
+            assert sys.platform == 'darwin' and psutil.__version__ == '7.2.2'
+            birth = verify(parent, python)._proc.create_time(monotonic=True)
+            assert type(birth) in (int, float) and 0 < birth < 253402300800
+            return birth
+        def unique(pairs):
+            result = dict(pairs)
+            assert len(result) == len(pairs)
+            return result
+        def read_json(filename, limit=65536):
+            return json.loads(read(filename, limit), object_pairs_hook=unique)
+        def exact_json(actual, expected):
+            # Python equality alone would treat True as 1.
+            assert json.dumps(actual, sort_keys=True, allow_nan=False) == json.dumps(expected, sort_keys=True, allow_nan=False)
+        assert observation['phase'] == 'work'
+        birth = project_birth()
+        registry = read_json(os.path.join(user_data, 'desktop-service.json'))
+        children = read_json(os.path.join(backend, 'desktop-services.json'))
+        identity = read_json(os.path.join(project, 'project.json'), 1024*1024)
+        assert identity['format'] == 'recording-project' and type(identity['version']) is int and identity['version'] == 1
+        session, port, project_uuid = registry['session_id'], registry['port'], identity['project_uuid']
+        for value in (session, project_uuid):
+            assert re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', value)
+        assert project_uuid != session
         assert type(port) is int and 1024 <= port <= 65535
-        assert type(registry['pid']) is int
-        assert registry == dict(pid=service['pid'], executable=python, entry=entry, session_id=session,
-            port=port, source_commit=database['source_commit'], application_version='0.2.17')
         assert service_args == [python, '-B', entry, '--host', '127.0.0.1', '--port', str(port),
             '--resources', resources, '--user-state', backend, '--manifest', manifest, '--session-id', session]
         project_port, ready_fd = parent_args[11], parent_args[15]
@@ -516,6 +536,16 @@ def database_identity_snapshot(item, owned):
         assert re.fullmatch(r'[1-9][0-9]{0,5}', ready_fd) and 3 <= int(ready_fd) <= 65535
         assert parent_args == [python, entry, '--resources', resources, '--manifest', manifest, '--user-state', backend,
             '--session-id', session, '--port', project_port, '--project-dir', project, '--ready-fd', ready_fd]
+        # authorizeProjectURL publishes this exact bound child before
+        # project activation can initialize the native database.
+        services = [dict(pid=parent['pid'], port=int(project_port), executable=python, session_id=session,
+            application_version='0.2.17', source_commit=database['source_commit'], workspace_formats=[1],
+            database_compatibility=1, project_uuid=project_uuid, project_path=project, created_at=birth,
+            bound=True, data_deferred=True)]
+        exact_json(registry, dict(pid=service['pid'], executable=python, entry=entry, session_id=session,
+            port=port, source_commit=database['source_commit'], application_version='0.2.17', services=services))
+        exact_json(children, dict(version=1, services=services, database_operations=[]))
+        assert project_birth() == birth
         for facts, exe in reversed(chain):
             current = verify(facts, exe)
             if facts is not root:

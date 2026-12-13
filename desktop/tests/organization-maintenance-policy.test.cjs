@@ -47,7 +47,11 @@ time.monotonic=lambda:clock; time.sleep=sleep
 class Proc:
     def __init__(self,row):
         self.row=row; self.pid=row['pid']; self.reads=0
+        self._proc=types.SimpleNamespace(create_time=self.kernel_birth)
         self.info={'pid':self.pid,'ppid':row['ppid'],'create_time':row['created'],'exe':row['exe']}
+    def kernel_birth(self,*,monotonic):
+        assert monotonic is True
+        return self.row['birth'].pop(0)
     def create_time(self):
         if self.pid in gone:raise Gone()
         if mode=='identity-denied' and self.pid in mutated_pids:raise Denied('secret argv')
@@ -72,7 +76,7 @@ class Proc:
         if self.pid < 300:
             if mode=='parent-retry' and self.pid==200 and calls[self.pid]==1:raise Denied('secret argv')
             return self.row['args']
-        if mode in ('normal','parent-retry','final-gone','final-zombie','final-unavailable'):return self.row['args']
+        if mode in ('normal','database-quit','parent-retry','final-gone','final-zombie','final-unavailable'):return self.row['args']
         if mode=='io-error':raise OSError('secret argv')
         if mode=='both-gone':
             gone.update((self.pid,200))
@@ -124,7 +128,10 @@ def process(pid):
     return processes[pid]
 psutil.Process=process; psutil.process_iter=lambda fields:[p for p in processes.values() if p.pid not in gone]
 sys.modules['psutil']=psutil
-sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state'),json.dumps({'database_identity':spec.get('database'),'phase':'work','session':'00000000-0000-4000-8000-000000000001','singletons':[]})]
+if spec.get('database'):
+    sys.platform='darwin'
+    psutil.__version__='7.2.2'
+sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state'),json.dumps({'database_identity':spec.get('database'),'phase':'quitting' if mode=='database-quit' else 'work','session':'00000000-0000-4000-8000-000000000001','singletons':[]})]
 `;
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+f.probe],{input,encoding:'utf8',timeout:10000});
   assert.ifError(result.error);
@@ -327,13 +334,19 @@ async function databaseFixture(t){
   const registry=path.join(f.home,'state/desktop-service.json');
   const service={...f.parent,pid:150,created:1000.5,args:[python,'-B',entry,'--host','127.0.0.1','--port','4000',
     '--resources',resources,'--user-state',backend,'--manifest',manifest,'--session-id',session]};
-  const record={pid:150,port:4000,executable:python,entry,session_id:session,source_commit:dbCommit,application_version:'0.2.17'};
+  const project_uuid='00000000-0000-4000-8000-000000000003',created_at=987.25;
+  const services=[{pid:200,port:4001,executable:python,session_id:session,application_version:'0.2.17',source_commit:dbCommit,
+    workspace_formats:[1],database_compatibility:1,project_uuid,project_path:project,created_at,bound:true,data_deferred:true}];
+  const record={pid:150,port:4000,executable:python,entry,session_id:session,source_commit:dbCommit,application_version:'0.2.17',services};
+  const backendFile=path.join(backend,'desktop-services.json'),children={version:1,services,database_operations:[]};
+  const projectFile=path.join(project,'project.json'),identity={format:'recording-project',version:1,project_uuid};
+  await fs.writeFile(projectFile,JSON.stringify(identity));await fs.writeFile(backendFile,JSON.stringify(children));
   await fs.writeFile(registry,JSON.stringify(record));
-  const parent={...f.parent,ppid:150,args:[python,entry,'--resources',resources,'--manifest',manifest,'--user-state',backend,
+  const parent={...f.parent,ppid:150,birth:[created_at,created_at],args:[python,entry,'--resources',resources,'--manifest',manifest,'--user-state',backend,
     '--session-id',session,'--port','4001','--project-dir',project,'--ready-fd','7']};
   const child={...f.child,exe:'/usr/sbin/ioreg',args:['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice']};
   const database={source_commit:dbCommit,desktop_sha256:dbHash('desktop'),mysql_sha256:dbHash('mysql')};
-  return {...f,parent,child,service,database,project,registry,record,entry,mysql};
+  return {...f,parent,child,service,database,project,registry,record,entry,mysql,projectFile,identity,backendFile,children};
 }
 test('actual probe requires independent database policy and both supervised Python commands',async t=>{
   const f=await databaseFixture(t),result=observe(f,{policy:null});
@@ -350,14 +363,14 @@ for(const [name,alter] of [
   ['no separate policy',f=>delete f.database],['wrong candidate',f=>f.database.source_commit='0'.repeat(40)],
   ['changed database source',f=>fs.writeFile(f.mysql,'other')],['changed desktop source',f=>fs.writeFile(f.entry,'other')],
   ['unbound service',f=>fs.writeFile(f.registry,JSON.stringify({...f.record,pid:200}))],
-  ['extended registry',f=>fs.writeFile(f.registry,JSON.stringify({...f.record,services:[]}))],
+  ['empty registry',f=>fs.writeFile(f.registry,JSON.stringify({...f.record,services:[]}))],
   ['malformed UUID',async f=>{
     const malformed='00000000-0000-1000-8000-000000000002';
     f.parent.args[9]=malformed;f.service.args[14]=malformed;
     await fs.writeFile(f.registry,JSON.stringify({...f.record,session_id:malformed}));
   }],
   ['secret registry field',f=>fs.writeFile(f.registry,JSON.stringify({...f.record,capability:'secret argv'}))],
-  ['unowned project',f=>f.parent.args[13]='/other'],['aliased project',async f=>{await fs.rmdir(f.project);await fs.symlink(f.home,f.project);}],
+  ['unowned project',f=>f.parent.args[13]='/other'],['aliased project',async f=>{await fs.unlink(f.projectFile);await fs.rmdir(f.project);await fs.symlink(f.home,f.project);}],
   ['foreign session',f=>f.parent.args[9]='secret argv'],['loopback host',f=>f.service.args[4]='0.0.0.0'],
   ['wrong service port',f=>f.service.args[6]='4001'],['invalid project port',f=>f.parent.args[11]='04001'],
   ['invalid ready pipe',f=>f.parent.args[15]='2'],['different project script',f=>f.parent.args[1]+='.other'],
@@ -458,4 +471,39 @@ test('database observation requires the exact candidate, managed version and inv
   for(const patch of [{version:1},{version:4},{candidate_commit:'a'.repeat(40)},{bundle_inventory_sha256:'b'.repeat(64)}])
     assert.equal(await databaseIdentityPolicy({...gate,...patch}),null);
   assert.throws(()=>new OwnedProcesses({databaseIdentity:{source_commit:dbCommit}}));
+});
+
+test('database helper compares kernel birth to the extended service row separately from display time',async t=>{
+  const f=await databaseFixture(t);
+  assert.notEqual(f.parent.created,f.record.services[0].created_at);
+  const result=observe(f);assert.equal(result.status,0,result.stderr);
+  const proof=JSON.parse(result.stdout).rows.find(row=>row.database_identity).database_identity;
+  assert.equal(proof.project_created,f.parent.created);
+  assert.notEqual(observe(f,{mode:'database-quit'}).status,0);
+});
+for(const [name,change] of [
+  ['initial registry only',f=>delete f.record.services],
+  ['quit marker',f=>f.record.quit={requested:true}],['root shutdown bound',f=>f.record.bound=true],
+  ['recovery marker',f=>f.children.recovery_required=[]],
+  ['extra service',f=>f.record.services.push({...f.record.services[0]})],
+  ['missing child',f=>f.children.services=[]],['no transfer evidence',f=>delete f.children.database_operations],
+  ['database operation active',f=>f.children.database_operations.push({})],
+  ['backend version',f=>f.children.version=true],
+  ['backend drift',f=>f.children.services=[{...f.record.services[0],port:4010}]],
+  ['root drift',f=>f.record.services=[{...f.children.services[0],pid:901}]],
+  ['missing Darwin birth',f=>f.parent.birth=[]],
+  ['changing Darwin birth',f=>f.parent.birth[1]++],
+  ['project manifest UUID',f=>f.identity.project_uuid='00000000-0000-4000-8000-000000000004'],
+  ['wrong manifest kind',f=>f.identity.format='other'],['manifest version',f=>f.identity.version=true],
+  ['missing data_deferred',f=>delete f.record.services[0].data_deferred],
+  ...Object.entries({created_at:1001,bound:false,data_deferred:false,recovery_required:false,executable:'/other',project_path:'/other',
+    project_uuid:'00000000-0000-4000-8000-000000000005',session_id:'00000000-0000-4000-8000-000000000006',
+    port:4002,pid:201,workspace_formats:[true],database_compatibility:true,source_commit:'other',application_version:'other'})
+    .map(([key,value])=>['both receipts '+key,f=>f.record.services[0][key]=value])
+])test('database helper refuses '+name,async t=>{
+  const f=await databaseFixture(t);change(f);
+  await fs.writeFile(f.registry,JSON.stringify(f.record));await fs.writeFile(f.backendFile,JSON.stringify(f.children));
+  await fs.writeFile(f.projectFile,JSON.stringify(f.identity));
+  const result=observe(f);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+  assert.match(result.stderr,/Database identity helper ownership unconfirmed/);
 });

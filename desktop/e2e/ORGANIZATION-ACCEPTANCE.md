@@ -262,12 +262,24 @@ its direct parent the packaged root Python launched by supervisor.cjs,
 and the latter a direct child of the anchored generation Electron process.
 Require exact command forms, the same canonical v4 service session, loopback
 root host, distinct unprivileged ports, numeric ready descriptor, matching
-initial desktop-service.json, canonical managed resources and backend,
+active desktop-service.json, canonical managed resources and backend,
 and exactly the owned home/projects/synthetic-project directory. Verify
 each PID, birth, PPID, real UID, executable, live status, actual HOME and
 effective preferences. Check the observed arguments again before closing
 the snapshot. No unavailable argument, zombie, partial observation or
 disappearance is admitted. No maintenance retry or absence policy applies.
+
+The activation-time root registry must contain its seven original fields
+plus exactly one service. The matching backend/desktop-services.json must
+be version 1 with the same sole service and no database operations. Require
+exact record shapes, bound=true, data_deferred=true, workspace_formats=[1],
+database_compatibility=1, current source and application version, matching
+Python executable, session, child PID and port, project path and project
+UUID verified against the owned recording-project v1 project.json. The
+service created_at must match the Darwin kernel birth observed both before
+and after reading the registries via packaged psutil 7.2.2. Its adjusted
+display timestamp remains separately verified for process inventory.
+Reject initial-only, recovery, shutdown and ambiguous registry states.
 
 Complete each short-lived helper snapshot immediately on discovery, with
 no listening ports or named sockets. Reconcile the three ancestors against
