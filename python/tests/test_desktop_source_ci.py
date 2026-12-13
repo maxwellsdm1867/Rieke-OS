@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import sys
 import time
 import tempfile
@@ -36,15 +37,20 @@ def github_cli(raw, *, status=0, errors=b'', mode='complete'):
         (root / 'errors').write_bytes(errors)
         invocation = root / 'invocations.jsonl'
         script = root / 'gh'
-        script.write_text('#!' + sys.executable + '\n' +
+        payload = root / 'fake-gh.py'
+        payload.write_text(
             'import json,os,sys,time\nfrom pathlib import Path\n' +
-            f'with Path({str(invocation)!r}).open("a") as out: out.write(json.dumps({{"pid":os.getpid(),"args":sys.argv[1:]}})+"\\n")\n' +
+            f'with Path({str(invocation)!r}).open("a") as out: out.write(json.dumps({{"pid":os.getpid(),"executable":sys.executable,"args":sys.argv[1:]}})+"\\n")\n' +
             f'routes={routes!r}\nbody=Path(routes.get(sys.argv[-1],routes.get("*","missing"))).read_bytes()\n' +
             'sys.stdout.buffer.write(body);sys.stdout.buffer.flush()\n' +
             f'sys.stderr.buffer.write(Path({str(root / "errors")!r}).read_bytes());sys.stderr.buffer.flush()\n' +
             ('os.close(1);os.close(2)\n' if mode == 'closed-pipes' else '') +
             ('time.sleep(10)\n' if mode != 'complete' else '') +
             f'raise SystemExit({status!r})\n')
+        # A kernel shebang cannot quote an interpreter path containing spaces.
+        # exec preserves the tracked subprocess PID and forwards every argument.
+        script.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' ' +
+                          shlex.quote(str(payload)) + ' "$@"\n')
         script.chmod(0o700)
         with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ.get('PATH', '')}):
             yield invocation
@@ -545,6 +551,39 @@ class ArtifactProofTests(unittest.TestCase):
 
 class EvidenceTransportTests(unittest.TestCase):
     endpoint = f'repos/{REPO}/actions/runs/701'
+
+    def test_fake_gh_executes_exact_interpreter_with_spaces_and_quotes(self):
+        original_python = sys.executable
+        raw = b'{ "id": 701 }\n'
+        with tempfile.TemporaryDirectory(prefix='disco-ci-interpreter-') as directory:
+            for name in ('Rieke Client', 'Rieke Client\'s "quoted" path'):
+                with self.subTest(path=name):
+                    parent = Path(directory).resolve() / name
+                    parent.mkdir()
+                    interpreter = parent / 'python'
+                    interpreter.symlink_to(original_python)
+                    processes = []
+                    popen = gate.subprocess.Popen
+                    def start(*args, **kwargs):
+                        process = popen(*args, **kwargs)
+                        processes.append(process)
+                        return process
+                    with patch.object(sys, 'executable', str(interpreter)), \
+                            patch.object(tempfile, 'tempdir', str(parent)), github_cli(raw) as invocation, \
+                            patch.dict(os.environ, {'PATH': str(invocation.parent)}), \
+                            patch.object(gate.subprocess, 'Popen', side_effect=start):
+                        output = io.BytesIO()
+                        self.assertEqual(gate._gh_get(self.endpoint, output, limit=1024, timeout=5),
+                                         (len(raw), hashlib.sha256(raw).hexdigest()))
+                        self.assertEqual(output.getvalue(), raw)
+                        call = json.loads(invocation.read_text())
+                        self.assertEqual(call['executable'], str(interpreter))
+                        self.assertEqual(call['args'], ['api', '--hostname', 'github.com', '--method', 'GET', self.endpoint])
+                        self.assertEqual(len(processes), 1)
+                        self.assertEqual(call['pid'], processes[0].pid, 'Shell must exec, not leave an untracked child')
+                        self.assertEqual(processes[0].returncode, 0)
+                        with self.assertRaises(ProcessLookupError): os.kill(call['pid'], 0)
+                    self.assertFalse(invocation.parent.exists())
 
     def test_real_gh_shape_uses_only_explicit_github_get_and_original_json(self):
         with github_cli(b'{ "id": 701 }\n') as invocation:
