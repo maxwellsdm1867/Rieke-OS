@@ -717,6 +717,7 @@
         "python/disco/projects/project_inventory.py",
         "python/tests/test_workspace_project_inventory.py",
         "tools/organization_e2e_*.py",
+        "tools/organization_mask_readback.py",
         "tools/verify.py",
         "tools/desktop_source_ci.py",
         "docs/dev/scientific-coverage.md"
@@ -877,6 +878,7 @@
           "python/tests/test_startup_quit_fixture.py",
           "python/tests/test_startup_quit_import_reader.py",
           "python/tests/test_organization_readback_library.py",
+          "python/tests/test_organization_mask_readback.py",
           "python/tests/test_scientific_coverage.py",
           "python/tests/test_verify.py",
           "python/tests/test_desktop_source_ci.py"
@@ -909,8 +911,10 @@
           "desktop/tests/organization-renderer.test.cjs",
           "desktop/tests/organization-runtime-admission.test.cjs",
           "desktop/tests/organization-singleton-policy.test.cjs",
+          "desktop/tests/organization-environment-policy.test.cjs",
           "desktop/tests/organization-transport.test.cjs",
-          "desktop/tests/organization-library.test.cjs"
+          "desktop/tests/organization-library.test.cjs",
+          "desktop/tests/organization-mask.test.cjs"
         ]
       }
     },

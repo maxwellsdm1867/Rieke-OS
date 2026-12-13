@@ -22,13 +22,21 @@ const LAUNCHER_DEPENDENCIES={
 };
 const STEPS = ['preflight','clone','launch','project','import','pages','tree-selection',
   'trace','group-save','export','readback','first-quit','reopen','reopened-readback','final-quit','immutability'];
+const MASK='mask-json-roundtrip-v1';
+const CHECKER='tools/organization_mask_readback.py';
+const MASK_STEPS=[...STEPS.slice(0,9),'mask-roundtrip','mask-readback','first-quit',
+  'mask-reopen','reopened-mask-readback','final-quit','immutability'];
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fileSha = async name => sha(await fs.readFile(name));
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 
 function gateVersion(gate) {
   assert.equal(gate.format,'disco-organization-execution-gate');
-  assert.ok(gate.version===1||gate.version===2,'Unsupported organization execution gate version');
+  assert.ok([1,2,3].includes(gate.version),'Unsupported organization execution gate version');
+  if(gate.version===3) {
+    assert.equal(gate.scenario,MASK,'Explicit mask gate required');
+    assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip']);
+  }
 }
 async function canonicalDirectory(root,label) {
   assert.ok(typeof root==='string'&&path.isAbsolute(root)&&path.resolve(root)===root,`${label} must be an absolute canonical path`);
@@ -91,7 +99,8 @@ async function cleanSource(root,commit,label,timeout) {
 }
 async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   gateVersion(gate);
-  const reviewedFiles=gate.version===2?[...SOURCE_FILES,...RUNTIME_FILES]:SOURCE_FILES;
+  const reviewedFiles=gate.version>=2?[...SOURCE_FILES,...RUNTIME_FILES]:SOURCE_FILES;
+  if(gate.version===3)reviewedFiles.push(CHECKER);
   if(gate.version===1) {
     const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
     const {stdout:dirty}=await run('git',['status','--porcelain','--untracked-files=all'],{cwd:harnessRoot,timeout});
@@ -104,17 +113,17 @@ async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   }
   for(const relative of reviewedFiles) {
     const filename=path.join(harnessRoot,relative);
-    if(gate.version===2)await regularFile(filename,harnessRoot);
-    assert.equal(await fileSha(filename),gate.harness_files[relative],gate.version===2?`Harness hash differs: ${relative}`:undefined);
-    if(gate.version===2&&RUNTIME_FILES.includes(relative)) {
+    if(gate.version>=2)await regularFile(filename,harnessRoot);
+    assert.equal(await fileSha(filename),gate.harness_files[relative],gate.version>=2?`Harness hash differs: ${relative}`:undefined);
+    if(gate.version>=2&&RUNTIME_FILES.includes(relative)) {
       const candidateFile=path.join(gate.candidate_source_root,relative);
       await regularFile(candidateFile,gate.candidate_source_root);
       assert.equal(await fileSha(candidateFile),gate.harness_files[relative],`Runtime preparation differs from packaged source: ${relative}`);
     }
   }
-  return {harness_commit:gate.version===2?gate.harness_commit:gate.candidate_commit,
+  return {harness_commit:gate.version>=2?gate.harness_commit:gate.candidate_commit,
     candidate_commit:gate.candidate_commit,harness_source_root:harnessRoot,
-    candidate_source_root:gate.version===2?gate.candidate_source_root:harnessRoot};
+    candidate_source_root:gate.version>=2?gate.candidate_source_root:harnessRoot};
 }
 function verifyCandidateManifest(gate,manifest) {
   gateVersion(gate);
@@ -147,6 +156,10 @@ function argumentsFrom(argv) {
   const values = {};
   for (let i=0;i<argv.length;i+=2) {
     const key=argv[i]?.replace(/^--/,'');
+    if(argv[i]==='--scenario') {
+      assert.ok(!values.scenario&&argv[i+1]===MASK,'Only one explicit mask scenario is supported');
+      values.scenario=MASK;continue;
+    }
     assert.ok(argv[i]?.startsWith('--')&&allowed.has(key)&&argv[i+1]&&!values[key], 'Explicit unique path arguments required');
     assert.ok(path.isAbsolute(argv[i+1]),'Use absolute paths'); values[key]=argv[i+1];
   }
@@ -154,16 +167,55 @@ function argumentsFrom(argv) {
   return values;
 }
 
+// Runs inside the owned Electron main context. Never use the baseline export matcher.
+function armMaskDownload({session},{owner,url,filename}) {
+  global.__organizationMask=new Promise(resolve=>session.fromPartition('rieke-desktop').once('will-download',(event,item,contents)=>{
+    if(contents?.id!==owner||item.getURL()!==url) {
+      event.preventDefault();resolve({state:'unexpected-download'});return;
+    }
+    item.setSavePath(filename);
+    item.once('done',(_event,state)=>resolve({state,path:item.getSavePath(),url:item.getURL(),owner:contents.id}));
+  }));
+}
+
+function canonicalMask(value) {
+  assert.equal(value.epochs.length,63);
+  return {...value,epochs:[...value.epochs].sort((a,b)=>a.epoch_uuid.localeCompare(b.epoch_uuid))};
+}
+
+function negativeMasks(expected) {
+  const foreign='00000000-0000-4000-8000-000000000000';
+  const change=fn=>{const copy=structuredClone(expected);fn(copy);return JSON.stringify(copy);};
+  const membership='Mask must match exactly the current query membership; no partial import was applied';
+  return [
+    ['truncated',JSON.stringify(expected).slice(0,-1),'The selected file is not valid JSON. Choose a Recording Selection Mask v1 file.',true],
+    ['protocol',change(x=>x.protocol_uuid=foreign),'This mask belongs to a different protocol. Open that protocol before importing it.',true],
+    ['foreign',change(x=>x.epochs[0].epoch_uuid=foreign),membership],
+    ['missing',change(x=>x.epochs.pop()),membership],
+    ['duplicate',change(x=>x.epochs[1].epoch_uuid=x.epochs[0].epoch_uuid),'Mask has a noncanonical or duplicate epoch UUID'],
+    ['boolean',change(x=>x.epochs[0].included=1),'Mask epochs require exactly epoch_uuid and a Boolean included value'],
+    ['source',change(x=>x.source_revisions=['0'.repeat(64)]),'Mask source revisions differ from the current main database query']
+  ];
+}
+
 class Acceptance {
   constructor(args) {
     this.args=args; this.page=null; this.app=null; this.process=null; this.owner=null;
     this.abort=false; this.responses=[]; this.pending=[]; this.quitRequested=false;
     this.controllerReads=new Set();this.requestSequence=0;this.observedPages=new WeakSet();
+    this.maskRequestStates=new Map();this.maskReadWaiters=new Set();this.observerOwners=new WeakMap();
+    this.observerOwnerSequence=0;this.observationOrder=0;this.maskFenceSequence=0;this.maskObservationLabel='startup';
     this.receipt={format:'disco-organization-acceptance',version:1,status:'unrun',
       started_at:new Date().toISOString(),checks:STEPS.map(name=>({name,status:'unrun'})),
       failures:[],limits:['Synthetic correctness only; no performance or release qualification.',
       'Only owned native project-folder chooser return is substituted; no HTTP or scientific mocks.',
       'No paused legacy/Ovation/newH5port/nativeexport experiment.']};
+    if(args.scenario!==undefined) {
+      assert.equal(args.scenario,MASK);
+      this.mask=true;this.maskWrites=[];
+      Object.assign(this.receipt,{format:'disco-organization-mask-roundtrip',scenario:MASK,
+        checks:MASK_STEPS.map(name=>({name,status:'unrun'}))});
+    }
   }
   async write() {
     await fs.writeFile(path.join(this.args.output,'receipt.json'),JSON.stringify(this.receipt,(_key,value)=>typeof value==='string'&&/(?:wss?:|Debugger listening|DevTools listening)/i.test(value)?'[debug endpoint text withheld]':value,2)+'\n',{mode:0o600});
@@ -201,6 +253,7 @@ class Acceptance {
     return verifySourceBindings(this.gate,ROOT,{timeout:this.budget(10000)});
   }
   async step(name,fn) {
+    if(this.mask)this.maskObservationLabel=name;
     this.assertActive(); const item=this.receipt.checks.find(row=>row.name===name); item.status='running'; await this.write();
     try {
       // Changed source blocks new work, but never prevents orderly teardown.
@@ -232,7 +285,8 @@ class Acceptance {
     // Execution requires the exact parent-approved package/runtime/fixture gate below.
     const gate=JSON.parse(await fs.readFile(this.args.gate,'utf8')); this.gate=gate;
     gateVersion(gate);
-    if(gate.version===2)await regularFile(this.args.gate);
+    assert.equal(gate.version===3,!!this.mask,'Selector and v3 gate must agree');
+    if(gate.version>=2)await regularFile(this.args.gate);
     await this.verifyLauncherDependencies();
     assert.equal(gate.parent_review,'approved'); assert.equal(gate.status,'passed');
     assert.ok(gate.quiet_window_reference&&Date.parse(gate.valid_until)>Date.now(),'Current reviewed quiet window required');
@@ -240,7 +294,7 @@ class Acceptance {
     const sources=await verifySourceBindings(gate);
     for(const name of ['mapped_checks','source_closure','assembled_closure','native_audit','relocated_imports']) {
       const evidence=gate.evidence[name]; assert.equal(evidence.status,'passed'); assert.equal(evidence.candidate_commit,gate.candidate_commit);
-      if(gate.version===2)await regularFile(evidence.path);
+      if(gate.version>=2)await regularFile(evidence.path);
       assert.equal(await fileSha(evidence.path),evidence.sha256,`Evidence changed: ${name}`);
     }
     this.initial=await inventory(gate.candidate_bundle); assert.equal(this.initial.sha256,gate.bundle_inventory_sha256);
@@ -277,7 +331,7 @@ class Acceptance {
     await run('/usr/bin/ditto',[this.gate.candidate_bundle,this.bundle],{timeout:this.budget(90000)});
     assert.equal((await inventory(this.bundle)).sha256,this.initial.sha256);
     this.frontDoor=this.bundle;
-    if(this.gate.version===2)await this.prepareRuntime();
+    if(this.gate.version>=2)await this.prepareRuntime();
     this.python=path.join(this.bundle,'Contents/Resources/runtime/python/bin/python3.11');
     assert.ok(within(this.bundle,await fs.realpath(this.python)));
     // No process.env spread. USER/LOGNAME retain the current local identity only.
@@ -340,6 +394,9 @@ class Acceptance {
     this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap),preparedRuntime,generation:this.generation?.id});
     this.quitRequested=false;
     try {await this.app.start();}finally{this.process=this.app.process();}
+    // Bind the new service before restored renderers can issue observed reads.
+    // Captured initiation identities are never relabeled after attachment.
+    if(this.mask)await this.bindLaunchSession();
     await this.bindRenderer();
     await this.owner.capture();
     const actual=await this.app.evaluate(({app})=>({packaged:app.isPackaged,name:app.getName(),version:app.getVersion(),
@@ -350,24 +407,90 @@ class Acceptance {
     assert.ok(within(this.bundle,actual.appPath)); assert.equal(actual.electron,'44.9.2');
     if(!this.firstSession)await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
     assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
-    const service=JSON.parse(await fs.readFile(path.join(this.userData,'desktop-service.json'),'utf8'));
-    assert.ok(within(this.bundle,service.executable)); assert.ok(service.session_id);
-    this.session=service.session_id;
+    if(!this.mask)await this.bindLaunchSession();
     await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
     return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true,...await this.verifyAdmission()};
+  }
+  async bindLaunchSession() {
+    const filename=path.join(this.userData,'desktop-service.json');
+    const end=this.mask?Date.now()+this.budget(45000):null;
+    const remaining=()=>{assert.ok(Date.now()<end,'Owned service binding deadline');return end-Date.now();};
+    const read=async()=>{
+      try{
+        if(this.mask)await regularFile(filename,this.userData);
+        return JSON.parse(await fs.readFile(filename,'utf8'));
+      }
+      catch(error){if(this.mask&&error.code==='ENOENT')return false;throw error;}
+    };
+    const service=this.mask?await this.poll(read,{timeout:remaining()}):await read();
+    assert.ok(within(this.bundle,service.executable));assert.ok(service.session_id);
+    if(this.mask) {
+      assert.match(service.session_id,/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+      assert.notEqual(service.session_id,this.firstSession,'Reopen must bind a new service session before observation');
+      assert.deepEqual(Object.keys(service).sort(),['application_version','entry','executable','pid','port','session_id','source_commit']);
+      assert.equal(service.source_commit,this.gate.candidate_commit);assert.equal(service.source_commit,this.manifest.source_commit);
+      assert.equal(service.application_version,this.manifest.application_version);
+      const runtime=path.join(this.bundle,'Contents/Resources/runtime');
+      assert.equal(service.executable,await fs.realpath(path.join(runtime,'python/bin/python3.11')));
+      assert.equal(service.entry,await fs.realpath(path.join(runtime,'application/python/workspace_desktop.py')));
+      assert.ok(Number.isInteger(service.pid)&&service.pid>0&&Number.isInteger(service.port)&&service.port>0&&service.port<65536);
+      const rootPid=this.owner.rootPid,rootCreated=this.owner.rootCreated,rootExe=await fs.realpath(path.join(this.bundle,'Contents/MacOS/Disco'));
+      assert.equal(rootPid,this.process.pid);assert.equal(rootCreated,this.app.rootCreated);
+      const identity=rows=>{
+        const roots=rows.filter(row=>row.pid===rootPid),backends=rows.filter(row=>row.pid===service.pid);
+        assert.equal(roots.length,1);assert.equal(backends.length,1);
+        assert.equal(roots[0].created,rootCreated);assert.equal(roots[0].executable,rootExe);assert.equal(roots[0].ppid,process.pid);
+        const backend=backends[0];assert.equal(backend.ppid,rootPid);assert.equal(backend.executable,service.executable);
+        assert.ok(Number.isFinite(backend.created)&&backend.created>0);return backend;
+      };
+      let birth;
+      const backend=await this.poll(async()=>{
+        remaining();
+        const before=identity(await this.owner.capture());
+        remaining();
+        if(birth===undefined)birth=before.created;else assert.equal(before.created,birth,'Root backend PID identity changed');
+        assert.deepEqual(await read(),service,'Root service record changed during binding');
+        const after=identity(await this.owner.capture());assert.equal(after.created,birth,'Root backend PID identity changed');
+        remaining();
+        const listeners=after.listeners.filter(row=>row.port===service.port);
+        assert.ok(listeners.every(row=>['127.0.0.1','::1'].includes(row.host)),'Root service listener is not loopback');
+        return listeners.length&&after.ports.includes(service.port)?after:false;
+      },{timeout:remaining()});
+      this.receipt.mask_service_bindings||=[];
+      this.receipt.mask_service_bindings.push({session_id:service.session_id,pid:service.pid,created:backend.created,
+        root_pid:rootPid,root_created:rootCreated,source_commit:service.source_commit,application_version:service.application_version,
+        port:service.port,owned_loopback_listener:true});
+    }
+    this.session=service.session_id;this.checkMaskReadOwners();
   }
   observePage(page) {
     if(this.observedPages.has(page))return;
     this.observedPages.add(page);
+    this.observerOwners.set(page,++this.observerOwnerSequence);
     const requests=new WeakMap();
     page.on('pageerror',error=>this.receipt.failures.push({kind:'pageerror',message:error.message}));
     page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
     page.on('request',request=>{
       const url=new URL(request.url());
+      this.observeMask(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
       if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
         requests.set(request,{path:url.pathname,url:request.url(),session_id:this.session,request_id:++this.requestSequence,
           controller_read:this.controllerReads.has(url.pathname+url.search)});
+      }
+      const row=requests.get(request);
+      if(row) {
+        Object.assign(row,{observer_page:page,owner_token:this.observerOwners.get(page),method:request.method(),
+          resource_type:request.resourceType?.()||'unknown',navigation:request.isNavigationRequest?.()===true,
+          initiated_order:++this.observationOrder,action_label:this.maskObservationLabel,action_sequence:this.maskFenceSequence,
+          mask_lifecycle:this.mask===true});
+        if(row.mask_lifecycle) {
+          if(this.maskRequestStates.size>=2048) {
+            this.observedReadFailure(row,'request-bound',Error('Observation bound'));return;
+          }
+          this.maskRequestStates.set(row.request_id,{row,finished:false,body_settled:false,failed:false,failures:new Set()});
+          this.checkMaskReadOwners();this.notifyMaskReads();
+        }
       }
     });
     page.on('response',response=>{
@@ -375,13 +498,172 @@ class Acceptance {
       // A response can arrive after observation attaches or an action starts.
       // Only its own captured initiation proves session, origin and freshness.
       if(!provenance)return;
-      const pending=response.json().then(value=>this.responses.push({...provenance,status:response.status(),value}))
-        .catch(error=>this.receipt.failures.push({kind:'observed-response-read',message:error.message}));
+      this.checkMaskReadOwners();
+      const state=this.maskRequestStates.get(provenance.request_id);
+      if(state?.response_order)this.observedReadFailure(provenance,'duplicate-response',Error('Duplicate response'));
+      Object.assign(provenance,{status:response.status(),response_order:++this.observationOrder});
+      if(state)state.response_order=provenance.response_order;
+      const body=(async()=>{
+        if(!provenance.mask_lifecycle)return response.json();
+        const bytes=await response.body();
+        assert.ok(bytes.length<=2*1024*1024,'Mask observation exceeds the evidence bound');
+        return JSON.parse(bytes);
+      })();
+      const pending=body.then(value=>{
+        this.checkMaskReadOwners();
+        if(state)state.body_settled=true;
+        provenance.body_settled_order=++this.observationOrder;
+        this.responses.push({...provenance,value});
+      }).catch(error=>{
+        if(state)state.body_settled=true;
+        provenance.body_settled_order=++this.observationOrder;
+        this.observedReadFailure(provenance,'body-read',error);
+      }).finally(()=>{this.checkMaskReadOwners();this.notifyMaskReads();});
       this.pending.push(pending);
     });
+    page.on('requestfinished',request=>{
+      const row=requests.get(request),state=row?.mask_lifecycle&&this.maskRequestStates.get(row.request_id);
+      if(!state)return;
+      this.checkMaskReadOwners();
+      state.finished=true;row.finished_order=++this.observationOrder;
+      if(row.terminal!=='failed')row.terminal='finished';
+      this.checkMaskReadOwners();this.notifyMaskReads();
+    });
+    page.on('requestfailed',request=>{
+      const row=requests.get(request);if(!row?.mask_lifecycle)return;
+      row.terminal='failed';row.failed_order=++this.observationOrder;
+      this.observedReadFailure(row,'request-failed',Error(request.failure?.()?.errorText||'Request failed'));
+    });
+    page.on('close',()=>this.invalidateMaskPage(page,'page-closed'));
+    page.on('framenavigated',frame=>{
+      if(page.mainFrame?.()!==frame)return;
+      const pending=[...this.maskRequestStates.values()].filter(state=>state.row.observer_page===page&&!this.maskReadComplete(state));
+      if(!pending.length)return;
+      this.receipt.mask_navigation_observations||=[];
+      if(this.receipt.mask_navigation_observations.length<128)this.receipt.mask_navigation_observations.push({
+        owner_token:this.observerOwners.get(page),order:++this.observationOrder,request_ids:pending.map(state=>state.row.request_id)});
+      this.invalidateMaskPage(page,'navigation-with-pending-read');
+    });
+  }
+  maskReadComplete(state) {return !!state&&state.finished&&state.body_settled&&!state.failed;}
+  notifyMaskReads() {for(const wake of this.maskReadWaiters)wake();}
+  observedReadFailure(row,stage,error) {
+    const state=row.mask_lifecycle&&this.maskRequestStates.get(row.request_id);
+    if(state){state.failed=true;if(state.failures.has(stage))return;state.failures.add(stage);}
+    const message=String(error?.message||'');
+    const category=/getResponseBody|No data found for resource/i.test(message)?'response-body-unavailable':
+      /abort|cancel/i.test(message)?'request-cancelled':error?.name==='SyntaxError'?'invalid-json':'observation-unconfirmed';
+    const clean=(value,limit)=>String(value??'').replace(/[^a-zA-Z0-9_./:-]/g,'_').slice(0,limit);
+    this.receipt.failures.push({kind:stage==='body-read'?'observed-response-read':'mask-request-observation',
+      message:category,stage,request_id:row.request_id,session_id:clean(row.session_id,64),owner_token:row.owner_token,
+      method:clean(row.method,12),path:clean(row.path,256),resource_type:clean(row.resource_type,24),
+      navigation:row.navigation===true,controller_read:row.controller_read,status:row.status??null,
+      action_label:clean(row.action_label,80),action_sequence:row.action_sequence,initiated_order:row.initiated_order,
+      response_order:row.response_order??null,body_settled_order:row.body_settled_order??null,
+      finished_order:row.finished_order??null,failed_order:row.failed_order??null,terminal:row.terminal??'pending'});
+    this.notifyMaskReads();
+  }
+  checkMaskReadOwners() {
+    for(const state of this.maskRequestStates.values())if(!this.maskReadComplete(state)&&
+      (state.row.observer_page!==this.page||state.row.session_id!==this.session))
+      this.observedReadFailure(state.row,'owner-changed',Error('Request owner changed'));
+  }
+  invalidateMaskPage(page,stage) {
+    for(const state of this.maskRequestStates.values())if(state.row.observer_page===page&&!this.maskReadComplete(state))
+      this.observedReadFailure(state.row,stage,Error('Request owner unavailable'));
+  }
+  async awaitObservedReads(label,{timeout=5000}={}) {
+    if(!this.mask)return;
+    assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=5000,'Bounded mask observation fence required');
+    this.checkMaskReadOwners();assert.deepEqual(this.receipt.failures,[]);
+    const budget=this.budget(timeout),end=Date.now()+budget,requestIds=new Set();
+    const action=++this.maskFenceSequence;this.maskObservationLabel=label;
+    while(true) {
+      this.checkMaskReadOwners();assert.deepEqual(this.receipt.failures,[]);
+      const pending=[...this.maskRequestStates.values()].filter(state=>!this.maskReadComplete(state));
+      for(const state of pending)requestIds.add(state.row.request_id);
+      if(Date.now()>=end) {
+        for(const state of pending)this.observedReadFailure(state.row,'fence-timeout',Error('Request completion deadline'));
+        this.receipt.failures.push({kind:'mask-observation-fence',message:'Observed request completion deadline',action_sequence:action,action_label:label});
+        throw Error('Observed request completion deadline');
+      }
+      this.assertActive();
+      if(!pending.length) {
+        this.receipt.mask_observation_fences||=[];
+        assert.ok(this.receipt.mask_observation_fences.length<512,'Mask fence evidence bound');
+        this.receipt.mask_observation_fences.push({action_sequence:action,label,session_id:this.session,
+          owner_token:this.observerOwners.get(this.page),through_request_id:this.requestSequence,
+          awaited_request_ids:[...requestIds],completed:requestIds.size,budget_ms:budget});
+        return;
+      }
+      await new Promise(resolve=>{
+        let timer;const wake=()=>{clearTimeout(timer);this.maskReadWaiters.delete(wake);resolve();};
+        this.maskReadWaiters.add(wake);timer=setTimeout(wake,Math.max(1,end-Date.now()));
+      });
+    }
+  }
+  async successfulQuit() {
+    if(!this.mask)return this.quit();
+    await this.awaitObservedReads('successful-quit');
+    const result=await this.quit();
+    // Reads started during Quit still cannot turn missing evidence into a pass.
+    for(const state of this.maskRequestStates.values())if(!this.maskReadComplete(state))
+      this.observedReadFailure(state.row,'unfinished-at-quit',Error('Request incomplete after ordinary Quit'));
+    assert.deepEqual(this.receipt.failures,[]);
+    return result;
+  }
+  observeMask(page,request,url,requests) {
+    if(!this.mask||!this.protocol)return;
+    const root='/api/protocols/'+this.protocol;
+    const route=url.pathname.slice(root.length);
+    const write=request.method()==='POST'&&/\/protocols\/[^/]+\/(curation|masks\/import)$/.test(url.pathname);
+    if(write&&(!this.maskAction||page!==this.page||request.url()!==this.maskAction.url||this.maskAction.write)) {
+      this.receipt.failures.push({kind:'unexpected-mask-write'});return;
+    }
+    // Electron may make a second navigation for the attachment. Only a
+    // renderer fetch/XHR can prove validation, never a navigation or API read.
+    if(!write&&!(url.pathname.startsWith(root+'/')&&request.method()==='GET'&&
+        ['fetch','xhr'].includes(request.resourceType())&&
+        (route==='/masks/export'||(route==='/epochs'&&(url.searchParams.has('cell_uuid')||url.searchParams.has('anchor_uuid'))))))return;
+    const row={url:request.url(),path:url.pathname,session_id:this.session,request_id:++this.requestSequence,
+      mask_page:page,controller_read:this.controllerReads.has(url.pathname+url.search)};
+    if(write) {
+      const bytes=request.postDataBuffer();
+      if(!bytes||bytes.length>65536){this.receipt.failures.push({kind:'invalid-mask-request-size'});return;}
+      try{row.posted=JSON.parse(bytes.toString('utf8'));}
+      catch{this.receipt.failures.push({kind:'invalid-mask-request'});return;}
+      this.maskAction.write=row;
+    }
+    requests.set(request,row);
+  }
+  async maskResponse(after,endpoint,match=()=>true) {
+    const url=new URL('/api/protocols/'+this.protocol+endpoint,this.page.url());
+    return this.poll(async()=>{
+      assert.deepEqual(this.receipt.failures,[]);
+      return this.responses.find(row=>row.request_id>after&&row.mask_page===this.page&&
+        row.session_id===this.session&&!row.controller_read&&row.path===url.pathname&&
+        (!row.mask_lifecycle||this.maskReadComplete(this.maskRequestStates.get(row.request_id)))&&
+        (endpoint==='/epochs'?new URL(row.url).origin===url.origin:row.url===url.href)&&match(row));
+    });
+  }
+  async maskWrite(endpoint,action,local=false) {
+    this.assertActive();assert.deepEqual(this.receipt.failures,[]);
+    await this.awaitObservedReads('before-mask-write');this.assertActive();assert.deepEqual(this.receipt.failures,[]);
+    const after=this.requestSequence;
+    this.maskAction={url:new URL('/api/protocols/'+this.protocol+endpoint,this.page.url()).href};
+    try {
+      await action();
+      const row=local?null:await this.maskResponse(after,endpoint);
+      assert.deepEqual(this.receipt.failures,[]);
+      assert.equal(this.maskAction.write?.request_id,row?.request_id);
+      if(row)this.maskWrites.push({request_id:row.request_id,session_id:row.session_id,
+        endpoint,status:row.status,event_uuid:row.value.event_uuid,query_revision:row.value.query_revision});
+      return row;
+    }finally{this.maskAction=null;}
   }
   async bindRenderer(projectName) {
     this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
+    this.checkMaskReadOwners();this.notifyMaskReads();
     this.page.setDefaultTimeout(this.budget(20000));this.observePage(this.page);
     await this.app.verifyRendererSecurity(this.page);
     return this.page;
@@ -686,6 +968,250 @@ class Acceptance {
     await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
     return {...verified,operation_uuid:saved.value.operation_uuid,opaque_group_save_observed:true,actual_tree_editor:true};
   }
+  async maskSnapshot() {
+    const page=await this.api('/api/protocols/'+this.protocol+'/epochs?offset=0&limit=80');
+    const profiles=await this.api('/api/annotation-profiles');
+    assert.equal(profiles.selected_profile_uuid,this.profile);
+    assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
+    const ids=this.oracle.epochs.map(e=>e.uuid);
+    assert.equal(page.total,63);assert.equal(page.epochs.length,63);assert.ok(page.query_revision);
+    const shared=await this.api('/api/annotations/read',{target_kind:'epoch',target_uuids:ids});
+    // Compare every field, including target/profile revisions, tag times and
+    // attribution. Preserve a digest instead of exposing the OS display name.
+    const targetHash=sha(JSON.stringify(ids.map(id=>shared.targets[id])));
+    this.receipt.shared_targets_sha256??=targetHash;
+    assert.equal(targetHash,this.receipt.shared_targets_sha256,'Shared annotation records changed');
+    assert.deepEqual(Object.keys(shared.targets).sort(),[...ids].sort());
+    const rows=new Map(page.epochs.map(e=>[e.epoch_uuid,e]));
+    const epochs=ids.map((epoch_uuid,i)=>{
+      const row=rows.get(epoch_uuid);assert.equal(row.cell_uuid,this.oracle.epochs[i].cell_uuid);
+      const target=shared.targets[epoch_uuid];
+      assert.equal(target.target_kind,'epoch');assert.equal(target.target_uuid,epoch_uuid);
+      assert.deepEqual(target.revisions,this.oracle.tag_ids.includes(epoch_uuid)?{[this.profile]:1}:{});
+      const shared_tags=target.tags.map(chip=>{
+        assert.equal(chip.target_kind,'epoch');assert.equal(chip.target_uuid,epoch_uuid);assert.equal(chip.revision,1);
+        return {tag:chip.tag,profile_uuid:chip.profile_uuid};
+      });
+      assert.deepEqual(shared_tags,this.oracle.tag_ids.includes(epoch_uuid)?[{tag:this.tag,profile_uuid:this.profile}]:[]);
+      return {epoch_uuid,...row.curation,shared_tags};
+    });
+    return {project_uuid:this.project,protocol_uuid:this.protocol,profile_uuid:this.profile,query_revision:page.query_revision,epochs};
+  }
+  async focusMaskEpoch(n,included) {
+    await this.awaitObservedReads('before-mask-focus');
+    const id=this.oracle.epochs[n].uuid;
+    const tree=await this.waitForHierarchyReady();
+    if(n<60&&await tree.locator('[data-epoch-uuid="'+this.oracle.epochs[60].uuid+'"]').isVisible()) {
+      await this.awaitObservedReads('before-mask-previous-page');
+      await tree.getByRole('button',{name:'Previous Epochs page',exact:true}).click();
+    }
+    await this.expandTo(id);
+    await this.awaitObservedReads('before-mask-leaf-click');
+    await tree.locator('[data-epoch-uuid="'+id+'"]').click();
+    await this.poll(async()=>JSON.stringify(await this.selectedOnPage())===JSON.stringify([id]));
+    const box=this.page.getByRole('checkbox',{name:'Include in export',exact:true});
+    await this.poll(async()=>await box.isVisible()&&await box.isEnabled()&&await box.isChecked()===included);
+    await this.awaitObservedReads('mask-focus-ready');
+    return box;
+  }
+  async curateMask(n,changes) {
+    const id=this.oracle.epochs[n].uuid,before=this.state;
+    const box=await this.focusMaskEpoch(n,before.epochs[n].included);
+    const review=this.page.locator('details.optional-review:visible');
+    if(n===0&&await review.getAttribute('open')===null)await review.locator('summary').click();
+    const row=await this.maskWrite('/curation',async()=>{
+      if(n===0)await review.getByRole('button',{name:'Mark focused epoch reviewed',exact:true}).click();
+      else await box.click(); // The state changes only after the server commits.
+    });
+    // Curation persists through its revision receipt, without an audit event.
+    assert.equal(row.status,200);assert.equal(row.value.event_uuid,null);
+    assert.deepEqual(row.posted.epoch_uuids,[id]);assert.deepEqual(row.posted.changes,changes);
+    assert.deepEqual(row.posted.expected_revisions,{[id]:before.epochs[n].revision});
+    assert.equal(row.posted.query_revision,before.query_revision);
+    const next=structuredClone(before);
+    Object.assign(next.epochs[n],changes,n===0?{reviewed:true}:{});
+    next.epochs[n].revision++;
+    assert.deepEqual(row.value.curation_revisions,{[id]:next.epochs[n].revision});
+    assert.notEqual(row.value.query_revision,before.query_revision);
+    next.query_revision=row.value.query_revision;
+    this.state=await this.maskSnapshot();assert.deepEqual(this.state,next);
+    if(n===0)await review.getByRole('button',{name:'Clear focused epoch review marker',exact:true}).waitFor();
+    else await this.poll(async()=>await box.isEnabled()&&await box.isChecked()===changes.included);
+    await this.awaitObservedReads('mask-curation-readback-complete');
+  }
+  async restrictMaskCell() {
+    const cell=this.oracle.cells[0];
+    await this.awaitObservedReads('before-mask-overview');
+    await this.page.getByRole('tab',{name:'Overview',exact:true}).click();
+    const section=this.page.getByRole('region',{name:'Cells by type',exact:true});
+    const detail=section.locator('details.cell-disclosure').filter({hasText:cell.uuid});
+    const toggle=section.locator('.cell-type-group').filter({hasText:cell.uuid}).locator('.cell-type-toggle');
+    if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+    if(await detail.getAttribute('open')===null)await detail.locator('summary').click();
+    await detail.getByText(cell.uuid,{exact:true}).waitFor();
+    await this.awaitObservedReads('before-mask-cell-inspection');
+    const start=this.requestSequence;
+    await detail.getByRole('button',{name:'Inspect & tag epochs',exact:true}).click();
+    const chip=this.page.locator('.inspection-focus-chip:visible');await chip.waitFor();
+    const row=await this.maskResponse(start,'/epochs',r=>new URL(r.url).searchParams.get('cell_uuid')===cell.uuid);
+    assert.equal(row.status,200);assert.equal(row.value.total,61);
+    assert.equal(row.value.query_revision,this.state.query_revision);
+    assert.ok(row.value.epochs.length>0&&row.value.epochs.every(e=>e.cell_uuid===cell.uuid&&cell.epoch_ids.includes(e.epoch_uuid)));
+    this.receipt.restricted_page={cell_uuid:cell.uuid,total:61,request_id:row.request_id,session_id:row.session_id};
+    await this.awaitObservedReads('mask-cell-page-complete');
+    return chip;
+  }
+  async maskDialog() {
+    await this.page.locator('.inspector-more:visible').getByRole('button',{name:'More',exact:true}).click();
+    await this.page.getByRole('button',{name:'Import mask file…',exact:true}).click();
+    const dialog=this.page.locator('dialog.selection-mask-dialog[open]:visible');
+    await dialog.getByRole('heading',{name:'Protocol selection mask',exact:true}).waitFor();
+    return dialog;
+  }
+  async closeMask(dialog) {
+    await dialog.getByRole('button',{name:'Done',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+  }
+  async saveMask(name) {
+    const dialog=await this.maskDialog(),filename=path.join(this.downloads,name);
+    assert.ok(within(this.downloads,filename));await assert.rejects(fs.lstat(filename),{code:'ENOENT'});
+    const owner=await rendererId(this.app,this.page),origin=new URL(this.page.url()).origin;
+    assert.ok(Number.isInteger(owner)&&owner>0);assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+    const url=origin+'/api/protocols/'+this.protocol+'/masks/export';
+    await this.app.evaluate(armMaskDownload,{owner,url,filename});
+    await this.awaitObservedReads('before-mask-download');
+    const start=this.requestSequence;
+    this.assertActive();await dialog.getByRole('button',{name:'Save JSON mask',exact:true}).click();
+    const row=await this.maskResponse(start,'/masks/export');
+    assert.equal(row.status,200);
+    assert.deepEqual(canonicalMask(row.value),canonicalMask(this.expectedMask));
+    const result=await this.app.evaluate(()=>global.__organizationMask,undefined,{timeout:this.budget(60000)});
+    assert.deepEqual(result,{state:'completed',path:filename,url,owner});
+    await regularFile(filename,this.downloads);
+    assert.ok((await fs.stat(filename)).size<=65536);
+    const bytes=await fs.readFile(filename);
+    assert.deepEqual(canonicalMask(JSON.parse(bytes)),canonicalMask(this.expectedMask));
+    this.hashes[name]=sha(bytes);
+    this.receipt.mask_downloads.push({...result,request_id:row.request_id,session_id:row.session_id,sha256:sha(bytes)});
+    await this.awaitObservedReads('mask-download-complete');
+    await this.closeMask(dialog);
+  }
+  async refreshMaskRevision() {
+    // Curation overlays do not refresh Inspector's raw page revision. Import
+    // uses that raw token. Navigate off the page containing ordinal 61 and
+    // require the new anchor read before opening the file chooser.
+    const after=this.requestSequence,id=this.oracle.epochs[0].uuid;
+    await this.focusMaskEpoch(0,true);
+    const row=await this.maskResponse(after,'/epochs',r=>{
+      const query=new URL(r.url).searchParams;
+      return query.get('anchor_uuid')===id&&!query.has('cell_uuid');
+    });
+    assert.equal(row.status,200);assert.equal(row.value.total,63);
+    assert.equal(row.value.query_revision,this.state.query_revision);
+    assert.ok(row.value.epochs.some(e=>e.epoch_uuid===id&&e.curation.reviewed===true));
+    this.receipt.import_page={request_id:row.request_id,session_id:row.session_id,
+      anchor_uuid:id,query_revision:row.value.query_revision};
+  }
+  async submitMask(name,error,local=false) {
+    const filename=path.join(this.downloads,name),dialog=await this.maskDialog();
+    const bytes=await fs.readFile(await regularFile(filename,this.downloads));
+    assert.equal(sha(bytes),this.hashes[name]);
+    const row=await this.maskWrite('/masks/import',async()=>{
+      const [chooser]=await Promise.all([this.page.waitForEvent('filechooser'),
+        dialog.getByRole('button',{name:'Import JSON mask',exact:true}).click()]);
+      this.assertActive();await chooser.setFiles(filename);
+      if(error)await dialog.getByRole('alert').and(this.page.getByText(error,{exact:true})).waitFor();
+      else await dialog.locator('.tag-import-success').filter({hasText:'Imported '+name}).waitFor();
+    },local);
+    if(row) {
+      assert.deepEqual(row.posted,{mask:JSON.parse(bytes),query_revision:this.state.query_revision});
+      assert.equal(row.status,error?400:200);
+      if(error)assert.equal(row.value.error,error);
+      else {
+        assert.equal(row.value.event_uuid,null);assert.equal(row.value.imported_count,63);
+        assert.equal(row.value.included_count,61);assert.notEqual(row.value.query_revision,this.state.query_revision);
+      }
+    }
+    assert.equal(await fileSha(filename),this.hashes[name]);
+    await this.closeMask(dialog);
+    return row;
+  }
+  async maskRoundtrip() {
+    this.receipt.mask_downloads=[];this.hashes={};
+    assert.match(this.protocol,/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+    this.expectedMask={format:'recording-selection-mask',version:1,protocol_uuid:this.protocol,
+      source_revisions:[this.fixtureReceipt.h5_sha256],
+      epochs:this.oracle.epochs.map(({uuid,ordinal})=>({epoch_uuid:uuid,included:ordinal!==59&&ordinal!==61}))};
+    this.state=await this.maskSnapshot();
+    assert.ok(this.state.epochs.every(e=>e.included===true&&e.reviewed===false&&e.revision===0));
+    const snaps=this.snapshots={initial:this.state};
+    await this.curateMask(0,{review_state:'approved'});snaps.reviewed=this.state;
+    for(const n of [59,61])await this.curateMask(n,{included:false});
+    snaps.before=this.state;
+    const chip=await this.restrictMaskCell();
+    await this.saveMask('mixed-before.json');
+    await this.awaitObservedReads('before-mask-cell-unrestrict');
+    await chip.click();await chip.waitFor({state:'hidden'});
+    await this.awaitObservedReads('before-mask-split-tree');
+    await this.page.getByRole('button',{name:'Split tree',exact:true}).click();
+    for(const n of [59,61])await this.curateMask(n,{included:true});
+    snaps.restored=this.state;
+    await this.refreshMaskRevision();
+    const imported=await this.submitMask('mixed-before.json');
+    const expected=structuredClone(this.state);expected.query_revision=imported.value.query_revision;
+    for(const n of [59,61]){expected.epochs[n].included=false;expected.epochs[n].revision++;}
+    this.state=snaps.after=await this.maskSnapshot();assert.deepEqual(this.state,expected);
+    for(const n of [59,61])await this.focusMaskEpoch(n,false);
+    await this.saveMask('mixed-after.json');
+    const refusals=[];
+    for(const [reason,body,error,local] of negativeMasks(this.expectedMask)) {
+      const name='negative-'+reason+'.json';
+      await fs.writeFile(path.join(this.downloads,name),body,{flag:'wx',mode:0o600});
+      this.hashes[name]=sha(body);
+      const response=await this.submitMask(name,error,local);
+      snaps[reason]=await this.maskSnapshot();assert.deepEqual(snaps[reason],snaps.after);
+      refusals.push({reason,error,status:response?.status??'local',request_id:response?.request_id??null});
+    }
+    await this.saveMask('mixed-final.json');
+    return {writes:this.maskWrites,refusals,excluded_ordinals:[59,61],reviewed_ordinals:[0]};
+  }
+  async maskReopen() {
+    await this.reopenProject();
+    this.snapshots.reopened=await this.maskSnapshot();
+    assert.deepEqual(this.snapshots.reopened,{...this.snapshots.after,query_revision:this.snapshots.reopened.query_revision});
+    this.reopened=true;await this.openInspection();
+    for(const n of [59,61])await this.focusMaskEpoch(n,false);
+    await this.focusMaskEpoch(0,true);
+    await this.page.getByText('Optional review marker · Reviewed',{exact:true}).waitFor();
+    await this.saveMask('mixed-reopened.json');
+    await this.projectOwnership();
+    return {same_project_uuid:true,new_session:true,included:61,reviewed:1};
+  }
+  async maskReadback(phase) {
+    await this.recheckBindings();assert.deepEqual(this.receipt.failures,[]);
+    const dir=path.join(this.args.output,'mask-'+phase),expected=dir+'-expected.json',output=dir+'-result.json';
+    await fs.mkdir(dir,{mode:0o700});
+    const snapshots=JSON.stringify(this.snapshots);
+    await fs.writeFile(path.join(dir,'snapshots.json'),snapshots,{flag:'wx',mode:0o600});
+    for(const [name,hash] of Object.entries(this.hashes)) {
+      const file=await regularFile(path.join(this.downloads,name),this.downloads);
+      assert.equal(await fileSha(file),hash);
+      await fs.copyFile(file,path.join(dir,name),fs.constants.COPYFILE_EXCL);
+    }
+    const ids={project_uuid:this.project,protocol_uuid:this.protocol,profile_uuid:this.profile};
+    const artifact_sha256={...this.hashes,'snapshots.json':sha(snapshots)};
+    const bytes=JSON.stringify({scenario:MASK,phase,...ids,tag:this.tag,artifact_sha256,
+      oracle_sha256:this.fixtureReceipt.oracle_sha256,h5_sha256:this.fixtureReceipt.h5_sha256,
+      checker_sha256:this.gate.harness_files[CHECKER],source_revisions:[this.fixtureReceipt.h5_sha256],
+      excluded_ordinals:[59,61],reviewed_ordinals:[0]});
+    await fs.writeFile(expected,bytes,{flag:'wx',mode:0o600});
+    await run(this.python,['-I','-B',path.join(ROOT,CHECKER),'--oracle',this.oraclePath,
+      '--expected',expected,'--artifacts',dir,'--output',output],{env:this.env,timeout:this.budget(60000),maxBuffer:1024*1024});
+    const result=JSON.parse(await fs.readFile(output,'utf8'));
+    assert.deepEqual(result,{status:'passed',phase,scenario:MASK,...ids,epochs:63,included:61,
+      artifact_sha256,expected_sha256:sha(bytes)});
+    return result;
+  }
   async saveDownload(filename,format,click) {
     assert.ok(within(this.downloads,filename));await assert.rejects(fs.lstat(filename),{code:'ENOENT'});
     const owner=await rendererId(this.app,this.page),origin=new URL(this.page.url()).origin;
@@ -757,6 +1283,7 @@ class Acceptance {
     const quitDeadline=Date.now()+45000;
     const waitBounded=promise=>Promise.race([promise,delay(Math.max(1,quitDeadline-Date.now())).then(()=>{throw Error('Ordinary quit deadline; fixture retained');})]);
     if(!this.quitRequested) {
+      if(this.owner)await this.owner.beginQuitObservation();
       this.quitRequested=true;this.app.markQuitRequested();
       let result, bridgeUnavailable=!this.page;
       if(this.page) {
@@ -804,7 +1331,7 @@ class Acceptance {
     this.app=null;this.page=null;this.process=null;
     return {...ownership,...admission,exit_code:0,root_service_record_removed:true,quit_transport_errors:quitTransportErrors};
   }
-  async reopen() {
+  async reopenProject() {
     await this.launch();assert.notEqual(this.session,this.firstSession);
     // Normal startup can restore the project directly or show the launcher.
     // Rebind before inspecting either state; a retained hidden launcher cannot
@@ -828,6 +1355,9 @@ class Acceptance {
     await showProjectSidebar(this.page);
     await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
     const profiles=await this.api('/api/annotation-profiles');assert.equal(profiles.selected_profile_uuid,this.profile);
+  }
+  async reopen() {
+    await this.reopenProject();
     await this.verifyTags();const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
     this.reopened=true;await this.openInspection();
     const reopened_epoch_page=await this.restoreReopenedEpochPage();
@@ -850,7 +1380,7 @@ class Acceptance {
     let initialGate;
     try {initialGate=JSON.parse(await fs.readFile(this.args.gate,'utf8'));}catch {} // Preflight records a missing or invalid gate.
     const protectedRoots=[ROOT,this.args['candidate-bundle']];
-    if(initialGate?.version===2&&typeof initialGate.candidate_source_root==='string'&&path.isAbsolute(initialGate.candidate_source_root))
+    if(initialGate?.version>=2&&typeof initialGate.candidate_source_root==='string'&&path.isAbsolute(initialGate.candidate_source_root))
       protectedRoots.push(initialGate.candidate_source_root);
     for(const root of protectedRoots) {
       const lexical=path.resolve(root);let physical;
@@ -875,8 +1405,12 @@ class Acceptance {
       for(const [name,fn] of [['preflight',()=>this.preflight()],['clone',()=>this.clone()],['launch',()=>this.launch()],
         ['project',()=>this.createProject()],['import',()=>this.importRecording()],['pages',()=>this.pages()],
         ['tree-selection',()=>this.treeSelection()],['trace',()=>this.trace()],['group-save',()=>this.groupSave()],
-        ['export',()=>this.exports()],['readback',()=>this.readback('readback')],['first-quit',()=>this.quit()],
-        ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')],['final-quit',()=>this.quit()],
+        ...(this.mask?[
+          ['mask-roundtrip',()=>this.maskRoundtrip()],['mask-readback',()=>this.maskReadback('first')],
+          ['first-quit',()=>this.successfulQuit()],['mask-reopen',()=>this.maskReopen()],
+          ['reopened-mask-readback',()=>this.maskReadback('reopened')]
+        ]:[['export',()=>this.exports()],['readback',()=>this.readback('readback')],['first-quit',()=>this.quit()],
+        ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')]]),['final-quit',()=>this.mask?this.successfulQuit():this.quit()],
         ['immutability',async()=>{await this.recheckBindings();assert.equal((await inventory(this.bundle)).sha256,this.initial.sha256);
           assert.equal((await inventory(this.frontDoor)).sha256,this.initial.sha256);
           assert.equal((await inventory(this.gate.candidate_bundle)).sha256,this.initial.sha256);
