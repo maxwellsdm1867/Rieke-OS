@@ -765,7 +765,18 @@ predicate; the separate protocol definition retains its acquisition-protocol
 equality query. Scientific pin creation is distinct from its sidebar shortcut.
 Two cross-page selections expose Select all (one selection does not show that
 control). Complete selection requires both real 60/3 page receipts under stable
-query/selection/binding authority. Visible hierarchy UUIDs and selected states
+query/selection/binding authority. Select all is clicked exactly once per
+live visit. While inspecting that completed selection, the harness uses
+ArrowRight only on closed Main branches with the exact date, acquisition
+protocol and cell source values. Clicking a cell header targets Whole cell
+tags and clears Main's explicit selection. Ordinary page buttons remain
+unchanged. The active Main owner, both finished renderer receipts and the
+visible 63-epoch and two-cell selection metrics are checked around every
+selected page and after expansion. Missing selection is a failure and never
+triggers a second Select all. Compact key transitions accompany the selected
+DOM witness. The refusal ledger can retain a closed stage and visit, bounded
+page/selection counts and local source coordinates without raw DOM or stack
+text. Visible hierarchy UUIDs and selected states
 are collected across cell A's 60/1 pages and cell B's 2 rows. Because hierarchy
 styling also marks the focused row, the documented ArrowDown inspector shortcut
 moves focus without changing targets. The cell list's public current-row marker,
@@ -907,7 +918,8 @@ when needed. ArrowRight must expand closed branches in the active Incoming
 hierarchy without targeting Whole cell tags. No display exception applies
 on these visits. The observer verifies closed-to-open transitions and retains
 the branch request IDs and hashes. A retained tail page may use its ordinary
-Previous Epochs page button. Live Main and baseline retain their click path.
+Previous Epochs page button. Baseline and unselected Main navigation retain
+their click path.
 
 After the B ordinal-60 trace on every frozen visit, the Epochs list opens
 the other cell first. A plain row click moves focus and the temporary

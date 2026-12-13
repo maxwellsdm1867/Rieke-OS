@@ -322,6 +322,9 @@ class BoundaryDiagnostics {
     // Emit only a closed stage and bounded local source coordinates. Stack
     // strings may contain arbitrary request content or caller arguments.
     const allowed=/^(?:main-entry|workbench|context|split-tree|tree-page|hierarchy-owner|(?:date|cell|block)-(?:button|receipt|action|expanded|children)|cell-display|target-leaf|trace|epoch-list|audit|save)$/;
+    this.failure={stage:typeof stage==='string'&&allowed.test(stage)?stage:'unknown',frames:this.sourceFrames(error)};
+  }
+  sourceFrames(error){
     const frames=[];
     try{
       const stack=error?.stack;
@@ -334,12 +337,22 @@ class BoundaryDiagnostics {
         }
       }
     }catch{/* Missing stack evidence never replaces the original failure. */}
-    this.failure={stage:typeof stage==='string'&&allowed.test(stage)?stage:'unknown',frames};
+    return frames;
+  }
+  selectedPageFailure(run,error){
+    const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=63?n:null;
+    const row=run.rows||[];
+    this.selectionFailure={stage:['owner','date','protocol','cell','leaf','paging','rows','badges'].includes(run.stage)?run.stage:'unknown',
+      visit:['live-first','main-return','reopened-main'].includes(run.label)?run.label:'unknown',
+      cell_index:count(run.index),offset:count(run.offset),keys:count(run.keys.length),rows:count(row.length),
+      selected:count(row.filter(item=>item.selected).length),aria_selected:count(row.filter(item=>item.aria_selected).length),
+      disabled:count(row.filter(item=>item.disabled).length),frames:this.sourceFrames(error)};
   }
   snapshot(){
     const matches=(row,other)=>row.session_id===other.session_id&&row.page_id===other.page_id&&row.method===other.method&&
       row.url_sha256===other.url_sha256&&row.body_sha256===other.body_sha256&&other.body_available;
     return {format:'disco-task05-refusal-diagnostics',version:1,authority:'diagnostic-only',truncated:this.truncated,
+      ...(this.selectionFailure?{selected_page_failure:this.selectionFailure}:{}),
       ...(this.failure?{frozen_failure:this.failure}:{}),markers:this.markers,attachments:this.attachments,initiators:this.initiators,transports:this.transports,requests:this.requests.map(row=>{
         const candidates=this.initiators.filter(other=>matches(row,other));
         const unique=candidates.length===1&&this.requests.filter(other=>matches(other,candidates[0])).length===1;
@@ -1035,26 +1048,111 @@ class SourceBoundary {
     assert.equal(await browser.locator('.cell-tree-epoch .incoming-selection-switch[aria-checked="false"]').count(),63);
     return {session_id:session,focus_epoch_uuid:oracle.cells[1].epoch_ids[0],focus_position:62,unselected_epochs:63,pages:receipts};
   }
-  async treePage(oracle,cellIndex,offset,selected=false) {
+  async selectedMainTree(run) {
+    const a=this.a;
+    assert.ok(this.phase==='main'&&!this.frozenWindowActive&&a.page===run.page&&a.session===run.session&&
+      a.project===run.project&&this.pinId===run.protocol&&this.binding===run.binding&&a.oracle===run.oracle,
+      'Selected Main owner changed');
+    assert.deepEqual(a.receipt.failures,[]);
+    const panel=run.page.locator('[data-retained-panel="inspect"][data-retained-panel-active="true"]:visible');
+    const pin=run.page.locator(`[data-protocol-shortcut="${run.protocol}"]:visible button.protocol-nav`);
+    assert.equal(await panel.count(),1);assert.equal(await pin.getAttribute('aria-current'),'page');
+    assert.equal(await panel.getByRole('button',{name:'Split tree',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await panel.locator('[role="alert"]:visible, .ht-preparation:visible').count(),0);
+    const tree=panel.getByRole('tree',{name:'Recording hierarchy',exact:true});
+    assert.equal(await tree.count(),1);assert.ok(await tree.isVisible());
+    const bar=run.bar;
+    assert.equal(await bar.count(),1,'Current selection disappeared');assert.ok(await bar.isVisible());
+    for(const metric of ['63 epochs selected','2 selected cells']){
+      const badge=bar.getByLabel(metric,{exact:true});
+      assert.equal(await badge.count(),1,'Missing '+metric);assert.ok(await badge.isVisible(),'Hidden '+metric);
+    }
+    const reads=this.requestObservations.filter(row=>row.request_id>run.after&&row.page===run.page&&row.session_id===run.session&&
+      !row.controller_read&&row.path===`/api/protocols/${run.protocol}/epochs`&&new URL(row.url).searchParams.get('selection_receipt')==='true');
+    assert.deepEqual(reads.map(row=>row.request_id).sort((x,y)=>x-y),[...run.complete.request_ids].sort((x,y)=>x-y),'Select all requests changed');
+    assert.ok(reads.every(row=>row.phase==='main'&&row.transport_state==='finished'&&row.completion),'Incomplete Select all transport');
+    assert.deepEqual(completeSelection(reads.map(row=>row.completion),run.oracle,run.binding,run.complete.query_revision),run.complete);
+    return tree;
+  }
+  async expandSelectedMain(run,cell) {
+    const a=this.a,epoch=run.oracle.epochs.find(row=>row.uuid===cell.epoch_ids[0]);
+    assert.equal(epoch.cell_uuid,cell.uuid);uuid(cell.uuid);
+    const date=/^(\d{2})\/(\d{2})\/(\d{4}) /.exec(epoch.start_time);assert.ok(date);
+    const path=[['date',date[3]+'-'+date[1]+'-'+date[2]],['protocol',PROTOCOL],['cell',cell.uuid]];
+    const end=Date.now()+a.budget(30000);
+    const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Selected Main navigation deadline');return Math.min(left,a.budget(30000));};
+    let level=await this.selectedMainTree(run);
+    for(const [field,value] of path){
+      run.stage=field;
+      const source='Source value: '+JSON.stringify(value);
+      const button=level.locator(`:scope > li.ht-branch > button[aria-expanded][title^="Field: ${field}"][title*='${source}']`);
+      const verify=async()=>{
+        assert.equal(await button.count(),1,'Expected one selected Main '+field+' branch');
+        assert.ok(await button.isVisible()&&await button.isEnabled());
+        const parts=(await button.getAttribute('title')).split('\n');
+        assert.equal(parts[0],'Field: '+field);assert.ok(parts.includes(source));
+      };
+      await verify();
+      if(await button.getAttribute('aria-expanded')!=='true'){
+        assert.equal(await button.getAttribute('aria-expanded'),'false');assert.ok(run.keys.length<12);
+        await button.press('ArrowRight',{timeout:remaining()});
+        await a.poll(async()=>await button.getAttribute('aria-expanded')==='true',{timeout:remaining()});
+        await a.waitForHierarchyReady({timeout:remaining()});
+        await this.selectedMainTree(run);await verify();assert.equal(await button.getAttribute('aria-expanded'),'true');
+        run.keys.push({field,value,key:'ArrowRight',before:false,after:true});
+      }
+      level=button.locator('xpath=..').locator(':scope > ul.ht-children[role="group"]');
+      assert.equal(await level.count(),1);assert.ok(await level.isVisible());remaining();
+    }
+    run.stage='leaf';
+    // A reopened branch can retain its last page. Only the exact cell start
+    // or its one-row tail may be used by the ordinary paging controls.
+    const first=level.locator(`:scope > li.ht-leaf > button[data-epoch-uuid="${cell.epoch_ids[0]}"]`);
+    const tail=cell.epoch_ids.length>60?level.locator(`:scope > li.ht-leaf > button[data-epoch-uuid="${cell.epoch_ids[60]}"]`):null;
+    assert.equal(await first.count()+(tail?await tail.count():0),1,'Unexpected selected Main branch page');
+  }
+  async treePage(oracle,cellIndex,offset,selected=null) {
+    if(!selected)return this.readTreePage(oracle,cellIndex,offset);
+    Object.assign(selected,{index:cellIndex,offset,stage:'owner',rows:null});
+    try{
+      assert.ok(oracle===selected.oracle,'Selection fixture changed');
+      await this.a.waitForHierarchyReady();
+      await this.selectedMainTree(selected);
+      const rows=await this.readTreePage(oracle,cellIndex,offset,selected);
+      selected.stage='badges';await this.selectedMainTree(selected);
+      return rows;
+    }catch(error){this.diagnostics.selectedPageFailure(selected,error);throw error;}
+  }
+  async readTreePage(oracle,cellIndex,offset,selected=null) {
     if(this.frozenWindowActive)this.frozenStage='tree-page';
     const a=this.a,cell=oracle.cells[cellIndex],expected=cell.epoch_ids.slice(offset,offset+60);
     assert.ok(expected.length);
-    let tree=await a.waitForHierarchyReady(),leaf=tree.locator(`[data-epoch-uuid="${expected[0]}"]`);
+    const ready=async()=>{const tree=await a.waitForHierarchyReady();return selected?this.selectedMainTree(selected):tree;};
+    let tree=await ready(),leaf=tree.locator(`[data-epoch-uuid="${expected[0]}"]`);
+    if(selected&&!await leaf.count()){
+      const first=tree.locator(`[data-epoch-uuid="${cell.epoch_ids[0]}"]`);
+      const tail=cell.epoch_ids.length>60?tree.locator(`[data-epoch-uuid="${cell.epoch_ids[60]}"]`):null;
+      if(!await first.count()&&(!tail||!await tail.count()))await this.expandSelectedMain(selected,cell);
+      selected.stage='paging';tree=await this.selectedMainTree(selected);
+      leaf=tree.locator(`[data-epoch-uuid="${expected[0]}"]`);
+    }
     if(!await leaf.count()&&offset===0) {
       const tail=tree.locator(`[data-epoch-uuid="${cell.epoch_ids[60]}"]`);
       if(await tail.count())await tail.locator('xpath=../..').getByRole('button',{name:'Previous Epochs page',exact:true}).click();
-      else await this.expandPageBranch(oracle,expected[0]);
+      else {assert.ok(!selected,'Selected Main start missing');await this.expandPageBranch(oracle,expected[0]);}
     } else if(!await leaf.count()) {
-      await this.expandPageBranch(oracle,cell.epoch_ids[0]);tree=await a.waitForHierarchyReady();
+      if(!selected)await this.expandPageBranch(oracle,cell.epoch_ids[0]);
+      tree=await ready();
       await tree.locator(`[data-epoch-uuid="${cell.epoch_ids[0]}"]`).locator('xpath=../..').getByRole('button',{name:'Next Epochs page',exact:true}).click();
     }
     await a.poll(async()=>{
-      tree=await a.waitForHierarchyReady();leaf=tree.locator(`[data-epoch-uuid="${expected[0]}"]`);
+      tree=await ready();leaf=tree.locator(`[data-epoch-uuid="${expected[0]}"]`);
       return await leaf.count()===1&&await leaf.isVisible()&&await leaf.isEnabled();
     });
     const rows=await leaf.locator('xpath=../..').locator('[data-epoch-uuid]').evaluateAll(nodes=>nodes.map(node=>({
       uuid:node.dataset.epochUuid,selected:node.classList.contains('selected'),
       aria_selected:node.closest('[role="treeitem"]')?.getAttribute('aria-selected')==='true',disabled:node.disabled})));
+    if(selected){selected.stage='rows';selected.rows=rows;}
     exactMembership(rows.map(row=>row.uuid),expected,'Visible tree page');
     if(selected)assert.ok(rows.every(row=>row.selected&&row.aria_selected&&!row.disabled));
     return rows;
@@ -1074,18 +1172,21 @@ class SourceBoundary {
       return matches.length>=2?matches:false;
     });
     const complete=completeSelection(pages,a.oracle,before.binding,before.query_revision),witness=[];
-    for(const [cell,offset] of [[0,0],[0,60],[1,0]])witness.push(await this.treePage(a.oracle,cell,offset,true));
+    const navigation={label,bar,after,complete,session:a.session,page:a.page,project:a.project,protocol:this.pinId,
+      oracle:a.oracle,binding:this.binding,keys:[]};
+    await a.poll(()=>this.requestObservations.filter(row=>complete.request_ids.includes(row.request_id)).every(row=>row.transport_state!=='pending'));
+    for(const [cell,offset] of [[0,0],[0,60],[1,0]])witness.push(await this.treePage(a.oracle,cell,offset,navigation));
     const focusProof=await this.moveSelectionFocus();
     const next=a.oracle.epochs[61];
     const listCollapse=await this.collapseLiveList(label,focusProof,bar,before.query_revision);
-    const priorFocus=(await this.treePage(a.oracle,0,60,true))[0];
+    const priorFocus=(await this.treePage(a.oracle,0,60,navigation))[0];
     const defocused={...priorFocus,focused_epoch_uuid:next.uuid};
     await bar.getByLabel('63 epochs selected',{exact:true}).waitFor();
     const selected=selectedWitness(witness,a.oracle,defocused);
-    await this.save(label+'-selected-dom',{pages:witness,defocused,focus_proof:focusProof,list_collapse:listCollapse,selected_epoch_uuids:selected,...complete});
+    await this.save(label+'-selected-dom',{pages:witness,defocused,focus_proof:focusProof,selected_branch_keys:navigation.keys,list_collapse:listCollapse,selected_epoch_uuids:selected,...complete});
     await bar.getByRole('button',{name:'Deselect all',exact:true}).click();await bar.waitFor({state:'hidden'});
     const trace=await this.trace(a.oracle,a.fixtureReceipt.h5_sha256);
-    await a.screenshot(label);return {complete_selection:complete,visible_selected_epoch_ids:selected,list_collapse:listCollapse,trace};
+    await a.screenshot(label);return {complete_selection:complete,visible_selected_epoch_ids:selected,selected_branch_keys:navigation.keys,list_collapse:listCollapse,trace};
   }
   async listDates(browser) {
     const dates=browser.locator('details.cell-tree-date');

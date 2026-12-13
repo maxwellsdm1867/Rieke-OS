@@ -460,3 +460,77 @@ for(const fault of ['duplicate-panel','hidden-owner','inactive','wrong-pin','dup
     const f=traceViewerFixture(true,fault);await assert.rejects(f.run());assert.equal(f.s.frozenStage,'trace');
     if(f.events.includes('fill'))assert.equal(f.events.at(-1),'released');
   });
+
+function selectedMainFixture(fault=''){
+  const {page,a,scenario:s}=observed(),truth=oracle(),calls=[];
+  const cell=truth.cells[1],pages=selection(truth);
+  truth.epochs.forEach(row=>row.start_time='01/01/2026 00:00:00');
+  const complete=completeSelection(pages,truth,1,'query');
+  const ready={count:async()=>1,isVisible:async()=>true,isEnabled:async()=>true};
+  let cellOpen=fault==='already-open',dateOpen=fault!=='all-closed',protocolOpen=dateOpen;
+  const expanded=field=>field==='cell'?cellOpen:field==='protocol'?protocolOpen:dateOpen;
+  const value=field=>field==='cell'?cell.uuid:field==='protocol'?truth.protocol:'2026-01-01';
+  const rows=dom(truth)[2];
+  if(fault==='unselected')rows[0].selected=false;
+  if(fault==='aria')rows[1].aria_selected=false;
+  if(fault==='disabled-row')rows[1].disabled=true;
+  if(fault==='incomplete')rows.pop();
+  const level=depth=>({...ready,locator:query=>{
+    if(query.includes('data-epoch-uuid')){
+      return {...ready,count:async()=>cellOpen&&query.includes(cell.epoch_ids[0])?1:0,
+        locator:()=>({locator:()=>({evaluateAll:async()=>rows})})};
+    }
+    const field=['date','protocol','cell'][depth];assert.ok(query.includes('Field: '+field));
+    assert.ok(query.includes('Source value: '+JSON.stringify(value(field))));
+    return {...ready,count:async()=>fault==='duplicate'?2:1,isEnabled:async()=>fault!=='disabled',
+      getAttribute:async name=>name==='aria-expanded'?String(expanded(field)):
+        'Field: '+field+'\nSource value: '+JSON.stringify(fault==='wrong-branch'?'other':value(field)),
+      locator:()=>({locator:()=>level(depth+1)}),
+      click:()=>{throw Error('No mouse targeting permitted');},
+      press:async(key,options)=>{
+        assert.equal(key,'ArrowRight');assert.ok(options.timeout>0&&options.timeout<=30000);
+        assert.ok(!expanded(field));calls.push(field);
+        if(fault==='no-transition')return;
+        if(field==='date')dateOpen=true;else if(field==='protocol')protocolOpen=true;else cellOpen=true;
+        if(fault==='session')a.session='changed';
+        if(fault==='binding')s.binding++;
+      }};
+  }});
+  const tree=level(0),bar={...ready,getByLabel:label=>({...ready,
+    isVisible:async()=>!(cellOpen&&fault===label)})};
+  const panel={...ready,getByRole:role=>role==='tree'?tree:{getAttribute:async()=>fault==='wrong-mode'?'false':'true'},
+    locator:()=>({count:async()=>fault==='alert'?1:0})};
+  page.locator=q=>q.includes('protocol-shortcut')?{getAttribute:async()=>fault==='foreign-pin'?null:'page'}:panel;
+  Object.assign(a,{oracle:truth,project:'project',budget:n=>n,waitForHierarchyReady:async()=>tree,
+    expandTo:()=>{throw Error('Mouse expansion forbidden');},
+    poll:async fn=>{const result=await fn();if(!result)throw Error('Bounded poll expired');return result;}});
+  Object.assign(s,{phase:'main',binding:1,pinId:protocol});
+  const reads=pages.map(completion=>({...completion,page,session_id:a.session,controller_read:false,phase:'main',
+    path:'/api/protocols/'+protocol+'/epochs',transport_state:'finished',completion}));
+  if(fault==='extra-request')reads.push({...reads[0],request_id:3});
+  if(fault==='pending')reads[0].transport_state='pending';
+  if(fault==='foreign-page')reads[0].page={};
+  if(fault==='controller')reads[0].controller_read=true;
+  if(fault==='changed-selection')reads[0].completion.value.selection_revision='stale';
+  if(fault==='frozen')s.frozenWindowActive=true;
+  s.requestObservations=reads;
+  const run={page,session:a.session,binding:1,protocol,project:a.project,bar,oracle:truth,complete,after:0,keys:[],label:'main-return'};
+  return {s,run,calls,read:()=>s.treePage(truth,1,0,run)};
+}
+for(const [mode,keys] of [['normal',['cell']],['all-closed',['date','protocol','cell']],['already-open',[]]])
+  test('selected Main only expands required closed branches '+mode,async()=>{
+    const f=selectedMainFixture(mode);const rows=await f.read();
+    assert.equal(rows.length,2);assert.deepEqual(f.calls,keys);assert.deepEqual(f.run.keys.map(item=>item.field),keys);
+    assert.ok(f.run.keys.every(item=>item.key==='ArrowRight'&&!item.before&&item.after));
+  });
+for(const fault of ['duplicate','disabled','wrong-branch','no-transition','session','binding','wrong-mode','alert','foreign-pin',
+  'extra-request','pending','foreign-page','controller','changed-selection','frozen','unselected','aria','disabled-row',
+  'incomplete','63 epochs selected','2 selected cells'])
+  test('selected Main refuses '+fault+' without reselecting',async()=>{
+    const f=selectedMainFixture(fault);await assert.rejects(f.read());assert.ok(f.calls.length<=1);
+    const evidence=f.s.diagnostics.snapshot().selected_page_failure;
+    assert.equal(evidence.visit,'main-return');assert.equal(evidence.cell_index,1);assert.equal(evidence.offset,0);
+    assert.ok(evidence.frames.length&&evidence.frames.length<=4);
+    if(fault==='unselected'){assert.equal(evidence.selected,1);assert.equal(evidence.aria_selected,2);}
+    assert.ok(!JSON.stringify(evidence).includes('http'));
+  });
