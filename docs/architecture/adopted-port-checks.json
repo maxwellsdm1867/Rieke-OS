@@ -911,6 +911,7 @@
           "desktop/tests/organization-renderer.test.cjs",
           "desktop/tests/organization-runtime-admission.test.cjs",
           "desktop/tests/organization-singleton-policy.test.cjs",
+          "desktop/tests/organization-environment-policy.test.cjs",
           "desktop/tests/organization-transport.test.cjs",
           "desktop/tests/organization-library.test.cjs",
           "desktop/tests/organization-mask.test.cjs"

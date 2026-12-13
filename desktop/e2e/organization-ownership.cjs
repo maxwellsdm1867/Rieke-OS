@@ -40,7 +40,7 @@ assert os.path.realpath(p.exe()) == os.path.realpath(executable)
 print(json.dumps({'pid':p.pid,'created':p.create_time()}))
 `;
 const PROBE = String.raw`
-import hashlib, json, os, re, stat, sys, psutil
+import hashlib, json, os, re, stat, sys, time, psutil
 bundle, home, preferences, root_pid, root_created, policy_json, user_data = sys.argv[1:]
 root_pid, root_created = int(root_pid), float(root_created)
 bundle = os.path.realpath(bundle)
@@ -56,8 +56,66 @@ def stable(process, item, executable):
     assert process.uids().real == os.getuid(), 'Process user changed'
     assert os.path.realpath(process.exe()) == executable, 'Process executable changed'
 
-def isolated(process):
-    env = process.environ()
+def observed_environment(process, item, executable):
+    # Darwin can report KERN_PROCARGS2 EINVAL as AccessDenied as a process
+    # exits. An error is never proof of exit or of inherited isolation.
+    attempts = 0
+    def fail(stage, error):
+        detail = dict(stage=stage, pid=process.pid, created=item['create_time'],
+            ppid=item['ppid'], uid=os.getuid(), executable_sha256=hashlib.sha256(executable.encode()).hexdigest(),
+            error_type=type(error).__name__, attempts=attempts)
+        raise RuntimeError('Owned environment observation unconfirmed: ' + json.dumps(detail, sort_keys=True)) from None
+    def fresh(stage):
+        try:
+            current = psutil.Process(process.pid)
+            assert current.pid == process.pid, 'Process PID changed'
+            stable(current, item, executable)
+            return current
+        except psutil.ZombieProcess as error:
+            fail(stage, error)
+        except psutil.NoSuchProcess:
+            if time.monotonic() >= deadline:
+                fail('environment-deadline', denied)
+            raise  # Only this fresh inspection proves the observed PID absent.
+        except (psutil.AccessDenied, OSError, AssertionError, ValueError) as error:
+            fail(stage, error)
+    try:
+        return process.environ()
+    except psutil.ZombieProcess as error:
+        fail('environment', error)
+    except (psutil.AccessDenied, PermissionError) as error:
+        denied = error
+    deadline = time.monotonic() + .25
+    while True:
+        if time.monotonic() >= deadline:
+            fail('environment-deadline', denied)
+        current = fresh('identity-before-environment')
+        if time.monotonic() >= deadline:
+            fail('environment-deadline', denied)
+        attempts += 1
+        try:
+            environment = current.environ()
+        except psutil.ZombieProcess as error:
+            fail('environment', error)
+        except psutil.NoSuchProcess as error:
+            # A failed environment syscall alone cannot use the vanished path.
+            fresh('identity-after-unavailable-environment')
+            fail('environment-unavailable', error)
+        except (psutil.AccessDenied, PermissionError) as error:
+            denied = error
+            fresh('identity-after-denied-environment')
+        else:
+            fresh('identity-after-environment')
+            if time.monotonic() >= deadline:
+                fail('environment-deadline', denied)
+            return environment
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            fail('environment-deadline', denied)
+        time.sleep(min(.01, remaining))
+
+def isolated(process, item, executable):
+    env = observed_environment(process, item, executable)
     result = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
     assert result['HOME'] == home, 'Owned helper HOME differs'
     effective = result['RIEKE_PREFERENCES_DIR']
@@ -82,7 +140,7 @@ def chromium_singleton(process, item, executable, observed):
     assert process.pid == root_pid and item['create_time'] == root_created, 'Singleton socket is not the anchored root'
     assert executable == expected_executable, 'Singleton root executable differs'
     stable(process, item, executable)
-    isolated(process)
+    isolated(process, item, executable)
     assert user_data and os.path.realpath(user_data) == user_data and user_data.startswith(home + os.sep), 'Singleton profile escaped owned home'
     profile_stat = os.lstat(user_data)
     assert stat.S_ISDIR(profile_stat.st_mode) and profile_stat.st_uid == os.getuid(), 'Singleton profile ownership differs'
@@ -106,7 +164,7 @@ def chromium_singleton(process, item, executable, observed):
     assert any(os.path.realpath(value) == canonical for value in actual), 'Singleton socket no longer belongs to root'
     assert os.readlink(link) == target and same_stat(os.lstat(link), link_stat), 'Singleton profile link changed'
     assert same_stat(os.lstat(directory), directory_stat) and same_stat(os.lstat(target), socket_stat), 'Singleton filesystem identity changed'
-    isolated(process)
+    isolated(process, item, executable)
     stable(process, item, executable)
     return {'socket': observed, 'canonical_socket': canonical, 'profile_link': link}
 
@@ -145,9 +203,9 @@ def maintenance_helper(process, item, executable, owned):
             operation = 'read-generation-processes'
     if operation is None:
         return None
-    isolated(root)
-    isolated(parent)
-    isolated(process)
+    isolated(root, root_item, root_executable)
+    isolated(parent, parent_item, parent_executable)
+    isolated(process, item, executable)
     stable(root, root_item, root_executable)
     stable(parent, parent_item, parent_executable)
     stable(process, item, executable)
@@ -191,7 +249,7 @@ result = []
 for process, item, exe, operation in rows:
     try:
         stable(process, item, exe)
-        env = process.environ()
+        env = observed_environment(process, item, exe)
         isolation = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
         ports, sockets, listeners = [], [], []
         for connection in process.net_connections(kind='all'):

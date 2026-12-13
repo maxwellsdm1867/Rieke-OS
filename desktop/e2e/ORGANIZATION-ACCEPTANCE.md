@@ -302,6 +302,19 @@ deferred quit, lingering owned children, reused-port ambiguity or surviving sock
 files fail cleanup and preserve the fixture. Parent handles any subsequent normal
 recovery; never retry by launching another instance.
 
+Darwin can report a disappearing process's environment read as `AccessDenied`
+instead of `NoSuchProcess`. Only that environment error (or `PermissionError`)
+gets a single 250 ms observation budget. Each retry constructs fresh process
+objects and checks creation time, executable, UID and parent against the original
+identity before and after the actual environment read. Only a fresh
+`NoSuchProcess` inspection may use the existing vanished-process path; zombies,
+changed identity, unavailable identity proof and persistent live permission denial
+remain failures. Actual HOME/preferences are never inferred from a parent.
+Failure diagnostics retain bounded identity hashes, stage and error type, not
+environment values, argv or raw exception text. The inert
+`organization-environment-policy.test.cjs` controls exercise these distinctions;
+they do not establish the cause of an earlier failed native observation.
+
 One existing native-runtime exception is explicit: MySQL uses a short socket
 directory `/tmp/rieke-mysql-<uid>-<token>` on macOS. The observer verifies token
 derivation from this exact project path and descriptor instance UUID, current UID,
