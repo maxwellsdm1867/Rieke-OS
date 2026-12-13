@@ -65,6 +65,7 @@ docs/legacy/old_epochtree/
 
 # Local React workspace build/dependencies
 /workspace-app/node_modules/
+/tools/epoch-types/node_modules/
 /workspace-app/dist/
 
 # Clone-local Disco dependencies/config (never scientific project data)

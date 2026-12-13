@@ -40,7 +40,12 @@ INPUTS = (
     '.github/workflows/workspace-ci.yml', '.github/workflows/integration.yml',
     '.github/workflows/everyday-million.yml', 'python/workspace-runtime.lock',
     'desktop/requirements.lock', 'desktop/scientific-wheels.lock',
-    'workspace-app/package-lock.json', 'desktop/package-lock.json',
+    'workspace-app/package-lock.json', 'workspace-app/package.json', 'workspace-app/runTests.mjs',
+    'tools/epoch-types/package.json', 'tools/epoch-types/package-lock.json',
+    '.github/workflows/verify.yml', '.github/workflows/desktop-candidate.yml',
+    '.github/workflows/workspace-release-candidate.yml',
+    'workspace-app/type-fixtures/epoch-source.json', 'workspace-app/src/epoch-browser/epochBrowserTypes.test.js',
+    'desktop/package-lock.json',
     'desktop/application-profile.json', 'rieke-release.json',
 )
 COMPARATORS = {'core': 'tools/benchmark.py', 'everyday': 'tools/benchmark_everyday.py',
@@ -144,6 +149,9 @@ def doctor(root):
     env = runtime()
     missing = [name for name in ('node', 'npm') if not env[name]['version']]
     missing += [name for name in ('workspace-app/node_modules',) if not (root / name).is_dir()]
+    compiler = 'tools/epoch-types/node_modules/typescript/lib/typescript.js'
+    if not (root / compiler).is_file() or (root / compiler).resolve() != root / compiler:
+        missing.append(compiler)
     missing += [name for name, version in env['packages'].items() if version is None]
     parser = root / '.rieke-runtime/retinanalysis/src/retinanalysis'
     selected_parser = Path(os.environ.get('RETINANALYSIS_DIR') or root / '.rieke-runtime/retinanalysis')

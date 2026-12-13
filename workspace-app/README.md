@@ -294,6 +294,8 @@ membership. Export Control previews eligible/held counts and blocks empty output
 Source context retains raw group/solution values and exposes full ancestry.
 Browser metadata preserves integers beyond JavaScript's exact numeric range as
 strings, so acquisition ticks are never silently rounded in the inspector.
+From this directory, prepare the source-only compiler with
+`npm ci --prefix ../tools/epoch-types --ignore-scripts`.
 With `RIEKE_TEST_DOM_MODULE` unset, run `npm test` here for recursive frontend
 `.test.js` discovery with the React preload. To run only the two curation-target
 scope regressions from this directory:

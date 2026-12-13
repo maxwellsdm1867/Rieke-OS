@@ -81,3 +81,17 @@ test('stale receipt is recoverable but missing receipt is an integrity failure',
  assert.throws(()=>epochPageRevision(source,{query_revision:'after'}),error=>error.code==='epoch_list_stale');
  assert.throws(()=>epochPageRevision(source,{}),error=>!error.code);
 });
+
+test('protocol URL encoding preserves exact baseline numbers, duplicate filters and frozen windows',()=>{
+ const live={kind:'protocol',protocolId:'p'};
+ const readContext={root:'/protocols/p/workbench/candidates/c',candidate_scope_revision:'r&=',selection_token:'t?'};
+ const details={includeCells:true,cellsLimit:40,cellsAfter:30,offset:60,cellUuid:'c&='};
+ for(const [source,options,path] of [
+  [live,{},'/protocols/p/epochs?limit=60&offset=0'],
+  [{...live,pageSize:0,query:'tag=x&tag=y&value=%26%3D'},details,
+   '/protocols/p/epochs?tag=x&tag=y&value=%26%3D&cell_uuid=c%26%3D&limit=0&include_cells=true&cells_limit=40&cells_after=30&offset=60'],
+  [{...live,pageSize:5,readContext},{...details,anchorUuid:'e /'},
+   '/protocols/p/workbench/candidates/c/epochs?cell_uuid=c%26%3D&limit=5&include_cells=true&anchor_uuid=e+%2F&candidate_scope_revision=r%26%3D&selection_token=t%3F'],
+  [live,{...details,cellsAfter:0},'/protocols/p/epochs?cell_uuid=c%26%3D&limit=60&include_cells=true&cells_limit=40&offset=60'],
+ ])assert.deepEqual(epochPageRequest(source,options),{path,options:{}});
+});

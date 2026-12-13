@@ -326,6 +326,7 @@ this does not transfer old tags or revision history.
 ```sh
 .rieke-runtime/venv/bin/python rieke.py doctor
 PYTHONPATH=python .rieke-runtime/venv/bin/python -m unittest discover -s python/tests
+PATH="$PWD/.rieke-runtime/native/bin:$PATH" npm ci --prefix tools/epoch-types --ignore-scripts
 PATH="$PWD/.rieke-runtime/native/bin:$PATH" npm --prefix workspace-app test
 PATH="$PWD/.rieke-runtime/native/bin:$PATH" npm --prefix workspace-app run build
 ```

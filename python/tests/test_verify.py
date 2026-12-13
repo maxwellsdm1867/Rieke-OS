@@ -83,6 +83,83 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return json.loads(result.stdout)
 
+    def test_epoch_source_check_is_selected_by_each_compiler_and_owner_input(self):
+        driver = 'workspace-app/src/epoch-browser/epochBrowserTypes.test.js'
+        policy = ('tools/epoch-types/package.json', 'tools/epoch-types/package-lock.json',
+                  'workspace-app/type-fixtures/epoch-source.json', 'workspace-app/package.json',
+                  'workspace-app/package-lock.json', 'workspace-app/runTests.mjs', driver)
+        self.assertTrue(set(policy).issubset(verify.INPUTS))
+        catalog = json.loads((ROOT / 'docs/architecture/adopted-port-checks.json').read_text())
+        base = self.head
+        for name in (*policy, 'workspace-app/type-fixtures/valid.ts',
+                     'workspace-app/type-fixtures/missing-scope.ts',
+                     'workspace-app/src/annotations/annotationReceipts.js',
+                     'workspace-app/src/epoch-browser/epochBrowserSource.js',
+                     'workspace-app/src/epoch-browser/frozenReadContext.js',
+                     'workspace-app/src/epoch-browser/curationReceipts.js'):
+            with self.subTest(name=name):
+                self.write(name, 'changed fixture input\n')
+                head = self.commit()
+                selected = verify.architecture.affected_plan(self.root, catalog, base, head, False)
+                self.assertEqual(selected['changed_paths'], [name])
+                self.assertIn(driver, selected['tests']['javascript'])
+                self.assertFalse(selected['documentation_only'])
+                plan = {'base': base, 'architecture': selected, 'profile': 'pr',
+                        'integration': {'pages': False}}
+                checks = verify.command_steps(self.root, plan)
+                self.assertIn(('frontend-tests', ['npm', 'test'], self.root / 'workspace-app', 'node'), checks)
+                base = head
+
+    def test_frontend_consumers_prepare_the_isolated_epoch_compiler(self):
+        import yaml
+        compiler = 'npm ci --prefix tools/epoch-types --ignore-scripts'
+        for workflow, job in [('workspace-ci', 'frontend'), ('verify', 'macos'),
+                              ('desktop-candidate', 'build'), ('workspace-release-candidate', 'candidate')]:
+            path = f'.github/workflows/{workflow}.yml'
+            self.assertIn(path, verify.INPUTS)
+            steps = yaml.load((ROOT / path).read_text(), Loader=yaml.BaseLoader)['jobs'][job]['steps']
+            setup, = [step for step in steps if compiler in step.get('run', '')]
+            self.assertNotIn('if', setup)
+            consumers = [step for step in steps if 'npm --prefix workspace-app test' in step.get('run', '')
+                         or step.get('working-directory') == 'workspace-app' and 'npm test' in step.get('run', '')
+                         or 'architecture_guard.py test' in step.get('run', '') and '--language javascript' in step['run']]
+            self.assertEqual(len(consumers), 2 if workflow == 'workspace-ci' else 1)
+            for step in consumers:
+                self.assertLess(steps.index(setup), steps.index(step))
+            if workflow in ('desktop-candidate', 'workspace-release-candidate'):
+                self.assertNotIn('if', consumers[0])
+                self.assertNotIn('working-directory', setup)
+                self.check_tagged_compiler_setup(workflow, setup['run'])
+            elif workflow == 'verify':
+                self.assertEqual(setup['working-directory'], consumers[0]['working-directory'])
+                self.assertTrue(setup['run'].endswith(compiler))
+            else:
+                self.assertNotIn('working-directory', setup)
+                self.assertEqual(setup['run'], compiler)
+        for package in ('workspace-app', 'desktop'):
+            lock = json.loads((ROOT / package / 'package-lock.json').read_text())['packages']
+            self.assertNotIn('typescript', lock[''].get('devDependencies', {}))
+
+    def check_tagged_compiler_setup(self, workflow, script):
+        # Execute the actual workflow shell on all eight marker combinations.
+        # The empty case models old tags. Only complete modern tags may run npm.
+        markers = ('workspace-app/src/epoch-browser/epochBrowserTypes.test.js',
+                   'tools/epoch-types/package.json', 'tools/epoch-types/package-lock.json')
+        for mask in range(8):
+            with self.subTest(workflow=workflow, mask=mask):
+                checkout = self.temp / f'{workflow} tag {mask}'
+                checkout.mkdir()
+                for index, marker in enumerate(markers):
+                    if mask & (1 << index):
+                        path = checkout / marker
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.touch()
+                result = subprocess.run(['bash', '-ec', 'npm() { echo "npm $*"; }\n' + script],
+                                        cwd=checkout, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, mask in (0, 7), result.stderr)
+                self.assertEqual(result.stdout.strip(),
+                                 'npm ci --prefix tools/epoch-types --ignore-scripts' if mask == 7 else '')
+
     def test_documentation_plan_keeps_all_three_existing_selectors_visible(self):
         value = self.cli('plan', '--base', self.base)
         self.assertEqual(value['source']['head'], self.head)
@@ -907,6 +984,7 @@ class VerificationTests(unittest.TestCase):
         value = self.cli('doctor', code=2)
         self.assertEqual(value['qualification'], 'none')
         self.assertIn('workspace-app/node_modules', value['missing_prerequisites'])
+        self.assertIn('tools/epoch-types/node_modules/typescript/lib/typescript.js', value['missing_prerequisites'])
         self.assertEqual(self.git('status', '--porcelain'), before)
 
 
