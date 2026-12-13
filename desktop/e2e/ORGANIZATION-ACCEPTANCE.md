@@ -404,6 +404,28 @@ temporary-directory prefix. It reads only owned service/runtime descriptors, not
 native-credentials.json. Socket files must disappear on normal shutdown; the
 empty private socket directory may remain as production normally leaves it.
 
+For the hash-pinned bb69c7ec package and managed gates 2, 3 and 5 only,
+successful live native socket verification also seals a same-sweep inventory
+of bundled mysqld, its project Python, the root Python service and anchored
+Electron. Verify both active service registries, the single bound deferred
+project, exact isolated paths, loopback listeners, runtime identity, PID,
+birth and PPID chain, and actual HOME and effective preferences. The project
+and MySQL registry kernel birth values must agree with their inventory
+timestamps. Both MySQL socket spellings and prior endpoints remain mandatory
+cleanup evidence. No service file is reread for this rule during Quit.
+
+Only after entering ordinary Quit observation, if that exact previously
+verified mysqld PID, birth and PPID are rediscovered with no executable
+reported, the probe may make one immediate fresh PID lookup. NoSuchProcess
+alone proves absence. Require matching live isolated ancestry before and
+after, including the project kernel birth, exact supervised Python commands
+and matching service session. A zombie, live or reused PID, identity drift,
+denial, missing parent, contradictory inventory or repeated event fails.
+The separate mysql_absences receipt retains only bounded observation-session
+and PID/birth facts. It grants no executable claim or new process admission.
+The original process record and all ordinary exit and cleanup proofs remain
+required. Even PID reuse at final exit is refused for this sealed identity.
+
 Receipt is private: it includes synthetic project paths, process metadata and
 screenshots. OS display name is not intentionally included in the structured
 author receipt, but UI screenshots may display it. Share only sanitized summaries.

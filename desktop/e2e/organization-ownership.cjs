@@ -47,6 +47,9 @@ bundle = os.path.realpath(bundle)
 policy = json.loads(policy_json)
 observation = json.loads(observation_json)
 database = observation.pop('database_identity', None)
+mysql = observation.pop('mysql_quit', None)
+if mysql is not None:
+    assert database and observation['phase'] == 'quitting' and root_pid > 0
 if database is not None:
     assert set(database) == {'source_commit', 'desktop_sha256', 'mysql_sha256'}
     assert database['source_commit'] == 'bb69c7ecc26a7db78d6192bedef2009fa41c051d'
@@ -682,6 +685,101 @@ def database_identity_snapshot(item, owned):
         raise RuntimeError('Database identity helper ownership unconfirmed: ' + json.dumps(
             detail, separators=(',', ':'), sort_keys=True, allow_nan=False)) from None
 
+# This permit describes a previous complete work-phase observation. It can
+# never admit a process or infer the missing executable in the current sweep.
+mysql_absences = []
+def mysql_snapshot(item):
+    try:
+        assert database and observation['phase'] == 'quitting' and root_pid > 0
+        assert set(mysql) == {'session','source_commit','service_session_sha256','root','service','project','child'}
+        assert mysql['session'] == observation['session'] and mysql['source_commit'] == database['source_commit']
+        assert re.fullmatch('[0-9a-f]{64}', mysql['service_session_sha256'])
+        root, service, project, child = [mysql[key] for key in ('root','service','project','child')]
+        chain = [root, service, project, child]
+        for index, facts in enumerate(chain):
+            assert set(facts) == ({'pid','ppid','created','port'} if index else {'pid','ppid','created'})
+            for key in ('pid','ppid'):
+                assert type(facts[key]) is int and 0 < facts[key] < 2**31
+            assert type(facts['created']) in (int,float) and 0 < facts['created'] < 253402300800
+            if index:
+                assert facts['ppid'] == chain[index-1]['pid'] and facts['created'] >= chain[index-1]['created']
+                assert type(facts['port']) is int and 1024 <= facts['port'] <= 65535
+        assert len({role['pid'] for role in chain}) == 4 and len({role['port'] for role in chain[1:]}) == 3
+        assert root['pid'] == root_pid and root['created'] == root_created
+        assert type(item['pid']) is int and type(item['ppid']) is int and type(item['create_time']) in (int,float)
+        assert (item['pid'], item['ppid'], item['create_time']) == (child['pid'], child['ppid'], child['created'])
+        assert not mysql_absences
+        if item['exe'] is not None and item['exe'] != '':
+            assert item['exe'] == os.path.join(bundle, 'Contents/Resources/runtime/mysql/bin/mysqld')
+            return False
+        return True
+    except Exception:
+        raise RuntimeError('MySQL Quit discovery or prior proof changed') from None
+
+def mysql_disappearance(item, owned):
+    stage = 'conflicting-inventory'
+    try:
+        assert mysql_snapshot(item) and item['pid'] not in owned
+        root, service, project = [mysql[key] for key in ('root','service','project')]
+        resources = os.path.join(bundle, 'Contents/Resources')
+        runtime = os.path.join(resources, 'runtime')
+        python = os.path.join(runtime, 'python/bin/python3.11')
+        entry = os.path.join(runtime, 'application/python/workspace_desktop.py')
+        manifest = os.path.join(runtime, 'runtime-manifest.json')
+        backend = os.path.join(home, 'state/backend')
+        directory = os.path.join(home, 'projects/synthetic-project')
+        def anchor(facts, executable, step):
+            nonlocal stage
+            stage = step + '-discovery'
+            _, observed, exe, role = owned[facts['pid']]
+            assert role is None and exe == executable and observed['exe'] == exe
+            assert (observed['pid'], observed['ppid'], observed['create_time']) == (facts['pid'], facts['ppid'], facts['created'])
+            stage = step + '-identity'
+            current = psutil.Process(facts['pid'])
+            assert current.pid == facts['pid'] and current.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+            stable(current, observed, exe)
+            if facts is project:
+                stage = step + '-kernel-birth'
+                assert current._proc.create_time(monotonic=True) == facts['created']
+            stage = step + '-isolation'
+            env = current.environ()
+            assert env.get('HOME') == home and env.get('RIEKE_PREFERENCES_DIR', os.path.join(home,'.rieke-os')) == preferences
+            stage = step + '-command'
+            args = current.cmdline() if executable == python else None
+            stable(current, observed, exe)
+            return args
+        def lineage(when):
+            anchor(root, os.path.join(bundle, 'Contents/MacOS/Disco'), when + '-electron')
+            service_args = anchor(service, python, when + '-service')
+            session = service_args[-1]
+            assert hashlib.sha256(session.encode()).hexdigest() == mysql['service_session_sha256']
+            assert service_args == [python, '-B', entry, '--host', '127.0.0.1', '--port', str(service['port']),
+                '--resources', resources, '--user-state', backend, '--manifest', manifest, '--session-id', session]
+            args = anchor(project, python, when + '-project')
+            fd = args[-1]
+            assert re.fullmatch(r'[1-9][0-9]{0,5}', fd) and 3 <= int(fd) <= 65535
+            assert args == [python, entry, '--resources', resources, '--manifest', manifest, '--user-state', backend,
+                '--session-id', session, '--port', str(project['port']), '--project-dir', directory, '--ready-fd', fd]
+            return fd
+        fd = lineage('before')
+        stage = 'child-lookup'
+        try:
+            psutil.Process(item['pid'])
+        except psutil.ZombieProcess:
+            stage = 'child-zombie'
+            raise
+        except psutil.NoSuchProcess as error:
+            assert type(error) is psutil.NoSuchProcess
+        else:
+            stage = 'child-live-or-reused'
+            raise RuntimeError()
+        assert lineage('after') == fd
+        mysql_absences.append(dict(session=observation['session'], pid=item['pid'], ppid=item['ppid'],
+            created=item['create_time'], parent_created=project['created'], verified_missing=True))
+    except Exception:
+        # Never let an ancestor failure reach the outer process-iteration catch.
+        raise RuntimeError('MySQL Quit disappearance unconfirmed: ' + stage) from None
+
 def descendant_refusal(item, executable, parent_row):
     # Diagnostic only. Format the discovery snapshot without inspecting the
     # process again. A missing exe must never produce a digest of the cwd.
@@ -711,15 +809,22 @@ if root_pid:
     except psutil.NoSuchProcess:
         pass
 rows = []
+missing_mysql = None
 for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
     try:
         item = process.info
+        if mysql and item['pid'] == mysql['child']['pid'] and mysql_snapshot(item):
+            assert missing_mysql is None
+            missing_mysql = item.copy()
+            continue
         exe = os.path.realpath(item['exe'] or '')
         if item['pid'] != os.getpid() and exe.startswith(bundle + os.sep):
             rows.append((process, item, exe, None))
     except psutil.NoSuchProcess:
         pass
 owned = {item['pid']: (process, item, exe, operation) for process, item, exe, operation in rows}
+if missing_mysql is not None:
+    mysql_disappearance(missing_mysql, owned)
 # Discover children without exporting unrelated process metadata.
 database_rows = []
 changed = True
@@ -728,6 +833,9 @@ while changed:
     for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
         try:
             item = process.info
+            if mysql and item['pid'] == mysql['child']['pid'] and mysql_snapshot(item):
+                mysql_disappearance(item, owned)
+                continue
             if item['pid'] != os.getpid() and item['ppid'] in owned and item['pid'] not in owned:
                 exe = os.path.realpath(item['exe'] or '')
                 operation = None
@@ -785,7 +893,10 @@ for process, item, exe, operation in rows:
                 pass
             else:
                 raise RuntimeError('Maintenance identity unavailable but fresh child remains live') from None
-print(json.dumps(dict(rows=result + database_rows, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)))
+output = dict(rows=result + database_rows, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)
+if mysql_absences:
+    output['mysql_absences'] = mysql_absences
+print(json.dumps(output))
 `;
 
 const DEBUG_LISTENERS = String.raw`
@@ -813,9 +924,13 @@ alive = []
 for row in records:
     try:
         p = psutil.Process(row['pid'])
+        if row.get('mysql_quit'):
+            raise RuntimeError('Recorded MySQL PID remains or was reused')
         if p.create_time() == row['created']:
             alive.append({'pid': row['pid'], 'created': row['created']})
     except psutil.NoSuchProcess as error:
+        if row.get('mysql_quit') and isinstance(error, psutil.ZombieProcess):
+            raise RuntimeError('Recorded MySQL PID exit unconfirmed') from None
         if row.get('database_identity') and isinstance(error, psutil.ZombieProcess):
             raise RuntimeError('Database identity helper exit unconfirmed') from None
 print(json.dumps(alive))
@@ -887,7 +1002,7 @@ class OwnedProcesses {
     }
     this.records = new Map(); this.ports = new Set(); this.listeners=new Map(); this.sockets = new Set();
     this.verifiedExternalSockets = new Set();
-    this.singletonProofs = new Map();this.singletonRefreshes=[];this.maintenanceAbsences=[];
+    this.singletonProofs = new Map();this.singletonRefreshes=[];this.maintenanceAbsences=[];this.mysqlAbsences=[];
     this.observationSession=randomUUID();this.observationPhase='work';
     this.rootPid = 0; this.rootCreated=0; this.errors = []; this.timer = null; this.pending = null;
   }
@@ -902,13 +1017,32 @@ class OwnedProcesses {
     const observation={phase:this.observationPhase,session:this.observationSession,
       singletons:[...this.singletonProofs.values()].filter(row=>row.pid===this.rootPid&&row.created===this.rootCreated)};
     if(this.databaseIdentity)observation.database_identity=this.databaseIdentity;
+    if(this.rootPid&&this.mysqlInventory&&observation.phase==='quitting')observation.mysql_quit=this.mysqlPermit();
     const {stdout} = await run(this.python, ['-I', '-B', '-c', PROBE, this.bundle, this.home,
       this.preferences, String(this.rootPid),String(this.rootCreated),JSON.stringify(this.maintenance),this.userData||'',
       JSON.stringify(observation)], {env:this.env, timeout:10000, maxBuffer:4*1024*1024});
     const result = JSON.parse(stdout);
+    let disappearance=null;
+    if(Object.hasOwn(result,'mysql_absences')){
+      const proof=observation.mysql_quit;
+      assert.ok(proof&&this.mysqlAbsences.length===0&&this.mysqlPermit()===proof);
+      const {pid,ppid,created}=proof.child;
+      assert.deepEqual(result.mysql_absences,[{session:observation.session,pid,ppid,created,
+        parent_created:proof.project.created,verified_missing:true}]);
+      assert.ok(!result.rows.some(row=>row.pid===pid)&&!result.maintenance_absences.some(row=>row.pid===pid));
+      for(const prior of [proof.root,proof.service,proof.project]){
+        const matches=result.rows.filter(row=>row.pid===prior.pid);
+        assert.equal(matches.length,1);
+        const current=matches[0],old=this.records.get(prior.pid+':'+prior.created);
+        assert.ok(current.created===prior.created&&current.ppid===prior.ppid&&current.executable===old.executable);
+      }
+      disappearance=result.mysql_absences[0];
+      delete result.mysql_absences;
+    }
     assert.deepEqual(Object.keys(result).sort(),['maintenance_absences','rows','singleton_refreshes']);
     assert.ok(Array.isArray(result.maintenance_absences)&&result.maintenance_absences.length<=16,'Bounded maintenance absence records required');
     const rows=result.rows;assert.ok(Array.isArray(rows)&&Array.isArray(result.singleton_refreshes));
+    if(this.mysqlAbsences.length)assert.ok(!rows.some(row=>row.pid===this.mysqlAbsences[0].pid),'MySQL PID reappeared');
     const helperExecutables={'front-door-generation-protocol':'/usr/libexec/PlistBuddy',
       'read-dock-references':'/usr/bin/defaults','read-generation-processes':'/bin/ps'};
     const missing=new Set();
@@ -985,6 +1119,8 @@ class OwnedProcesses {
       this.retainEndpoints(row);
     }
     this.maintenanceAbsences.push(...result.maintenance_absences);
+    if(disappearance)this.mysqlAbsences.push(disappearance);
+    if(this.databaseIdentity&&observation.phase==='work')this.lastInventory=rows;
     return rows;
   }
   retainEndpoints(row) {
@@ -1018,9 +1154,88 @@ class OwnedProcesses {
     const stat=await fs.lstat(directory);
     assert.ok(stat.isDirectory()&&!stat.isSymbolicLink()&&stat.uid===process.getuid()&&(stat.mode&0o777)===0o700);
     assert.ok([...this.records.values()].some(row=>row.pid===runtime.pid&&row.created===runtime.process_created&&row.executable===runtime.executable));
-    for(const filename of [runtime.socket,path.join(await fs.realpath(directory),'mysql.sock')]) {
+    const sockets=[runtime.socket,path.join(await fs.realpath(directory),'mysql.sock')];
+    if(this.databaseIdentity){
+      try{await this.sealMysqlInventory(project,projectUuid,runtime,sockets);}
+      catch{throw Error('Prior MySQL process inventory unconfirmed');}
+    }
+    for(const filename of sockets) {
       this.verifiedExternalSockets.add(filename);this.sockets.add(filename);
     }
+  }
+  async sealMysqlInventory(project,projectUuid,runtime,sockets) {
+    assert.equal(this.observationPhase,'work');
+    assert.equal(project,path.join(this.home,'projects/synthetic-project'));
+    assert.equal(await fs.realpath(project),project);
+    assert.equal(this.userData,path.join(this.home,'state'));
+    assert.equal(this.preferences,path.join(this.home,'.rieke-os'));
+    const read=async file=>{
+      const stat=await fs.lstat(file);
+      assert.ok(stat.isFile()&&stat.uid===process.getuid()&&stat.size<=65536);
+      assert.equal(await fs.realpath(file),file);
+      return JSON.parse(await fs.readFile(file,'utf8'));
+    };
+    const rows=this.lastInventory;
+    const registry=await read(path.join(this.userData,'desktop-service.json'));
+    const backend=await read(path.join(this.userData,'backend/desktop-services.json'));
+    const resources=path.join(this.bundle,'Contents/Resources/runtime');
+    const python=path.join(resources,'python/bin/python3.11'),mysqld=path.join(resources,'mysql/bin/mysqld');
+    assert.equal(runtime.executable,mysqld);assert.equal(runtime.version,1);assert.equal(runtime.bootstrap,false);
+    assert.equal(sockets[1],'/private'+sockets[0]);
+    assert.ok(Number.isInteger(runtime.port)&&Number.isInteger(registry.port)&&Number.isInteger(backend.services[0].port));
+    assert.equal(await fs.realpath(mysqld),mysqld);
+    assert.match(registry.session_id,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const identity=(pid,exe,port)=>{
+      assert.ok(Number.isInteger(pid)&&pid>0&&pid<2**31);
+      const matches=rows.filter(r=>r.pid===pid);
+      assert.equal(matches.length,1);
+      const row=matches[0];
+      assert.ok(Number.isInteger(row.ppid)&&row.ppid>0&&row.ppid<2**31&&Number.isFinite(row.created)&&row.created>0);
+      assert.ok(row.executable===exe&&!row.maintenance_operation&&!row.database_identity);
+      assert.ok(row.isolation.HOME===this.home&&(row.isolation.RIEKE_PREFERENCES_DIR??path.join(this.home,'.rieke-os'))===this.preferences);
+      if(port!==undefined){
+        assert.ok(Number.isInteger(port)&&port>=1024&&port<=65535);
+        assert.deepEqual(row.ports,[port]);assert.deepEqual(row.listeners,[{host:'127.0.0.1',port}]);
+      }
+      return {pid,ppid:row.ppid,created:row.created,...(port!==undefined?{port}:{})};
+    };
+    const child=identity(runtime.pid,mysqld,runtime.port);
+    assert.equal(child.created,runtime.process_created);
+    const observed=rows.find(r=>r.pid===child.pid).sockets;
+    assert.ok(observed.length&&observed.every(socket=>sockets.includes(socket)));
+    const root=identity(this.rootPid,path.join(this.bundle,'Contents/MacOS/Disco'));
+    assert.equal(root.created,this.rootCreated);
+    const service=identity(registry.pid,python,registry.port);
+    const parent=identity(child.ppid,python,backend.services[0].port);
+    assert.ok(service.ppid===root.pid&&parent.ppid===service.pid);
+    assert.equal(new Set([service.port,parent.port,child.port]).size,3);
+    assert.ok(root.created<=service.created&&service.created<=parent.created&&parent.created<=child.created);
+    const common={executable:python,session_id:registry.session_id,application_version:'0.2.17',source_commit:DATABASE_SOURCE.source_commit};
+    const services=[{...common,pid:parent.pid,port:parent.port,project_uuid:projectUuid,project_path:project,
+      created_at:parent.created,workspace_formats:[1],database_compatibility:1,bound:true,data_deferred:true}];
+    // Compare without serializing unrelated service contents into failures.
+    const same=require('node:util').isDeepStrictEqual;
+    assert.ok(same(registry,{...common,pid:service.pid,port:service.port,entry:path.join(resources,'application/python/workspace_desktop.py'),services}));
+    assert.ok(same(backend,{version:1,services,database_operations:[]}));
+    const proof={session:this.observationSession,source_commit:DATABASE_SOURCE.source_commit,root,service,project:parent,child,
+      service_session_sha256:createHash('sha256').update(registry.session_id).digest('hex')};
+    if(this.mysqlInventory)assert.deepEqual(this.mysqlInventory.proof,proof);
+    this.mysqlInventory={proof,sockets};
+  }
+  mysqlPermit(){
+    const {proof,sockets}=this.mysqlInventory;
+    assert.ok(this.databaseIdentity===DATABASE_SOURCE&&this.observationPhase==='quitting'&&proof.session===this.observationSession);
+    assert.ok(this.rootPid===proof.root.pid&&this.rootCreated===proof.root.created);
+    assert.ok(sockets.every(socket=>this.verifiedExternalSockets.has(socket)&&this.sockets.has(socket)));
+    const python=path.join(this.bundle,'Contents/Resources/runtime/python/bin/python3.11');
+    for(const [facts,exe] of [[proof.root,path.join(this.bundle,'Contents/MacOS/Disco')],[proof.service,python],
+      [proof.project,python],[proof.child,path.join(this.bundle,'Contents/Resources/runtime/mysql/bin/mysqld')]]){
+      const row=this.records.get(facts.pid+':'+facts.created);
+      assert.ok(row&&row.executable===exe&&row.pid===facts.pid&&row.created===facts.created&&row.ppid===facts.ppid&&row.isolation.HOME===this.home&&
+        (row.isolation.RIEKE_PREFERENCES_DIR??path.join(this.home,'.rieke-os'))===this.preferences);
+      if(facts.port)assert.ok(this.ports.has(facts.port)&&[...this.listeners.values()].some(l=>l.port===facts.port&&l.host==='127.0.0.1'));
+    }
+    return proof;
   }
   async start(pid,{timeout}={}) {
     assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=45000,'Bounded process anchor timeout required');
@@ -1047,7 +1262,8 @@ class OwnedProcesses {
     assert.deepEqual(this.errors, [], 'Process observation incomplete');
     // Pass PID/creation identities and only the stricter exit flag by stdin.
     const input = JSON.stringify([...this.records.values()].map(({pid,created,database_identity}) =>
-      ({pid,created,...(database_identity?{database_identity:true}:{})})));
+      ({pid,created,...(database_identity?{database_identity:true}:{}),
+        ...(this.mysqlInventory?.proof.child.pid===pid?{mysql_quit:true}:{})})));
     const {stdout}=await run(this.python,['-I','-B','-c',EXIT_PROBE],{env:this.env,input});
     const alive=JSON.parse(stdout);
     assert.deepEqual(alive, [], 'Recorded owned processes survived normal Quit');
@@ -1070,7 +1286,8 @@ class OwnedProcesses {
       await assert.rejects(fs.lstat(socket), {code:'ENOENT'});
     }
     return {recorded_processes:this.records.size, ports:[...this.ports], listeners:[...this.listeners.values()], sockets_removed:this.sockets.size,
-      pid_creation_time_verified:true, actual_child_preferences_verified:true,singleton_refreshes:[...this.singletonRefreshes],maintenance_absences:[...this.maintenanceAbsences]};
+      pid_creation_time_verified:true, actual_child_preferences_verified:true,singleton_refreshes:[...this.singletonRefreshes],maintenance_absences:[...this.maintenanceAbsences],
+      ...(this.mysqlAbsences.length?{mysql_absences:[...this.mysqlAbsences]}:{})};
   }
   snapshot() {return [...this.records.values()];}
 }
