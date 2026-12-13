@@ -39,6 +39,13 @@ assert p.ppid() == int(parent) and p.uids().real == os.getuid()
 assert os.path.realpath(p.exe()) == os.path.realpath(executable)
 print(json.dumps({'pid':p.pid,'created':p.create_time()}))
 `;
+const TRACE_SOURCE = Object.freeze({
+  generation:'a49178106ce78abe6038012ed42971a5e4fb0c7ef2ae2eec7d2e96f10a652349',
+  python_sha256:'632fc848edf9f60bf6a44d2a2475990539e52e00eedac260f9db604dab56a63d',
+  source_sha256:'db7ded2f08dd83c714b8a18b81b8e14eb2ca5f5df78a396c674d20a51aa9d253',
+  script_sha256:'d204c70b76a9bb4be8617ce03318d9239d557ecbd64563c4a6dcd3c68677af5b',
+  library_sha256:'2e6c9573cefbcb357ae13f4b8e92a203f4b1179dd68ed6515f4c8b38e15aef76',
+});
 const PROBE = String.raw`
 import errno, hashlib, json, os, re, stat, sys, time, psutil
 bundle, home, preferences, root_pid, root_created, policy_json, user_data, observation_json = sys.argv[1:]
@@ -48,6 +55,11 @@ policy = json.loads(policy_json)
 observation = json.loads(observation_json)
 database = observation.pop('database_identity', None)
 mysql = observation.pop('mysql_quit', None)
+trace_source = ${JSON.stringify(TRACE_SOURCE)}
+trace_enabled = observation.pop('trace_enabled', False)
+assert type(trace_enabled) is bool
+if trace_enabled:
+    assert database and policy and root_pid > 0 and observation['phase'] == 'work'
 if mysql is not None:
     assert database and observation['phase'] == 'quitting' and root_pid > 0
 if database is not None:
@@ -73,7 +85,7 @@ def stable(process, item, executable):
     assert process.uids().real == os.getuid(), 'Process user changed'
     assert os.path.realpath(process.exe()) == executable, 'Process executable changed'
 
-def observed_environment(process, item, executable, deadline=None, verify=stable, failure=None):
+def observed_environment(process, item, executable, deadline=None, verify=stable, failure=None, first_only_empty=False):
     # Darwin can report KERN_PROCARGS2 EINVAL as AccessDenied as a process
     # exits. An error is never proof of exit or of inherited isolation.
     attempts = 0
@@ -127,6 +139,8 @@ def observed_environment(process, item, executable, deadline=None, verify=stable
             fresh('identity-after-environment')
             if time.monotonic() >= deadline:
                 fail('environment-deadline', denied)
+            if first_only_empty and type(environment) is dict and not environment:
+                fail('environment-after-denial', denied)
             return environment
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -135,6 +149,9 @@ def observed_environment(process, item, executable, deadline=None, verify=stable
 
 def isolated(process, item, executable, deadline=None, verify=stable, failure=None):
     env = observed_environment(process, item, executable, deadline, verify, failure)
+    return checked_isolation(env, failure)
+
+def checked_isolation(env, failure=None):
     if failure is not None and env is None:
         failure('environment-unavailable')
     result = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
@@ -856,6 +873,165 @@ def python_verifier(discovery, identity):
         assert current._proc.exe() == executable == python_path
     return verify
 
+# Only this exact managed generation can observe the no-sample ABI child.
+# Its private launch and the live supervisor precede renderer registry binding.
+trace_pids = set()
+
+def trace_startup(current, item, verify):
+    stage = 'layout'
+    try:
+        assert trace_enabled and policy and database and observation['phase'] == 'work'
+        assert bundle == os.path.join(home, 'Library/Application Support/Rieke OS/application-versions',
+            'unsigned-testing/darwin-arm64/generations', trace_source['generation'], 'Disco.app')
+        assert user_data == os.path.join(home, 'state') and preferences == os.path.join(home, '.rieke-os')
+        backend = os.path.join(user_data, 'backend')
+        resources = os.path.join(bundle, 'Contents/Resources')
+        runtime = os.path.join(resources, 'runtime')
+        entry = os.path.join(runtime, 'application/python/workspace_desktop.py')
+        library = os.path.join(runtime, 'native/libdisco_trace_inflate.dylib')
+        manifest = os.path.join(runtime, 'runtime-manifest.json')
+        project = os.path.join(home, 'projects/synthetic-project')
+        stage = 'child-environment'
+        raw = psutil._psplatform.cext.proc_environ(item['pid'])
+        assert type(raw) is str and raw == ''
+        stage = 'child-argv'
+        argv = current.cmdline()
+        assert len(argv) == 7 and argv[:5] == [python_path, '-I', '-S', '-B', '-c'] and argv[6] == library
+        assert hashlib.sha256(argv[5].encode()).hexdigest() == trace_source['script_sha256']
+        stage = 'child-cwd'
+        assert current.cwd() == runtime
+        stage = 'child-endpoints'
+        assert current.net_connections(kind='all') == []
+        stage = 'child-descendants'
+        assert current.children() == []
+        stage = 'child-final'
+        final = psutil.Process(item['pid'])
+        assert final is not current
+        verify(final, item, python_path)
+        assert item['pid'] not in trace_pids and len(trace_pids) < 2
+        trace_pids.add(item['pid'])
+
+        # Verify each ancestor directly even if discovery has not reached
+        # it yet. The consumer separately requires a matching inventory row.
+        stage = 'lineage'
+        chain = {}
+        def ancestor(pid):
+            assert type(pid) is int and 0 < pid < 2**31 and pid not in chain and pid != item['pid']
+            proc = psutil.Process(pid)
+            exe = os.path.join(bundle, 'Contents/MacOS/Disco') if pid == root_pid else python_path
+            facts = (proc._ident, proc.create_time(), proc.ppid())
+            assert proc.pid == pid and facts[0][0] == pid and type(facts[0]) is tuple and len(facts[0]) == 2
+            assert all(type(n) in (int, float) and 0 < n < 253402300800 for n in (facts[0][1],facts[1]))
+            assert type(facts[2]) is int and 0 < facts[2] < 2**31
+            assert proc.uids().real == os.getuid() and proc.status() in ('running','sleeping','idle','stopped')
+            assert proc._proc.exe() == exe
+            env = proc.environ()
+            assert type(env) is dict and env.get('HOME') == home
+            assert env.get('RIEKE_PREFERENCES_DIR', os.path.join(home,'.rieke-os')) == preferences
+            args = None if pid == root_pid else proc.cmdline()
+            if args is not None:
+                assert proc.cwd() == backend
+            chain[pid] = (proc, facts, exe, args)
+            return facts[2]
+        parent_pid = item['ppid']
+        above = ancestor(parent_pid)
+        is_project = above != root_pid
+        service_pid = above if is_project else parent_pid
+        if is_project:
+            assert ancestor(service_pid) == root_pid
+        assert ancestor(root_pid) == os.getppid() and chain[root_pid][1][1] == root_created
+        assert root_created <= chain[service_pid][1][1] <= chain[parent_pid][1][1] <= item['create_time']
+        assert chain[root_pid][1][0][1] <= chain[service_pid][1][0][1] <= chain[parent_pid][1][0][1] <= current._ident[1]
+        stage = 'service-argv'
+        service = chain[service_pid][3]
+        session, port = service[-1], service[6]
+        def uuid(value):
+            return re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', value)
+        def number(value, low):
+            return re.fullmatch('[1-9][0-9]{0,4}',value) and low <= int(value) <= 65535
+        assert uuid(session) and number(port,1024)
+        assert service == [python_path, '-B', entry, '--host', '127.0.0.1', '--port', port,
+            '--resources', resources, '--user-state', backend, '--manifest', manifest, '--session-id', session]
+        if is_project:
+            stage = 'project-argv'
+            args = chain[parent_pid][3]
+            assert number(args[11],1024) and args[11] != port and number(args[15],3)
+            assert args == [python_path, entry, '--resources', resources, '--manifest', manifest, '--user-state', backend,
+                '--session-id', session, '--port', args[11], '--project-dir', project, '--ready-fd', args[15]]
+        stage = 'sealed-source'
+        def read(filename, limit=1024*1024):
+            assert os.path.realpath(filename) == filename
+            with os.fdopen(os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                assert stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and 0 < info.st_size <= limit
+                data = stream.read(limit+1)
+                assert len(data) == info.st_size
+                return data
+        for filename, digest in [(python_path, trace_source['python_sha256']), (entry, database['desktop_sha256']),
+                (os.path.join(runtime,'application/python/workspace_trace_native.py'), trace_source['source_sha256']),
+                (library, trace_source['library_sha256'])]:
+            assert hashlib.sha256(read(filename)).hexdigest() == digest
+        stage = 'registry'
+        def unique(pairs):
+            result = dict(pairs)
+            assert len(result) == len(pairs)
+            return result
+        def record(filename, optional=False):
+            try:
+                data = read(filename,65536)
+            except FileNotFoundError:
+                if optional: return None
+                raise
+            value = json.loads(data, object_pairs_hook=unique)
+            assert type(value) is dict
+            return value
+        def exact(actual, expected):
+            assert json.dumps(actual,sort_keys=True,allow_nan=False) == json.dumps(expected,sort_keys=True,allow_nan=False)
+        for directory in [home, user_data, backend] + ([project] if is_project else []):
+            info = os.lstat(directory)
+            assert os.path.realpath(directory) == directory and stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+        registry = record(os.path.join(user_data,'desktop-service.json'), optional=not is_project)
+        children = record(os.path.join(backend,'desktop-services.json'), optional=not is_project)
+        expected = dict(pid=service_pid, port=int(port), executable=python_path, entry=entry, session_id=session,
+            application_version='0.2.17', source_commit=database['source_commit'])
+        services = []
+        if is_project:
+            identity = record(os.path.join(project,'project.json'))
+            assert identity['format']=='recording-project' and type(identity['version']) is int and identity['version']==1
+            assert uuid(identity['project_uuid']) and identity['project_uuid'] != session
+            service_row = dict(pid=parent_pid,port=int(args[11]),executable=python_path,session_id=session,
+                application_version='0.2.17',source_commit=database['source_commit'],workspace_formats=[1],
+                database_compatibility=1,project_uuid=identity['project_uuid'],project_path=project,
+                created_at=chain[parent_pid][1][0][1],bound=False)
+            if children['services'][0]['bound'] is True:
+                deferred = children['services'][0]['data_deferred']
+                assert type(deferred) is bool
+                service_row.update(bound=True,data_deferred=deferred)
+            services.append(service_row)
+            if 'services' in registry:
+                assert service_row['bound']
+                expected['services'] = services
+        if registry is None:
+            assert children is None
+        else:
+            exact(registry,expected)
+        if children is not None:
+            exact(children,dict(version=1,services=services,database_operations=[]))
+        stage = 'lineage-final'
+        for pid, (before,facts,exe,args) in chain.items():
+            after = psutil.Process(pid)
+            assert after is not before and after.pid == pid and (after._ident,after.create_time(),after.ppid()) == facts
+            assert after.uids().real == os.getuid() and after.status() in ('running','sleeping','idle','stopped')
+            assert after._proc.exe() == exe
+            if args is not None:
+                assert after.cmdline() == args and after.cwd() == backend
+        return dict(operation='trace-abi-check', session=observation['session'], source_commit=database['source_commit'],
+            parent_role='project' if is_project else 'service', parent_created=chain[parent_pid][1][1],
+            service_pid=service_pid, service_created=chain[service_pid][1][1], empty_environment=True,
+            registry_present=registry is not None, **trace_source)
+    except Exception:
+        raise RuntimeError('Bundled trace ABI proof unconfirmed: ' + stage) from None
+
 class PythonIsolationError(RuntimeError):
     pass
 
@@ -882,7 +1058,10 @@ def python_isolation(process, item, exe, verify):
         raise PythonIsolationError('Bundled Python snapshot unconfirmed: ' +
             json.dumps(detail, sort_keys=True, allow_nan=False)) from None
     try:
-        return isolated(process, item, exe, verify=verify, failure=failure)
+        env = observed_environment(process, item, exe, verify=verify, failure=failure, first_only_empty=trace_enabled)
+        if trace_enabled and type(env) is dict and not env:
+            return {}
+        return checked_isolation(env, failure)
     except PythonIsolationError:
         raise
     except Exception as error:
@@ -904,6 +1083,12 @@ def discovered_row(process, item, exe, operation=None):
             verify(current, item, exe)
             stage = 'isolation'
             isolation = python_isolation(current, item, exe, verify)
+            if trace_enabled and isolation == {}:
+                proof = trace_startup(current, item, verify)
+                item = item.copy()
+                python_snapshots[pid] = (identity, dict(pid=pid, ppid=ppid, created=created, executable=exe,
+                    isolation={}, trace_startup=proof, ports=[], sockets=[], listeners=[]))
+                return (process, item, exe, operation)
             stage = 'endpoints'
             network = endpoints(current)
             stage = 'singleton-proofs'
@@ -951,6 +1136,7 @@ while changed:
     for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
         try:
             item = process.info
+            assert item['ppid'] not in trace_pids, 'Unexpected trace helper descendant'
             if item['pid'] in python_snapshots:
                 try:
                     identity, prior = python_snapshots[item['pid']]
@@ -1026,6 +1212,7 @@ for process, item, exe, operation in rows:
             else:
                 raise RuntimeError('Maintenance identity unavailable but fresh child remains live') from None
 assert not python_snapshots
+assert all(row['ppid'] not in trace_pids for row in result + database_rows)
 output = dict(rows=result + database_rows, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)
 if mysql_absences:
     output['mysql_absences'] = mysql_absences
@@ -1057,6 +1244,14 @@ import json, sys, psutil
 records = json.load(sys.stdin)
 alive = []
 for row in records:
+    if row.get('trace_startup'):
+        try:
+            psutil.Process(row['pid'])
+        except Exception as error:
+            if type(error) is psutil.NoSuchProcess:
+                continue
+            raise RuntimeError('Trace ABI helper exit unconfirmed') from None
+        raise RuntimeError('Recorded trace ABI PID remains or was reused')
     try:
         p = psutil.Process(row['pid'])
         if row.get('mysql_quit') or row.get('project_quit'):
@@ -1094,10 +1289,13 @@ async function databaseIdentityPolicy(gate,bundle) {
   };
   await check(path.join(gate.candidate_source_root,'desktop/supervisor.cjs'),'b61d6c1ead9d79e536b8119623108698012d8effef4d94208711b1c19a78e141');
   await check(path.join(resources,'app.asar'),'4f8c6dad1b174f6761887542d4f395c03226295499845466b87bcb4612f00822');
-  for(const [name,hash] of [['workspace_desktop.py',DATABASE_SOURCE.desktop_sha256],['workspace_native_mysql.py',DATABASE_SOURCE.mysql_sha256]]){
+  for(const [name,hash] of [['workspace_desktop.py',DATABASE_SOURCE.desktop_sha256],['workspace_native_mysql.py',DATABASE_SOURCE.mysql_sha256],
+    ['workspace_trace_native.py',TRACE_SOURCE.source_sha256]]){
     await check(path.join(gate.candidate_source_root,'python',name),hash);
     await check(path.join(resources,'runtime/application/python',name),hash);
   }
+  await check(path.join(resources,'runtime/python/bin/python3.11'),TRACE_SOURCE.python_sha256);
+  await check(path.join(resources,'runtime/native/libdisco_trace_inflate.dylib'),TRACE_SOURCE.library_sha256);
   return DATABASE_SOURCE;
 }
 async function verifyDatabaseIdentity(row,rows,owner,observation){
@@ -1127,6 +1325,49 @@ async function verifyDatabaseIdentity(row,rows,owner,observation){
   assert.ok(row.created>=project.created&&project.created>=service.created&&service.created>=root.created);
 }
 
+function verifyTraceStartup(row,rows,owner,observation) {
+  const proof=row.trace_startup;
+  const keys=(value,expected)=>assert.ok(value&&require('node:util').isDeepStrictEqual(Object.keys(value).sort(),expected.split(' ')),'Unexpected trace observation shape');
+  const pid=n=>Number.isInteger(n)&&n>0&&n<2**31;
+  const birth=n=>Number.isFinite(n)&&n>0&&n<253402300800;
+  assert.ok(owner.databaseIdentity===DATABASE_SOURCE&&owner.maintenance&&observation.trace_enabled===true&&observation.phase==='work');
+  assert.ok(owner.bundle===path.join(owner.home,'Library/Application Support/Rieke OS/application-versions',
+    'unsigned-testing/darwin-arm64/generations',TRACE_SOURCE.generation,'Disco.app'));
+  assert.ok(owner.userData===path.join(owner.home,'state')&&owner.preferences===path.join(owner.home,'.rieke-os'));
+  keys(row,'created executable isolation listeners pid ports ppid sockets trace_startup');
+  keys(proof,'empty_environment generation library_sha256 operation parent_created parent_role python_sha256 registry_present script_sha256 service_created service_pid session source_commit source_sha256');
+  assert.ok(proof.operation==='trace-abi-check'&&proof.session===observation.session&&proof.source_commit===DATABASE_SOURCE.source_commit);
+  assert.ok(Object.entries(TRACE_SOURCE).every(([key,value])=>proof[key]===value));
+  assert.ok(proof.empty_environment===true&&row.isolation&&typeof row.isolation==='object'&&!Array.isArray(row.isolation)&&!Object.keys(row.isolation).length);
+  assert.ok(['service','project'].includes(proof.parent_role)&&typeof proof.registry_present==='boolean');
+  assert.ok(proof.parent_role==='service'||proof.registry_present);
+  assert.ok([row.ports,row.listeners,row.sockets].every(list=>Array.isArray(list)&&!list.length));
+  const python=path.join(owner.bundle,'Contents/Resources/runtime/python/bin/python3.11');
+  assert.ok(row.executable===python&&pid(row.pid)&&birth(row.created));
+  assert.ok(rows.filter(r=>r.pid===row.pid).length===1&&!rows.some(r=>r.ppid===row.pid));
+  const ancestor=(id,created,exe)=>{
+    const matches=rows.filter(r=>r.pid===id);
+    assert.ok(matches.length===1&&pid(id)&&birth(created));
+    const a=matches[0];
+    assert.ok(a.created===created&&a.executable===exe&&!a.trace_startup&&!a.database_identity&&!a.maintenance_operation);
+    assert.ok(a.isolation.HOME===owner.home&&(a.isolation.RIEKE_PREFERENCES_DIR??path.join(owner.home,'.rieke-os'))===owner.preferences);
+    return a;
+  };
+  const root=ancestor(owner.rootPid,owner.rootCreated,path.join(owner.bundle,'Contents/MacOS/Disco'));
+  const service=ancestor(proof.service_pid,proof.service_created,python);
+  const parent=ancestor(row.ppid,proof.parent_created,python);
+  assert.ok(root.ppid===process.pid&&service.ppid===root.pid);
+  assert.ok(proof.parent_role==='project'?parent.ppid===service.pid&&parent!==service:parent===service);
+  assert.ok(row.created>=parent.created&&parent.created>=service.created&&service.created>=root.created);
+  assert.equal(new Set([root.pid,service.pid,parent.pid,row.pid]).size,proof.parent_role==='project'?4:3);
+  assert.ok(rows.filter(r=>r.trace_startup&&r.ppid===row.ppid).length===1);
+  for(const prior of owner.records.values()) {
+    assert.ok(prior.ppid!==row.pid,'Trace child contradicts earlier inventory');
+    if(prior.pid===row.pid)assert.ok(require('node:util').isDeepStrictEqual(prior,row),'Trace helper identity changed');
+    if(prior.trace_startup&&prior.ppid===row.ppid)assert.ok(prior.pid===row.pid,'Repeated trace helper');
+  }
+}
+
 class OwnedProcesses {
   constructor({python, bundle, home, preferences, userData, env, maintenance=null, databaseIdentity=null}) {
     assert.ok(databaseIdentity===null||databaseIdentity===DATABASE_SOURCE);this.databaseIdentity=databaseIdentity;
@@ -1152,6 +1393,7 @@ class OwnedProcesses {
     const observation={phase:this.observationPhase,session:this.observationSession,
       singletons:[...this.singletonProofs.values()].filter(row=>row.pid===this.rootPid&&row.created===this.rootCreated)};
     if(this.databaseIdentity)observation.database_identity=this.databaseIdentity;
+    if(this.rootPid&&this.maintenance&&this.databaseIdentity&&observation.phase==='work')observation.trace_enabled=true;
     if(this.rootPid&&this.mysqlInventory&&observation.phase==='quitting')observation.mysql_quit=this.mysqlPermit();
     const {stdout} = await run(this.python, ['-I', '-B', '-c', PROBE, this.bundle, this.home,
       this.preferences, String(this.rootPid),String(this.rootCreated),JSON.stringify(this.maintenance),this.userData||'',
@@ -1236,7 +1478,18 @@ class OwnedProcesses {
       }
       this.singletonRefreshes.push(event);
     }
+    // Validate special rows against the entire same-sample graph before
+    // recording anything. A later ordinary Python row cannot erase a proof.
+    for(const row of rows) {
+      if(Object.hasOwn(row,'trace_startup'))verifyTraceStartup(row,rows,this,observation);
+      else for(const prior of this.records.values())if(prior.trace_startup)
+        assert.ok(prior.pid!==row.pid&&prior.pid!==row.ppid,'Prior trace helper reclassified or acquired child');
+    }
     for (const row of rows) {
+      if(row.trace_startup){
+        this.records.set(row.pid+':'+row.created,row);
+        continue;
+      }
       if(this.records.get(row.pid+':'+row.created)?.database_identity)
         assert.deepEqual(row.database_identity,this.records.get(row.pid+':'+row.created).database_identity);
       assert.ok(row.created > 0 && Number.isInteger(row.pid));
@@ -1409,8 +1662,8 @@ class OwnedProcesses {
     await this.stopObservation();
     assert.deepEqual(this.errors, [], 'Process observation incomplete');
     // Pass PID/creation identities and only the stricter exit flag by stdin.
-    const input = JSON.stringify([...this.records.values()].map(({pid,created,database_identity}) =>
-      ({pid,created,...(database_identity?{database_identity:true}:{}),
+    const input = JSON.stringify([...this.records.values()].map(({pid,created,database_identity,trace_startup}) =>
+      ({pid,created,...(trace_startup?{trace_startup:true}:{}),...(database_identity?{database_identity:true}:{}),
         ...(this.mysqlInventory?.proof.child.pid===pid?{mysql_quit:true}:{}),
         ...(this.mysqlInventory?.proof.project.pid===pid?{project_quit:true}:{})})));
     const {stdout}=await run(this.python,['-I','-B','-c',EXIT_PROBE],{env:this.env,input});
@@ -1436,6 +1689,8 @@ class OwnedProcesses {
     }
     return {recorded_processes:this.records.size, ports:[...this.ports], listeners:[...this.listeners.values()], sockets_removed:this.sockets.size,
       pid_creation_time_verified:true, actual_child_preferences_verified:true,singleton_refreshes:[...this.singletonRefreshes],maintenance_absences:[...this.maintenanceAbsences],
+      ...([...this.records.values()].some(r=>r.trace_startup)?{empty_environment_trace_exits:
+        [...this.records.values()].filter(r=>r.trace_startup).map(({pid,created})=>({pid,created,verified_absent:true}))}:{}),
       ...(this.mysqlAbsences.length?{mysql_absences:[...this.mysqlAbsences]}:{}),
       ...(this.projectAbsences.length?{project_absences:[...this.projectAbsences]}:{})};
   }

@@ -422,6 +422,33 @@ environment values, exception names or messages. No diagnostic initiates
 another read or permits admission. This does not change Quit-phase ordering
 or helper admission.
 
+The one observation exception to ordinary Python HOME and preferences
+applies only during work in the pinned managed bb69c7ec generation on gates
+2, 3 and 5. The startup ABI check in workspace_trace_native.py uses an empty
+environment. Require an empty dictionary on the first successful syscall
+without a preceding denial, plus exactly the empty raw Darwin psutil
+environment string. A missing HOME alone is insufficient. An ordinarily
+isolated Python remains ordinary and creates no trace evidence. Never infer
+that the helper ran or passed when it was not observed.
+
+Verify the pinned interpreter, workspace_desktop.py, workspace_trace_native.py,
+literal ABI script and dylib digests, exact seven arguments including
+-I -S -B -c, runtime working directory, fresh direct process identity,
+no connections of any kind and no children. Verify the live startup service
+or synthetic project parent and its entire ancestry through the anchored
+Electron, including both birth clocks, user, exact Python commands, session,
+working directories, ordinary isolation and matching inventory. The service
+may precede initial publication only while both registries are absent.
+Require the exact root registry for a project, its exact single project
+record in the backend registry including kernel birth, and matching project
+identity. Distinguish an unbound launch record from a subsequently bound
+one. No contradictory record, recovery, operation or additional service
+qualifies. The helper provides no readiness, availability or scientific
+evidence. Keep the closed trace_startup proof and empty isolation separate
+from ordinary isolation. At normal Quit require exact PID absence even on
+reuse and list empty_environment_trace_exits separately if observed.
+No changed deadline, signal, retry, zombie or disappearance permission.
+
 One existing native-runtime exception is explicit: MySQL uses a short socket
 directory `/tmp/rieke-mysql-<uid>-<token>` on macOS. The observer verifies token
 derivation from this exact project path and descriptor instance UUID, current UID,
@@ -709,6 +736,23 @@ already bound page from the owned CDP browser is eligible: exact visible
 attachment and WebContents identity are checked before and after the reads. No
 hidden-page fallback, navigation, scientific write or source-tree dump occurs.
 Capture or write failure is recorded and never prevents the normal quit attempt.
+
+For the first managed bb69c7ec Task05 launch only, an ownership capture
+failure during initial service binding may race the launcher's private
+backend readiness receipt. With no bound page, use at most the otherwise
+unused five-second diagnostic slot, bounded by the remaining work and gate
+time. The original failure is terminal and page diagnostics remain unavailable.
+Require the validated unchanged initial service record, previously observed
+isolated root and service PID, parent, birth and executable identities, the
+same live attached browser and observer, no prior session or project, no
+interrupt and no Quit request. Read only cached main-frame URLs from that
+browser and watch for the single exact launcher root at its recorded
+loopback origin. File and blank shell pages cannot satisfy this hint.
+The optional `failed_launch_timing` label records launcher-frame, ambiguous,
+expired or skipped. It conveys no renderer, service, shutdown or isolation
+authority. No page is adopted, no request is made and the workflow never
+resumes. On every outcome continue to the same ordinary Quit attempt with
+the observer active and all original deadlines and exit checks intact.
 
 Failure screenshots are withheld by policy: input values, placeholders and canvas
 pixels cannot be proven free of debugger endpoint text by inspecting DOM text.

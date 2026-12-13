@@ -63,7 +63,9 @@ def sleep(seconds):
     sleeps.append(seconds);clock+=seconds
 psutil=types.SimpleNamespace(Process=process,NoSuchProcess=Gone,ZombieProcess=Zombie,AccessDenied=Denied)
 time=types.SimpleNamespace(monotonic=lambda:clock,sleep=sleep)
-source=ast.parse(sys.stdin.read())
+# Use the same bounded argument transport as the real probe. The public
+# source exceeds 64 KiB and can stall spawnSync's synchronous stdin pipe.
+source=ast.parse(sys.argv[2])
 names={'stable','observed_environment','isolated'}
 nodes=[node for node in source.body if isinstance(node,ast.FunctionDef) and node.name in names]
 assert {node.name for node in nodes}==names
@@ -89,8 +91,8 @@ except RuntimeError as error:
 result.update(elapsed=clock,fresh_processes=len(births),environment_reads=reads,sleeps=sleeps)
 print(json.dumps(result))
 `;
-  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',script,mode],{
-    input:moduleObject.exports.TestProbe,encoding:'utf8',timeout:10000});
+  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',script,mode,moduleObject.exports.TestProbe],{
+    encoding:'utf8',timeout:10000});
   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
   assert.ok(!result.stdout.includes('secret-'));assert.equal(result.stderr,'');
   return JSON.parse(result.stdout);

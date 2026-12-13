@@ -389,7 +389,9 @@ test('real interpreter resolves Darwin temp root even when CPython omits its sym
   // No psutil import, process scan, application, filesystem mutation or socket.
   const script=String.raw`
 import ast, json, os, sys
-source=ast.parse(sys.stdin.read())
+# Use the same bounded argument transport as the real probe. The public
+# source exceeds 64 KiB and can stall spawnSync's synchronous stdin pipe.
+source=ast.parse(sys.argv[1])
 node=next(node for node in source.body if isinstance(node,ast.FunctionDef) and node.name=='darwin_user_temp_root')
 exec(compile(ast.Module(body=[node],type_ignores=[]),'owned-observer-helper','exec'))
 if sys.platform != 'darwin':
@@ -407,7 +409,7 @@ else:
     assert os.stat(value).st_uid == os.getuid()
     print(json.dumps({'numeric_selector':65537,'symbolic_name_missing':missing,'root':value}))
 `;
-  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',script],{input:exported.exports.TestProbe,encoding:'utf8',timeout:10000});
+  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',script,exported.exports.TestProbe],{encoding:'utf8',timeout:10000});
   assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
   const value=JSON.parse(result.stdout);
   if(process.platform==='darwin'){assert.equal(value.numeric_selector,65537);assert.ok(path.isAbsolute(value.root));}

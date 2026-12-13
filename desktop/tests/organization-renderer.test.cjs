@@ -735,3 +735,120 @@ test('author selection refuses missing defaults and mismatched persisted choice'
 test('an already selected default author needs no new UI or preference mutation',async()=>{
   const {a,calls}=authorFixture({selected:'default-author'});await a.selectAuthor();assert.equal(a.profile,'default-author');assert.deepEqual(calls,['read-profiles','read-profiles']);
 });
+
+// Inert first-launch failure. Only cached Playwright accessors are available.
+// No launcher, listener, real clock deadline or filesystem service is needed.
+async function failedBindingFixture(fault='none'){
+  const userData='/owned/home/state',bundle='/owned/home/runtime/Disco.app';
+  const executable=bundle+'/Contents/Resources/runtime/python/bin/python3.11';
+  const source='bb69c7ecc26a7db78d6192bedef2009fa41c051d';
+  const service={session_id:'00112233-4455-4677-8899-aabbccddeeff',pid:47,port:8123,application_version:'0.2.17',
+    executable,entry:bundle+'/Contents/Resources/runtime/application/python/workspace_desktop.py',source_commit:source};
+  const calls=[],target='http://127.0.0.1:8123/',home='/owned/home',preferences=home+'/.rieke-os';
+  const rows=[
+    {pid:46,ppid:process.pid,created:101,executable:bundle+'/Contents/MacOS/Disco',isolation:{HOME:home,RIEKE_PREFERENCES_DIR:preferences}},
+    {pid:47,ppid:46,created:102,executable,isolation:{HOME:home,RIEKE_PREFERENCES_DIR:null},listeners:[],ports:[]},
+  ];
+  let reads=0,probes=0,finish;
+  const filesystem={
+    lstat:async()=>({isFile:()=>true}),realpath:async file=>file,
+    readFile:async (file,options)=>{
+      assert.equal(file,userData+'/desktop-service.json');reads++;
+      if(reads>1){
+        if(fault==='late')return new Promise(resolve=>{finish=()=>{assert.ok(options.signal.aborted);resolve(JSON.stringify(service));};});
+        if(fault==='read-error')throw Error('secret descriptor');
+        if(fault==='changed')return JSON.stringify({...service,session_id:'other'});
+        if(fault==='birth')rows[1].created++;
+      }
+      return JSON.stringify(service);
+    }};
+  const a=acceptance({filesystem});
+  const page=url=>({mainFrame:()=>({url:()=>url})});
+  const browser={isConnected:()=>fault!=='disconnected',contexts:()=>{
+    calls.push('frame');probes++;
+    if(fault==='transport')throw Error('secret transport detail');
+    const shell=page('file:///owned/recovery.html');
+    if(fault==='subframe')shell.frames=()=>[page(target)];
+    if(fault==='interrupt-during')a.receipt.failures.push({kind:'controller-interrupt'});
+    const urls=({
+      duplicate:[target,target],foreign:['http://127.0.0.1:9111/'],query:[target+'?key=private'],
+      subframe:[],timeout:[],mixed:[target,'https://example.invalid/'],
+    })[fault]||((fault==='none'||fault==='interrupt-during')&&probes===1?[]:[target]);
+    return [{pages:()=>[shell]},{pages:()=>urls.map(page)}];
+  }};
+  const owner={databaseIdentity:{},observationSession:'work-1',rootPid:46,rootCreated:101,observationPhase:'work',snapshot:()=>rows,
+    capture:async()=>{calls.push('capture');throw Error('terminal capture failure');},stopObservation:async()=>calls.push('stop')};
+  const child={pid:46,exitCode:null,signalCode:null};
+  const app={owner,browser,child,inspector:{},rootCreated:101,attached:true,assertHealthy:()=>{}};
+  const gate={version:5,candidate_commit:source,bundle_inventory_sha256:'216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d',
+    valid_until:new Date(Date.now()+60000).toISOString()};
+  Object.assign(a,{owner,app,gate,home,bundle,userData,preferences,process:child,runtimeStore:{},boundary:{},
+    deadline:Date.now()+60000,manifest:{source_commit:source,application_version:'0.2.17'}});
+  a.receipt.checks.find(row=>row.name==='launch').status='failed';
+  a.write=async()=>{};
+  a.quit=async()=>{calls.push('quit');assert.equal(a.page,null);a.app=null;return {exit_code:0};};
+  if(fault==='absent')rows.pop();
+  if(fault==='wrong-image')rows[1].executable+='.foreign';
+  if(fault==='parent')rows[1].ppid++;
+  if(fault==='root-parent')rows[0].ppid++;
+  if(fault==='missing-home')rows[1].isolation.HOME=null;
+  if(fault==='prefs')rows[0].isolation.RIEKE_PREFERENCES_DIR='/foreign';
+  if(fault==='no-policy')owner.databaseIdentity=null;
+  if(fault==='other-gate')gate.version=3;
+  if(fault==='no-store')a.runtimeStore=null;
+  if(fault==='other-bundle')gate.bundle_inventory_sha256='0'.repeat(64);
+  if(fault==='other-selector'){a.boundary=null;a.mask=true;}
+  if(fault==='reopen')a.firstSession='prior';
+  await assert.rejects(a.bindLaunchSession(),/terminal capture failure/);
+  if(fault==='interrupt')a.receipt.failures.push({kind:'controller-interrupt'});
+  if(fault==='detached')app.attached=false;
+  if(fault==='main-detached')app.inspector=null;
+  if(fault==='changed-observer')owner.observationSession='work-2';
+  if(fault==='root-birth')owner.rootCreated++;
+  if(fault==='browser-change')app.browser={...browser};
+  if(fault==='attached-session')a.session='other';
+  if(fault==='quit')a.quitRequested=true;
+  if(fault==='expired')a.deadline=0;
+  if(fault==='exited')child.exitCode=0;
+  if(fault==='project')a.receipt.checks.find(row=>row.name==='project').status='running';
+  if(fault==='launch')a.receipt.checks.find(row=>row.name==='launch').status='passed';
+  if(['late','subframe','timeout'].includes(fault)){
+    const run=a.captureFailureDiagnostics.bind(a);
+    a.captureFailureDiagnostics=()=>run({timeout:25});
+  }
+  await a.finishFailure(Error('terminal capture failure'));
+  assert.equal(a.receipt.status,'failed');assert.ok(a.receipt.failures.some(x=>x.message==='terminal capture failure'));
+  assert.equal(a.receipt.failure_diagnostics.status,'unavailable');
+  assert.equal(a.receipt.failure_diagnostics.reason,'No bound owned page');
+  assert.equal(a.receipt.boundary_service_bindings,undefined);
+  assert.ok(!JSON.stringify(a.receipt).match(/secret|127\.0\.0\.1|key=private/));
+  assert.deepEqual(calls.filter(x=>x!=='frame'),['capture','quit','stop']);
+  assert.deepEqual(calls.slice(-2),['quit','stop']);
+  return {a,calls,finish};
+}
+test('failed first binding watches only cached launcher frames before the one ordinary Quit',async()=>{
+  const {a,calls}=await failedBindingFixture();
+  assert.equal(a.receipt.failed_launch_timing,'launcher-frame');
+  assert.deepEqual(calls,['capture','frame','frame','quit','stop']);
+});
+for(const fault of ['changed','birth','read-error','absent','wrong-image','parent','root-parent','missing-home','prefs',
+  'no-policy','other-gate','no-store','other-bundle','other-selector','reopen','interrupt','detached','disconnected',
+  'root-birth','main-detached','changed-observer','browser-change','attached-session','quit','expired','exited','project','launch'])
+  test('failed launch skips passive frame inspection on '+fault,async()=>{
+    const {a,calls}=await failedBindingFixture(fault);
+    assert.equal(calls.includes('frame'),false);
+    assert.notEqual(a.receipt.failed_launch_timing,'launcher-frame');
+  });
+for(const fault of ['transport','interrupt-during','duplicate','foreign','query','mixed','subframe','timeout'])
+  test('failed launch cannot use an ambiguous or unavailable timing hint: '+fault,async()=>{
+    const {a,calls}=await failedBindingFixture(fault);
+    assert.equal(calls.filter(x=>x==='frame').length,1);
+    assert.equal(a.receipt.failed_launch_timing,['transport','interrupt-during'].includes(fault)?'skipped':
+      ['subframe','timeout'].includes(fault)?'expired':'ambiguous');
+  });
+test('stalled failed-launch descriptor cannot trigger frame access after Quit',async()=>{
+  const {a,calls,finish}=await failedBindingFixture('late');
+  assert.equal(a.receipt.failed_launch_timing,'expired');finish();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['capture','quit','stop']);
+});

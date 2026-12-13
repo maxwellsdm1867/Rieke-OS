@@ -212,6 +212,7 @@ function negativeMasks(expected) {
   ];
 }
 
+const failedBindings=new WeakMap();
 class Acceptance {
   constructor(args) {
     this.args=args; this.page=null; this.app=null; this.process=null; this.owner=null;
@@ -440,10 +441,11 @@ class Acceptance {
     const requireOwnedService=!!(this.mask||this.boundary);
     const end=requireOwnedService?Date.now()+this.budget(45000):null;
     const remaining=()=>{assert.ok(Date.now()<end,'Owned service binding deadline');return end-Date.now();};
-    const read=async()=>{
+    const read=async signal=>{
       try{
         if(requireOwnedService)await regularFile(filename,this.userData);
-        return JSON.parse(await fs.readFile(filename,'utf8'));
+        if(signal?.aborted)return false;
+        return JSON.parse(await fs.readFile(filename,signal?{encoding:'utf8',signal}:'utf8'));
       }
       catch(error){if(requireOwnedService&&error.code==='ENOENT')return false;throw error;}
     };
@@ -469,13 +471,33 @@ class Acceptance {
         assert.ok(Number.isFinite(backend.created)&&backend.created>0);return backend;
       };
       let birth;
+      const capture=async()=>{
+        try{return await this.owner.capture();}
+        catch(error){
+          // Only remember an already verified initial service on capture
+          // failure. Contradictory records, later sessions and successful
+          // launches never enter this teardown path.
+          if(this.boundary&&this.gate.version===5&&this.runtimeStore&&this.owner.databaseIdentity&&
+              !this.page&&!this.firstSession&&!this.session&&!this.project&&service.application_version==='0.2.17'&&
+              service.source_commit==='bb69c7ecc26a7db78d6192bedef2009fa41c051d'&&
+              this.gate.bundle_inventory_sha256==='216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d'){
+            try{
+              const backend=identity(this.owner.snapshot());
+              if(birth===undefined||birth===backend.created)
+                failedBindings.set(this,{app:this.app,browser:this.app.browser,owner:this.owner,service,
+                  observer:this.owner.observationSession,rootPid,rootCreated,backendCreated:backend.created,read});
+            }catch{/* Missing prior inventory cannot justify waiting. */}
+          }
+          throw error;
+        }
+      };
       const backend=await this.poll(async()=>{
         remaining();
-        const before=identity(await this.owner.capture());
+        const before=identity(await capture());
         remaining();
         if(birth===undefined)birth=before.created;else assert.equal(before.created,birth,'Root backend PID identity changed');
         assert.deepEqual(await read(),service,'Root service record changed during binding');
-        const after=identity(await this.owner.capture());assert.equal(after.created,birth,'Root backend PID identity changed');
+        const after=identity(await capture());assert.equal(after.created,birth,'Root backend PID identity changed');
         remaining();
         const listeners=after.listeners.filter(row=>row.port===service.port);
         assert.ok(listeners.every(row=>['127.0.0.1','::1'].includes(row.host)),'Root service listener is not loopback');
@@ -1470,10 +1492,70 @@ class Acceptance {
       catch(error){this.receipt.status='failed';this.receipt.failures.push({kind:'observer-stop',message:error.message});await this.write();process.exitCode=1;}
     }
   }
+  // A failed initial capture can race the backend's private bind receipt.
+  // Keep this error terminal. Use only the otherwise unused diagnostic slot
+  // to let the already-started launcher reach its normal navigation.
+  async failedLaunchTiming(timeout) {
+    const hint=failedBindings.get(this);
+    failedBindings.delete(this);
+    if(!hint)return;
+    const {app,browser,owner,service,rootPid,rootCreated,backendCreated,read}=hint;
+    const end=Math.min(Date.now()+timeout,this.deadline,Date.parse(this.gate.valid_until));
+    const current=()=>{
+      if(!(Date.now()<end&&this.abort&&this.receipt.status==='failed'&&
+        this.receipt.checks.find(item=>item.name==='launch')?.status==='failed'&&
+        this.receipt.checks.find(item=>item.name==='project')?.status==='unrun'&&
+        !this.receipt.failures.some(row=>['controller-interrupt','total-deadline'].includes(row.kind))&&
+        !this.quitRequested&&!app.quitRequested&&!app.quitDelivered&&!app.exit&&!this.page&&!this.session&&
+        !this.project&&!this.firstSession&&this.app===app&&app.inspector&&app.attached&&app.browser===browser&&
+        hint.observer&&owner.observationSession===hint.observer&&
+        this.process===app.child&&app.child.pid===rootPid&&app.child.exitCode===null&&app.child.signalCode===null&&
+        this.owner===owner&&app.owner===owner&&owner.observationPhase==='work'&&owner.rootPid===rootPid&&
+        owner.rootCreated===rootCreated&&app.rootCreated===rootCreated&&browser.isConnected()))return false;
+      const rows=owner.snapshot();
+      const matches=(pid,ppid,birth,exe)=>{
+        const hits=rows.filter(row=>row.pid===pid),row=hits[0];
+        return hits.length===1&&row.ppid===ppid&&row.created===birth&&row.executable===exe&&
+          row.isolation.HOME===this.home&&(row.isolation.RIEKE_PREFERENCES_DIR??path.join(this.home,'.rieke-os'))===this.preferences;
+      };
+      return Number.isFinite(rootCreated)&&rootCreated>0&&Number.isFinite(backendCreated)&&backendCreated>=rootCreated&&
+        matches(rootPid,process.pid,rootCreated,path.join(this.bundle,'Contents/MacOS/Disco'))&&
+        matches(service.pid,rootPid,backendCreated,service.executable);
+    };
+    if(!current())return;
+    let timer,tick,wake;
+    const controller=new AbortController();
+    const watch=async()=>{
+      const target='http://127.0.0.1:'+service.port+'/';
+      while(!controller.signal.aborted&&current()){
+        const descriptor=await read(controller.signal);
+        if(controller.signal.aborted||Date.now()>=end)return 'expired';
+        if(!current())return;
+        assert.deepEqual(descriptor,service);
+        const pages=browser.contexts().flatMap(context=>context.pages());
+        const urls=pages.map(page=>page.mainFrame().url());
+        const candidates=urls.filter(url=>url!=='about:blank'&&!url.startsWith('file:'));
+        if(candidates.length)return candidates.length===1&&candidates[0]===target?'launcher-frame':'ambiguous';
+        await new Promise(resolve=>{wake=resolve;tick=setTimeout(resolve,50);});
+      }
+      if(Date.now()>=end)return 'expired';
+    };
+    try {
+      return await Promise.race([watch(),new Promise(resolve=>{
+        timer=setTimeout(()=>resolve('expired'),Math.max(1,end-Date.now()));
+      })]);
+    }finally{controller.abort();clearTimeout(timer);clearTimeout(tick);wake?.();}
+  }
   async captureFailureDiagnostics({timeout=5000}={}) {
     assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=5000,'Bounded failure diagnostic timeout required');
     const policy={screenshot_withheld:true,screenshot_policy:'Failure diagnostics collect sanitized DOM only'};
-    if(!this.app||!this.page)return {status:'unavailable',reason:'No bound owned page',...policy};
+    if(!this.app||!this.page){
+      if(failedBindings.has(this)){
+        try{this.receipt.failed_launch_timing=await this.failedLaunchTiming(timeout)||'skipped';}
+        catch{this.receipt.failed_launch_timing='skipped';}
+      }
+      return {status:'unavailable',reason:'No bound owned page',...policy};
+    }
     const end=Date.now()+timeout,controller=new AbortController(),domName='failure-visible-page.json';
     let timer,writeStarted=false,boundary;
     const remaining=()=>{assert.ok(!controller.signal.aborted&&Date.now()<end,'Failure diagnostic deadline');return Math.max(1,end-Date.now());};
