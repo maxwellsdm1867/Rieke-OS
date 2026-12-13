@@ -245,6 +245,38 @@ The oracle receives explicit `--projects-root` and `--project-uuid` bindings;
 it imports no application storage code. Existing identity, sample, tag and
 membership expectations remain unchanged.
 
+## Managed database identity observation
+
+For the reviewed bb69c7ecc26a7db78d6192bedef2009fa41c051d package only,
+managed organization gates 2, 3 and 5 may observe the production database
+identity read. The opt-in requires the pinned inventory, supervisor source
+and reviewed app.asar, plus matching candidate and packaged bytes of
+workspace_desktop.py and workspace_native_mysql.py. This rule grants no
+maintenance permission. Version 1 and unrelated candidates keep their
+existing policy.
+
+The sole external command is `/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice`.
+The observer never invokes it and never reads its output. The direct parent
+must be the packaged project Python launched by workspace_desktop.py,
+its direct parent the packaged root Python launched by supervisor.cjs,
+and the latter a direct child of the anchored generation Electron process.
+Require exact command forms, the same canonical v4 service session, loopback
+root host, distinct unprivileged ports, numeric ready descriptor, matching
+initial desktop-service.json, canonical managed resources and backend,
+and exactly the owned home/projects/synthetic-project directory. Verify
+each PID, birth, PPID, real UID, executable, live status, actual HOME and
+effective preferences. Check the observed arguments again before closing
+the snapshot. No unavailable argument, zombie, partial observation or
+disappearance is admitted. No maintenance retry or absence policy applies.
+
+Complete each short-lived helper snapshot immediately on discovery, with
+no listening ports or named sockets. Reconcile the three ancestors against
+the normal process inventory. Retain the operation, observer session,
+candidate commit and lineage identities alongside ordinary process evidence.
+Never retain raw arguments, service secrets, host identity or command output.
+The helper PID and creation time remain subject to the normal post-Quit
+exit proof. Zombie uncertainty there also fails.
+
 ## Managed-runtime maintenance observation
 
 The version 2 observer admits only these read-only system helpers used by the

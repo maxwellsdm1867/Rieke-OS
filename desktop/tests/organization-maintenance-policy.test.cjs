@@ -30,8 +30,8 @@ async function fixture(t) {
   return {root,home,preferences,bundle,plist,rootProcess,parent,child,probe:moduleObject.exports.TestProbe};
 }
 function observe(f,{root=f.rootProcess,parent=f.parent,child=f.child,policy={runtime_store_sha256:runtimeHash},mode='normal',childCount=1}={}) {
-  const rows=[root,parent,...Array.from({length:childCount},(_,i)=>({...child,pid:child.pid+i,created:child.created+i}))];
-  const input=JSON.stringify({rows,bundle:f.bundle,home:f.home,preferences:f.preferences,policy,mode});
+  const rows=[root,...(f.service?[f.service]:[]),parent,...Array.from({length:childCount},(_,i)=>({...child,pid:child.pid+i,created:child.created+i}))];
+  const input=JSON.stringify({rows,database:f.database,bundle:f.bundle,home:f.home,preferences:f.preferences,policy,mode});
   const mock=String.raw`
 import json, os, sys, types, time
 spec=json.loads(sys.stdin.read())
@@ -57,6 +57,7 @@ class Proc:
     def ppid(self): return self.row['ppid']+(1 if mode=='parent-change' and self.pid in mutated_pids else 0)
     def uids(self): return types.SimpleNamespace(real=os.getuid()+(1 if self.row.get('foreign_uid') or mode=='uid-change' and self.pid in mutated_pids else 0))
     def status(self):
+        if self.row.get('zombie'):return 'zombie'
         if mode=='zombie-status' and self.pid in mutated_pids:return 'zombie'
         return 'running'
     def exe(self):
@@ -123,7 +124,7 @@ def process(pid):
     return processes[pid]
 psutil.Process=process; psutil.process_iter=lambda fields:[p for p in processes.values() if p.pid not in gone]
 sys.modules['psutil']=psutil
-sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state'),json.dumps({'phase':'work','session':'00000000-0000-4000-8000-000000000001','singletons':[]})]
+sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state'),json.dumps({'database_identity':spec.get('database'),'phase':'work','session':'00000000-0000-4000-8000-000000000001','singletons':[]})]
 `;
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+f.probe],{input,encoding:'utf8',timeout:10000});
   assert.ifError(result.error);
@@ -309,4 +310,152 @@ test('actual PROBE bounds diagnostic identities and rejects secret strings, bool
 test('actual PROBE keeps bundle-only policy strict even for a recognized helper executable',async t=>{
   const f=await fixture(t),detail=refusedDescendant(f,f.child.exe,{policy:null});
   assert.equal(detail.executable_availability,'reported');assert.equal(detail.pid,300);
+});
+
+// Four inert process records, no real helper invocation or database.
+const dbCommit='bb69c7ecc26a7db78d6192bedef2009fa41c051d';
+const dbHash=bytes=>createHash('sha256').update(bytes).digest('hex');
+async function databaseFixture(t){
+  const f=await fixture(t),python=f.parent.exe;
+  const resources=path.join(f.bundle,'Contents/Resources'),runtime=path.join(resources,'runtime');
+  const entry=path.join(runtime,'application/python/workspace_desktop.py');
+  const mysql=path.join(path.dirname(entry),'workspace_native_mysql.py');
+  const backend=path.join(f.home,'state/backend'),project=path.join(f.home,'projects/synthetic-project');
+  const manifest=path.join(runtime,'runtime-manifest.json'),session='00000000-0000-4000-8000-000000000002';
+  for(const directory of [path.dirname(python),path.dirname(entry),backend,project])await fs.mkdir(directory,{recursive:true});
+  await fs.writeFile(python,'inert');await fs.writeFile(entry,'desktop');await fs.writeFile(mysql,'mysql');
+  const registry=path.join(f.home,'state/desktop-service.json');
+  const service={...f.parent,pid:150,created:1000.5,args:[python,'-B',entry,'--host','127.0.0.1','--port','4000',
+    '--resources',resources,'--user-state',backend,'--manifest',manifest,'--session-id',session]};
+  const record={pid:150,port:4000,executable:python,entry,session_id:session,source_commit:dbCommit,application_version:'0.2.17'};
+  await fs.writeFile(registry,JSON.stringify(record));
+  const parent={...f.parent,ppid:150,args:[python,entry,'--resources',resources,'--manifest',manifest,'--user-state',backend,
+    '--session-id',session,'--port','4001','--project-dir',project,'--ready-fd','7']};
+  const child={...f.child,exe:'/usr/sbin/ioreg',args:['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice']};
+  const database={source_commit:dbCommit,desktop_sha256:dbHash('desktop'),mysql_sha256:dbHash('mysql')};
+  return {...f,parent,child,service,database,project,registry,record,entry,mysql};
+}
+test('actual probe requires independent database policy and both supervised Python commands',async t=>{
+  const f=await databaseFixture(t),result=observe(f,{policy:null});
+  assert.equal(result.status,0,result.stderr);
+  const {rows,maintenance_absences}=JSON.parse(result.stdout);
+  assert.deepEqual(maintenance_absences,[]);assert.equal(rows.length,4);
+  const row=rows.find(row=>row.pid===300);
+  assert.deepEqual(row.database_identity,{operation:'database-machine-identity',service_pid:150,service_created:1000.5,
+    project_created:1001,session:'00000000-0000-4000-8000-000000000001',source_commit:dbCommit});
+  assert.equal(row.maintenance_operation,undefined);assert.equal(row.isolation.HOME,f.home);
+  assert.doesNotMatch(result.stdout,/IOPlatform|--project-dir|--session-id|--ready-fd|secret argv/);
+});
+for(const [name,alter] of [
+  ['no separate policy',f=>delete f.database],['wrong candidate',f=>f.database.source_commit='0'.repeat(40)],
+  ['changed database source',f=>fs.writeFile(f.mysql,'other')],['changed desktop source',f=>fs.writeFile(f.entry,'other')],
+  ['unbound service',f=>fs.writeFile(f.registry,JSON.stringify({...f.record,pid:200}))],
+  ['extended registry',f=>fs.writeFile(f.registry,JSON.stringify({...f.record,services:[]}))],
+  ['malformed UUID',async f=>{
+    const malformed='00000000-0000-1000-8000-000000000002';
+    f.parent.args[9]=malformed;f.service.args[14]=malformed;
+    await fs.writeFile(f.registry,JSON.stringify({...f.record,session_id:malformed}));
+  }],
+  ['secret registry field',f=>fs.writeFile(f.registry,JSON.stringify({...f.record,capability:'secret argv'}))],
+  ['unowned project',f=>f.parent.args[13]='/other'],['aliased project',async f=>{await fs.rmdir(f.project);await fs.symlink(f.home,f.project);}],
+  ['foreign session',f=>f.parent.args[9]='secret argv'],['loopback host',f=>f.service.args[4]='0.0.0.0'],
+  ['wrong service port',f=>f.service.args[6]='4001'],['invalid project port',f=>f.parent.args[11]='04001'],
+  ['invalid ready pipe',f=>f.parent.args[15]='2'],['different project script',f=>f.parent.args[1]+='.other'],
+  ['extra backend option',f=>f.service.args.push('secret argv')],['extra project option',f=>f.parent.args.push('secret argv')],
+  ['wrong class',f=>f.child.args[3]='secret argv'],['extra helper option',f=>f.child.args.push('secret argv')],
+  ['wrong executable',f=>f.child.exe='/usr/bin/ioreg'],['other Python',f=>f.parent.exe=path.join(f.bundle,'other-python')],
+  ['direct backend child',f=>f.child.ppid=150],['direct root child',f=>f.child.ppid=100],
+  ['service outside root',f=>f.service.ppid=999],['reversed births',f=>f.child.created=999],
+  ...['rootProcess','parent','service','child'].flatMap(role=>[
+    [role+' uid',f=>f[role].foreign_uid=true],[role+' reused',f=>f[role].reuse_after_first=true],
+    [role+' actual HOME',f=>f[role].env={...f[role].env,HOME:'/other'}],
+    [role+' preferences',f=>f[role].env={...f[role].env,RIEKE_PREFERENCES_DIR:'/other'}],
+    [role+' zombie',f=>f[role].zombie=true]
+  ])
+])test('database identity refuses '+name,async t=>{
+  const f=await databaseFixture(t);await alter(f);
+  const result=observe(f);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+});
+for(const mode of ['no-initial-identity','cmdline-gone-only','fresh-child-absent','zombie','final-zombie','final-gone',
+  'final-unavailable','io-error','parent-retry','retry-success','reuse-after-read','identity-denied'])
+  test('database identity cannot borrow maintenance absence or retry for '+mode,async t=>{
+    const result=observe(await databaseFixture(t),{mode});
+    assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+  });
+
+async function databaseConsumer(t,mutate=()=>{},admit=true){
+  const f=await databaseFixture(t),probe=observe(f);
+  assert.equal(probe.status,0,probe.stderr);
+  const filename=path.resolve(__dirname,'../e2e/organization-ownership.cjs'),moduleObject={exports:{}};
+  const localRequire=createRequire(filename),{EventEmitter}=require('node:events');
+  const exit=[];
+  function mockRequire(name){
+    if(name!=='node:child_process')return localRequire(name);
+    return {spawn:(_file,args,{stdio})=>{
+      const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();
+      const complete=input=>queueMicrotask(()=>{
+        let value=[];
+        if(args.includes(moduleObject.exports.TestProbe)){
+          const observation=JSON.parse(args.at(-1));
+          value=JSON.parse(probe.stdout);
+          if(args[7]==='0')value.rows=[];
+          else{
+            const row=value.rows.find(r=>r.database_identity);
+            row.database_identity.session=observation.session;mutate(row,value.rows);
+          }
+        }else exit.push(...JSON.parse(input));
+        child.stdout.emit('data',Buffer.from(JSON.stringify(value)));child.emit('close',0);
+      });
+      if(stdio[0]==='ignore')complete();else child.stdin={on(){},end:complete};
+      return child;
+    }};
+  }
+  new vm.Script((await fs.readFile(filename,'utf8'))+'\nObject.assign(module.exports,{TestProbe:PROBE,source:DATABASE_SOURCE,exitProbe:EXIT_PROBE});',{filename}).runInNewContext({
+    require:mockRequire,module:moduleObject,process,Buffer,setTimeout,clearTimeout,setInterval,clearInterval});
+  const {OwnedProcesses,source,exitProbe}=moduleObject.exports;
+  const owner=new OwnedProcesses({python:'inert',bundle:f.bundle,home:f.home,preferences:f.preferences,databaseIdentity:admit?source:null});
+  owner.rootPid=100;owner.rootCreated=1000;
+  return {owner,exit,exitProbe};
+}
+test('database identity consumer keeps PID/birth and strict exit flag, never arguments or command output',async t=>{
+  const {owner,exit,exitProbe}=await databaseConsumer(t);
+  const rows=await owner.capture();assert.equal(rows.length,4);
+  const receipt=await owner.assertExited();assert.equal(receipt.recorded_processes,4);
+  assert.deepEqual(exit.find(row=>row.pid===300),{pid:300,created:1002,database_identity:true});
+  const mock=String.raw`
+import sys,types
+class Gone(Exception):pass
+class Zombie(Gone):pass
+class Process:
+    def __init__(self,pid):self.pid=pid
+    def create_time(self):
+        if self.pid!=300 or sys.argv[1]=='gone': raise Gone()
+        if sys.argv[1]=='zombie':raise Zombie('secret argv')
+        return 1002
+sys.modules['psutil']=types.SimpleNamespace(NoSuchProcess=Gone,ZombieProcess=Zombie,Process=Process)
+`;
+  for(const mode of ['gone','alive','zombie']){
+    const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+exitProbe,mode],
+      {input:JSON.stringify(exit),encoding:'utf8',timeout:10000});
+    assert.ifError(result.error);assert.doesNotMatch(result.stderr,/secret argv/);
+    if(mode==='zombie')assert.notEqual(result.status,0);
+    else{assert.equal(result.status,0,result.stderr);assert.deepEqual(JSON.parse(result.stdout),mode==='alive'?[{pid:300,created:1002}]:[]);}
+  }
+});
+test('database identity consumer rejects malformed, mixed or unbound proofs',async t=>{
+  for(const alter of [null,r=>r.database_identity.session='other',r=>r.database_identity.service_pid=200,
+    r=>r.database_identity.project_created++,r=>r.database_identity.source_commit='other',
+    r=>r.maintenance_operation='read-generation-processes',r=>r.executable='/other',
+    r=>r.ports.push(42),r=>r.args=['secret argv'],(r,rows)=>rows.splice(1,1),(r,rows)=>rows.push(r)]){
+    const {owner}=await databaseConsumer(t,alter||(()=>{}),!!alter);
+    await assert.rejects(owner.capture(),{code:'ERR_ASSERTION'});
+    assert.ok(!owner.snapshot().some(r=>r.database_identity));
+  }
+});
+test('database observation requires the exact candidate, managed version and inventory',async()=>{
+  const {databaseIdentityPolicy,OwnedProcesses}=require('../e2e/organization-ownership.cjs');
+  const gate={version:5,candidate_commit:dbCommit,bundle_inventory_sha256:'216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d'};
+  for(const patch of [{version:1},{version:4},{candidate_commit:'a'.repeat(40)},{bundle_inventory_sha256:'b'.repeat(64)}])
+    assert.equal(await databaseIdentityPolicy({...gate,...patch}),null);
+  assert.throws(()=>new OwnedProcesses({databaseIdentity:{source_commit:dbCommit}}));
 });

@@ -46,6 +46,11 @@ root_pid, root_created = int(root_pid), float(root_created)
 bundle = os.path.realpath(bundle)
 policy = json.loads(policy_json)
 observation = json.loads(observation_json)
+database = observation.pop('database_identity', None)
+if database is not None:
+    assert set(database) == {'source_commit', 'desktop_sha256', 'mysql_sha256'}
+    assert database['source_commit'] == 'bb69c7ecc26a7db78d6192bedef2009fa41c051d'
+    assert all(re.fullmatch('[0-9a-f]{64}', database[key]) for key in ('desktop_sha256', 'mysql_sha256'))
 assert set(observation) == {'phase', 'session', 'singletons'}
 assert observation['phase'] in ('work', 'quitting')
 assert isinstance(observation['session'], str) and re.fullmatch(r'[0-9a-f-]{36}', observation['session'])
@@ -438,6 +443,92 @@ def maintenance_helper(item, executable, owned, prior_operation=None, missing_ro
     maintenance_budgets[identity] = (deadline - time.monotonic(), attempts)
     return operation
 
+def database_identity_snapshot(item, owned):
+    # Separate from maintenance. No argv retries, absence or zombie exceptions.
+    # Never persist argv, the service capability or the command's output.
+    try:
+        command = '/usr/sbin/ioreg'
+        assert database and root_pid and item['exe'] == command and os.path.realpath(command) == command
+        resources = os.path.join(bundle, 'Contents/Resources')
+        runtime = os.path.join(resources, 'runtime')
+        python = os.path.realpath(os.path.join(runtime, 'python/bin/python3.11'))
+        entry = os.path.join(runtime, 'application/python/workspace_desktop.py')
+        manifest = os.path.join(runtime, 'runtime-manifest.json')
+        project = os.path.join(home, 'projects/synthetic-project')
+        backend = os.path.join(user_data, 'backend')
+        assert os.path.commonpath([home, bundle]) == home and os.path.commonpath([runtime, python]) == runtime
+        assert user_data == os.path.join(home, 'state') and preferences == os.path.join(home, '.rieke-os')
+        assert root_pid in owned
+        _, parent, parent_exe, parent_role = owned[item['ppid']]
+        _, service, service_exe, service_role = owned[parent['ppid']]
+        _, root, root_exe, root_role = owned[root_pid]
+        assert parent_role is service_role is root_role is None
+        assert parent_exe == service_exe == python and service['ppid'] == root_pid
+        assert root_exe == os.path.join(bundle, 'Contents/MacOS/Disco') and root['create_time'] == root_created
+        chain = [(item, command), (parent, python), (service, python), (root, root_exe)]
+        assert len({facts['pid'] for facts, _ in chain}) == 4
+        def verify(facts, exe):
+            assert type(facts['pid']) is int and 0 < facts['pid'] < 2**31
+            assert type(facts['ppid']) is int and 0 < facts['ppid'] < 2**31
+            assert type(facts['create_time']) in (int, float) and 0 < facts['create_time'] < 253402300800
+            current = psutil.Process(facts['pid'])
+            assert current.pid == facts['pid'] and current.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+            stable(current, facts, exe)
+            return current
+        def inspect(facts, exe):
+            proc = verify(facts, exe)
+            args = proc.cmdline()
+            env = isolated(proc, facts, exe)
+            verify(facts, exe)
+            return args, env
+        args, isolation = inspect(item, command)
+        assert args == [command, '-rd1', '-c', 'IOPlatformExpertDevice']
+        network = endpoints(verify(item, command))
+        assert not any(network.values())
+        assert item['create_time'] >= parent['create_time'] >= service['create_time'] >= root_created
+        parent_args, _ = inspect(parent, python)
+        service_args, _ = inspect(service, python)
+        isolated(verify(root, root_exe), root, root_exe)
+        for directory in (home, project, backend):
+            info = os.lstat(directory)
+            assert os.path.realpath(directory) == directory and stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+        def read(filename, limit):
+            assert os.path.realpath(filename) == filename
+            with os.fdopen(os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                assert stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and 0 < info.st_size <= limit
+                data = stream.read(limit + 1)
+                assert len(data) == info.st_size
+                return data
+        for filename, key in [(entry, 'desktop_sha256'), (os.path.join(runtime, 'application/python/workspace_native_mysql.py'), 'mysql_sha256')]:
+            assert hashlib.sha256(read(filename, 1024*1024)).hexdigest() == database[key]
+        registry = json.loads(read(os.path.join(user_data, 'desktop-service.json'), 65536))
+        session, port = registry['session_id'], registry['port']
+        assert re.fullmatch(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}', session)
+        assert type(port) is int and 1024 <= port <= 65535
+        assert type(registry['pid']) is int
+        assert registry == dict(pid=service['pid'], executable=python, entry=entry, session_id=session,
+            port=port, source_commit=database['source_commit'], application_version='0.2.17')
+        assert service_args == [python, '-B', entry, '--host', '127.0.0.1', '--port', str(port),
+            '--resources', resources, '--user-state', backend, '--manifest', manifest, '--session-id', session]
+        project_port, ready_fd = parent_args[11], parent_args[15]
+        assert re.fullmatch(r'[1-9][0-9]{0,4}', project_port) and 1024 <= int(project_port) <= 65535 and int(project_port) != port
+        assert re.fullmatch(r'[1-9][0-9]{0,5}', ready_fd) and 3 <= int(ready_fd) <= 65535
+        assert parent_args == [python, entry, '--resources', resources, '--manifest', manifest, '--user-state', backend,
+            '--session-id', session, '--port', project_port, '--project-dir', project, '--ready-fd', ready_fd]
+        for facts, exe in reversed(chain):
+            current = verify(facts, exe)
+            if facts is not root:
+                expected = args if facts is item else parent_args if facts is parent else service_args
+                assert current.cmdline() == expected
+                verify(facts, exe)
+        proof = dict(operation='database-machine-identity', session=observation['session'], source_commit=database['source_commit'],
+            service_pid=service['pid'], service_created=service['create_time'], project_created=parent['create_time'])
+        return dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'], executable=command,
+            isolation=isolation, database_identity=proof, **network)
+    except Exception:
+        raise RuntimeError('Database identity helper ownership unconfirmed') from None
+
 def descendant_refusal(item, executable, parent_row):
     # Diagnostic only. Format the discovery snapshot without inspecting the
     # process again. A missing exe must never produce a digest of the cwd.
@@ -477,6 +568,7 @@ for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
         pass
 owned = {item['pid']: (process, item, exe, operation) for process, item, exe, operation in rows}
 # Discover children without exporting unrelated process metadata.
+database_rows = []
 changed = True
 while changed:
     changed = False
@@ -487,6 +579,15 @@ while changed:
                 exe = os.path.realpath(item['exe'] or '')
                 operation = None
                 if not exe.startswith(bundle + os.sep):
+                    if database and exe == '/usr/sbin/ioreg':
+                        # Complete the short-lived helper's entire inventory
+                        # immediately. Its PID/birth still goes to EXIT_PROBE.
+                        assert len(database_rows) < 16, 'Database identity observation bound'
+                        snapshot = database_identity_snapshot(item, owned)
+                        database_rows.append(snapshot)
+                        owned[item['pid']] = (process, item, exe, snapshot['database_identity'])
+                        changed = True
+                        continue
                     operation = maintenance_helper(item, exe, owned)
                     assert operation is not None, descendant_refusal(item, exe, owned[item['ppid']])
                 row = (process, item, exe, operation)
@@ -531,7 +632,7 @@ for process, item, exe, operation in rows:
                 pass
             else:
                 raise RuntimeError('Maintenance identity unavailable but fresh child remains live') from None
-print(json.dumps(dict(rows=result, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)))
+print(json.dumps(dict(rows=result + database_rows, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)))
 `;
 
 const DEBUG_LISTENERS = String.raw`
@@ -561,8 +662,9 @@ for row in records:
         p = psutil.Process(row['pid'])
         if p.create_time() == row['created']:
             alive.append({'pid': row['pid'], 'created': row['created']})
-    except psutil.NoSuchProcess:
-        pass
+    except psutil.NoSuchProcess as error:
+        if row.get('database_identity') and isinstance(error, psutil.ZombieProcess):
+            raise RuntimeError('Database identity helper exit unconfirmed') from None
 print(json.dumps(alive))
 `;
 
@@ -571,8 +673,60 @@ function within(root, candidate) {
   return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
 }
 
+// The reviewed ASAR contains supervisor.cjs byte-identical to the candidate.
+// Keep admission opt-in separate from the runtime-store maintenance policy.
+const DATABASE_SOURCE=Object.freeze({
+  source_commit:'bb69c7ecc26a7db78d6192bedef2009fa41c051d',
+  desktop_sha256:'eb49acd4ddf789c8ce3a5ccc860278724a97ef83c178201ca74481e128d1c5ab',
+  mysql_sha256:'8ce6c92193bcb455ed8c2b87b4b24a58eff5256714cd34331abeafcdd9509d0e',
+});
+async function databaseIdentityPolicy(gate,bundle) {
+  if(![2,3,5].includes(gate.version)||gate.candidate_commit!==DATABASE_SOURCE.source_commit||
+    gate.bundle_inventory_sha256!=='216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d')return null;
+  const resources=path.join(bundle,'Contents/Resources');
+  const check=async(file,hash)=>{
+    assert.equal(await fs.realpath(file),file);
+    assert.ok((await fs.lstat(file)).isFile());
+    assert.equal(createHash('sha256').update(await fs.readFile(file)).digest('hex'),hash,'Database identity source changed');
+  };
+  await check(path.join(gate.candidate_source_root,'desktop/supervisor.cjs'),'b61d6c1ead9d79e536b8119623108698012d8effef4d94208711b1c19a78e141');
+  await check(path.join(resources,'app.asar'),'4f8c6dad1b174f6761887542d4f395c03226295499845466b87bcb4612f00822');
+  for(const [name,hash] of [['workspace_desktop.py',DATABASE_SOURCE.desktop_sha256],['workspace_native_mysql.py',DATABASE_SOURCE.mysql_sha256]]){
+    await check(path.join(gate.candidate_source_root,'python',name),hash);
+    await check(path.join(resources,'runtime/application/python',name),hash);
+  }
+  return DATABASE_SOURCE;
+}
+async function verifyDatabaseIdentity(row,rows,owner,observation){
+  const proof=row.database_identity;
+  assert.ok(owner.databaseIdentity===DATABASE_SOURCE&&proof&&!row.maintenance_operation);
+  assert.deepEqual(Object.keys(row).sort(),['created','database_identity','executable','isolation','listeners','pid','ports','ppid','sockets']);
+  assert.deepEqual(Object.keys(row.isolation).sort(),['HOME','RIEKE_PREFERENCES_DIR']);
+  assert.equal(rows.filter(item=>item.pid===row.pid).length,1);
+  assert.ok(Number.isFinite(row.created)&&row.created>0&&row.pid>0);
+  assert.deepEqual(Object.keys(proof).sort(),['operation','project_created','service_created','service_pid','session','source_commit']);
+  assert.equal(proof.operation,'database-machine-identity');assert.equal(proof.session,observation.session);
+  assert.equal(proof.source_commit,DATABASE_SOURCE.source_commit);
+  assert.equal(row.executable,'/usr/sbin/ioreg');
+  assert.ok([row.ports,row.sockets,row.listeners].every(items=>Array.isArray(items)&&!items.length));
+  const python=await fs.realpath(path.join(owner.bundle,'Contents/Resources/runtime/python/bin/python3.11'));
+  const ancestor=(pid,created,exe)=>{
+    const matches=rows.filter(item=>item.pid===pid);
+    assert.equal(matches.length,1);const parent=matches[0];
+    assert.ok(Number.isFinite(created)&&created>0&&parent.created===created&&parent.executable===exe);
+    assert.ok(!parent.maintenance_operation&&!parent.database_identity);return parent;
+  };
+  const project=ancestor(row.ppid,proof.project_created,python);
+  const service=ancestor(proof.service_pid,proof.service_created,python);
+  const root=ancestor(owner.rootPid,owner.rootCreated,path.join(owner.bundle,'Contents/MacOS/Disco'));
+  assert.ok(project.ppid===service.pid&&service.ppid===root.pid);
+  assert.equal(new Set([row.pid,project.pid,service.pid,root.pid]).size,4);
+  assert.ok(row.created>=project.created&&project.created>=service.created&&service.created>=root.created);
+}
+
 class OwnedProcesses {
-  constructor({python, bundle, home, preferences, userData, env, maintenance=null}) {
+  constructor({python, bundle, home, preferences, userData, env, maintenance=null, databaseIdentity=null}) {
+    assert.ok(databaseIdentity===null||databaseIdentity===DATABASE_SOURCE);this.databaseIdentity=databaseIdentity;
     Object.assign(this, {python, bundle, home, preferences, userData, env, maintenance});
     if(maintenance!==null) {
       assert.deepEqual(Object.keys(maintenance),['runtime_store_sha256']);
@@ -594,6 +748,7 @@ class OwnedProcesses {
     // cannot retrospectively acquire shutdown observation permission.
     const observation={phase:this.observationPhase,session:this.observationSession,
       singletons:[...this.singletonProofs.values()].filter(row=>row.pid===this.rootPid&&row.created===this.rootCreated)};
+    if(this.databaseIdentity)observation.database_identity=this.databaseIdentity;
     const {stdout} = await run(this.python, ['-I', '-B', '-c', PROBE, this.bundle, this.home,
       this.preferences, String(this.rootPid),String(this.rootCreated),JSON.stringify(this.maintenance),this.userData||'',
       JSON.stringify(observation)], {env:this.env, timeout:10000, maxBuffer:4*1024*1024});
@@ -637,8 +792,11 @@ class OwnedProcesses {
       this.singletonRefreshes.push(event);
     }
     for (const row of rows) {
+      if(this.records.get(row.pid+':'+row.created)?.database_identity)
+        assert.deepEqual(row.database_identity,this.records.get(row.pid+':'+row.created).database_identity);
       assert.ok(row.created > 0 && Number.isInteger(row.pid));
-      if(row.maintenance_operation) {
+      if(Object.hasOwn(row,'database_identity'))await verifyDatabaseIdentity(row,rows,this,observation);
+      else if(row.maintenance_operation) {
         assert.ok(this.maintenance&&Object.hasOwn(helperExecutables,row.maintenance_operation),'Unreviewed external helper operation');
         assert.equal(row.executable,await fs.realpath(helperExecutables[row.maintenance_operation]),'External helper executable differs');
       } else assert.ok(within(this.bundle, row.executable), 'Owned descendant executable escaped bundle');
@@ -721,8 +879,9 @@ class OwnedProcesses {
   async assertExited() {
     await this.stopObservation();
     assert.deepEqual(this.errors, [], 'Process observation incomplete');
-    // Pass only PID/creation identities as a file-free stdin payload.
-    const input = JSON.stringify([...this.records.values()].map(({pid,created}) => ({pid,created})));
+    // Pass PID/creation identities and only the stricter exit flag by stdin.
+    const input = JSON.stringify([...this.records.values()].map(({pid,created,database_identity}) =>
+      ({pid,created,...(database_identity?{database_identity:true}:{})})));
     const {stdout}=await run(this.python,['-I','-B','-c',EXIT_PROBE],{env:this.env,input});
     const alive=JSON.parse(stdout);
     assert.deepEqual(alive, [], 'Recorded owned processes survived normal Quit');
@@ -749,4 +908,4 @@ class OwnedProcesses {
   }
   snapshot() {return [...this.records.values()];}
 }
-module.exports = {OwnedProcesses, within, run};
+module.exports = {OwnedProcesses, within, run, databaseIdentityPolicy};

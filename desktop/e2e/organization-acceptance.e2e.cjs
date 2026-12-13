@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const {createHash,randomUUID} = require('node:crypto');
-const {OwnedProcesses,within,run} = require('./organization-ownership.cjs');
+const {OwnedProcesses,within,run,databaseIdentityPolicy} = require('./organization-ownership.cjs');
 const {OwnedApplication,safeMessage} = require('./organization-owned-launcher.cjs');
 const {showProjectSidebar,rendererId} = require('./renderer-target.cjs');
 const ROOT = path.resolve(__dirname,'../..');
@@ -413,6 +413,7 @@ class Acceptance {
     const preparedRuntime=await this.reserveRuntime();
     assert.equal(require('playwright/package.json').version,'1.63.0');
     this.owner=new OwnedProcesses({python:this.python,bundle:this.bundle,home:this.home,preferences:this.preferences,userData:this.userData,env:this.env,
+      databaseIdentity:this.runtimeStore?await databaseIdentityPolicy(this.gate,this.bundle):null,
       maintenance:this.runtimeStore?{runtime_store_sha256:this.gate.harness_files['desktop/runtime-store.py']}:null});
     this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap),preparedRuntime,generation:this.generation?.id});
     this.quitRequested=false;
