@@ -392,7 +392,7 @@ class SourceBoundary {
     },{timeout:120000});
     assert.equal(job.source_sha256,this.second.receipt.h5_sha256);assert.deepEqual(job.warnings||[],[]);assert.equal(job.requires_reconciliation||false,false);
     this.second.managed=await this.verifyManagedLibrary({projectsRoot:a.projects,projectPath:a.projectPath,projectUuid:a.project,
-      sourceSha256:job.source_sha256,storage:job.recording_storage});
+      sourceSha256:job.source_sha256,storage:job.recording_storage,companionSourceSha256:a.fixtureReceipt.h5_sha256});
     const overview=await a.api('/api/overview');assert.equal(overview.counts.epochs,126);assert.equal(overview.counts.cells,4);
     exactMembership(overview.sources.map(row=>row.source_sha256),[a.fixtureReceipt.h5_sha256,job.source_sha256],'Imported sources');
     const detail=await a.api('/api/data-stores/'+job.source_sha256);

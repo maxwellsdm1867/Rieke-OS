@@ -633,6 +633,13 @@ scientific identities, different H5 hashes, the same recorded Protocol ID and
 the original 63-epoch/2-cell/256-sample/10-kHz/pA oracle. Equal labels, timestamps
 and sample values are intentional; UUIDs and source hashes identify each input.
 
+After B completes, the managed-library verifier requires exactly the sealed A
+and B hashes in the registry. It independently checks both canonical source
+paths, file hashes, library ownership and sole owned-project consumer; a third
+or foreign entry fails. The B job's storage receipt must identify B. This bounded
+companion-source option is used only by the v5 second-import step; default
+baseline and first-import verification still require exactly one source.
+
 Ordinary UI imports A, runs an empty-All search and saves that selection through
 Export → Create pinned protocol. It verifies the saved selection's full immutable
 recipe against A before creating the pin. The new Main recipe keeps the All

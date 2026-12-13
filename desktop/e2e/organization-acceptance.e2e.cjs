@@ -54,10 +54,16 @@ async function regularFile(filename,root) {
   if(root)assert.ok(within(root,filename),'File must remain inside its source root');
   return filename;
 }
-async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,sourceSha256,storage}) {
+async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,sourceSha256,storage,companionSourceSha256}) {
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   assert.match(projectUuid||'',uuid,'Exact project UUID required');
   assert.match(sourceSha256||'',/^[0-9a-f]{64}$/,'Exact source hash required');
+  const expectedHashes=[sourceSha256];
+  if(companionSourceSha256!==undefined) {
+    assert.match(companionSourceSha256||'',/^[0-9a-f]{64}$/,'Exact companion source hash required');
+    assert.notEqual(companionSourceSha256,sourceSha256,'Two distinct sealed sources required');
+    expectedHashes.push(companionSourceSha256);
+  }
   await canonicalDirectory(projectsRoot,'Owned projects root');
   await canonicalDirectory(projectPath,'Owned project');
   assert.equal(path.dirname(projectPath),projectsRoot,'Project must be an immediate owned child');
@@ -81,15 +87,18 @@ async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,source
   assert.match(marker.library_uuid||'',uuid,'Library marker requires a UUID');
   const registry=await read(path.join(projectsRoot,'.disco-recordings.json'));
   assert.equal(registry.format,'disco-managed-recordings');assert.equal(registry.version,2);
-  assert.deepEqual(Object.keys(registry.recordings||{}),[sourceSha256],'Only the synthetic recording may be registered');
-  const entry=registry.recordings[sourceSha256];
-  assert.equal(entry.path,`recordings/${sourceSha256}/synthetic.h5`);
-  assert.equal(entry.owner_kind,'library');assert.equal(entry.owner_library_uuid,marker.library_uuid);
-  assert.deepEqual(entry.consumers,[{project_uuid:projectUuid,project_directory:path.basename(projectPath)}],
-    'Library consumer must identify exactly the owned project');
-  await regularFile(source,library);
-  assert.equal((await fs.stat(source)).nlink,1,'Synthetic source must not be hard-linked');
-  assert.equal(await fileSha(source),sourceSha256,'Managed source differs from sealed input');
+  assert.deepEqual(Object.keys(registry.recordings||{}).sort(),expectedHashes.sort(),'Only the exact sealed recording set may be registered');
+  for(const hash of expectedHashes) {
+    const entry=registry.recordings[hash],retained=path.join(library,hash,'synthetic.h5');
+    assert.equal(entry.path,`recordings/${hash}/synthetic.h5`);
+    assert.equal(entry.owner_kind,'library');assert.equal(entry.owner_library_uuid,marker.library_uuid);
+    assert.deepEqual(entry.consumers,[{project_uuid:projectUuid,project_directory:path.basename(projectPath)}],
+      'Library consumer must identify exactly the owned project');
+    await canonicalDirectory(path.dirname(retained),'Owned checksum directory');
+    await regularFile(retained,library);
+    assert.equal((await fs.stat(retained)).nlink,1,'Synthetic source must not be hard-linked');
+    assert.equal(await fileSha(retained),hash,'Managed source differs from sealed input');
+  }
   return {path:source,library_uuid:marker.library_uuid,project_uuid:projectUuid,sha256:sourceSha256};
 }
 async function cleanSource(root,commit,label,timeout) {

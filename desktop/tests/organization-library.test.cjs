@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
 const {createHash}=require('node:crypto'),{test}=require('node:test');
 const {verifyManagedLibrary}=require('../e2e/organization-acceptance.e2e.cjs');
+const {SourceBoundary}=require('../e2e/organization-source-boundary.cjs');
 const projectUuid='11111111-2222-4333-8444-555555555555',libraryUuid='66666666-7777-4888-9999-aaaaaaaaaaaa';
 const bytes=Buffer.from('inert synthetic source bytes'),sourceSha256=createHash('sha256').update(bytes).digest('hex');
 const writeJson=(file,value)=>fs.writeFile(file,JSON.stringify(value));
@@ -61,4 +62,66 @@ test('refuses a projects-root alias and a changed source hash',async t=>{
   const f=await fixture(t),alias=path.join(f.root,'projects-alias');await fs.symlink(f.args.projectsRoot,alias);
   await assert.rejects(verifyManagedLibrary({...f.args,projectsRoot:alias}));
   await fs.writeFile(f.source,'changed bytes');await assert.rejects(verifyManagedLibrary(f.args),/sealed input/);
+});
+
+async function pairedFixture(t) {
+  const f=await fixture(t),secondBytes=Buffer.from('distinct inert second source bytes');
+  const secondHash=createHash('sha256').update(secondBytes).digest('hex');
+  const secondSource=path.join(f.library,secondHash,'synthetic.h5');
+  await fs.mkdir(path.dirname(secondSource));await fs.writeFile(secondSource,secondBytes);
+  const secondEntry={...structuredClone(f.entry),path:`recordings/${secondHash}/synthetic.h5`};
+  f.registry.recordings[secondHash]=secondEntry;await writeJson(f.files.registry,f.registry);
+  const pairedArgs={...f.args,sourceSha256:secondHash,companionSourceSha256:sourceSha256,
+    storage:{...f.args.storage,path:secondSource,sha256:secondHash}};
+  return {...f,secondHash,secondSource,secondEntry,pairedArgs};
+}
+test('second-import library admission verifies real retained A+B files while default remains singleton',async t=>{
+  const f=await pairedFixture(t);
+  assert.deepEqual(await verifyManagedLibrary(f.pairedArgs),{path:f.secondSource,library_uuid:libraryUuid,
+    project_uuid:projectUuid,sha256:f.secondHash});
+  await assert.rejects(verifyManagedLibrary(f.args),/exact sealed recording set/);
+  const {companionSourceSha256,...withoutCompanion}=f.pairedArgs;
+  await assert.rejects(verifyManagedLibrary(withoutCompanion),/exact sealed recording set/);
+  await assert.rejects(verifyManagedLibrary({...f.pairedArgs,companionSourceSha256:f.secondHash}),/distinct/);
+});
+test('actual second-import step passes sealed A+B to the real filesystem verifier',async t=>{
+  const f=await pairedFixture(t);let submitted=false;
+  const control={click:async()=>{},isVisible:async()=>false,waitFor:async()=>{},count:async()=>1};
+  control.getByRole=()=>control;
+  const firstJob={job_uuid:projectUuid,status:'complete'};
+  const secondJob={job_uuid:libraryUuid,status:'complete',source_sha256:f.secondHash,warnings:[],
+    recording_storage:f.pairedArgs.storage};
+  const warning={code:'experiment_identity_restored',parser_uuid:projectUuid,source_uuid:libraryUuid};
+  const a={projects:f.args.projectsRoot,projectPath:f.args.projectPath,project:projectUuid,
+    fixtureReceipt:{h5_sha256:sourceSha256},assertActive:()=>{},poll:fn=>fn(),
+    page:{getByRole:()=>control,locator:()=>control,
+      waitForEvent:async()=>({setFiles:async input=>{assert.equal(input,f.secondSource);submitted=true;}})},
+    api:async route=>{
+      if(route==='/api/jobs')return {jobs:submitted?[firstJob,secondJob]:[firstJob]};
+      if(route==='/api/overview')return {counts:{epochs:126,cells:4},sources:[{source_sha256:sourceSha256},{source_sha256:f.secondHash}]};
+      assert.equal(route,'/api/data-stores/'+f.secondHash);return {parser:{warnings:[warning]}};
+    }};
+  const scenario=new SourceBoundary(a,{verifyManagedLibrary});
+  // Only UI/API and the separately tested fixture/main views are inert seams;
+  // importSecond and managed-library admission execute unchanged on real files.
+  scenario.fixture=async()=>{};scenario.mainSnapshot=async()=>({sealed:true});
+  scenario.second={input:f.secondSource,receipt:{h5_sha256:f.secondHash},
+    oracle:{animal_uuid:projectUuid,experiment_uuid:libraryUuid}};
+  const result=await scenario.importSecond();
+  assert.equal(result.source_sha256,f.secondHash);assert.equal(scenario.second.managed.path,f.secondSource);
+});
+for(const [name,change] of [
+  ['third registration',async f=>{f.registry.recordings['f'.repeat(64)]=structuredClone(f.entry);}],
+  ['missing retained A',async f=>{delete f.registry.recordings[sourceSha256];}],
+  ['foreign retained A path',async f=>{f.entry.path='../foreign/synthetic.h5';}],
+  ['foreign retained A library',async f=>{f.entry.owner_library_uuid=projectUuid;}],
+  ['foreign retained A consumer',async f=>{f.entry.consumers[0].project_uuid=libraryUuid;}],
+  ['foreign B consumer',async f=>{f.secondEntry.consumers[0].project_directory='foreign';}],
+  ['changed retained A bytes',async f=>{await fs.writeFile(f.source,'changed A');}],
+  ['changed B bytes',async f=>{await fs.writeFile(f.secondSource,'changed B');}],
+  ['linked retained A',async f=>{const target=path.join(f.root,'retained-A');await fs.rename(f.source,target);await fs.symlink(target,f.source);}],
+  ['hardlinked retained A',async f=>{await fs.link(f.source,path.join(f.root,'extra-A-link'));}],
+])test('paired admission refuses '+name,async t=>{
+  const f=await pairedFixture(t);await change(f);await writeJson(f.files.registry,f.registry);
+  await assert.rejects(verifyManagedLibrary(f.pairedArgs));
 });
