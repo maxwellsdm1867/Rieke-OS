@@ -1,0 +1,50 @@
+{
+  "format": "disco-cycle-guard-validation",
+  "version": 1,
+  "source_commit": "59aca667135f692535ad8e96400061b1a1f52c03",
+  "source_base": "f1c4250c2d6306b9a1d955a2e970d03ed15b1f74",
+  "source_clean": true,
+  "created_at": "2026-12-12T17:21:18.779762+00:00",
+  "application_changed": false,
+  "scientific_baseline_changed": false,
+  "baseline_commit": "892a0b2f9dc5576ffc7c526bad18ec90819eabde",
+  "reviewed_cycle_edges": 181,
+  "reviewed_cycle_pairs_sha256": "37852d6e80362b5c01a5d95117c35d3fdb6a5b6a1fc7ee1042fa63c363357c8a",
+  "earlier_failures_preserved": [
+    "Focused control expected a different deterministic cycle return path; corrected assertion, product guard behavior unchanged.",
+    "Existing unsupported-version control listed version6; moved unknown-version control to7 after deliberate version6 support.",
+    "Synthetic verifier timeout cleanup was unconfirmed under sandbox; child74443 was later verified absent; full37 tests passed with process-group permissions."
+  ],
+  "scope_limits": [
+    "Static cross-owner dependencies only, including composition paths; intra-owner cycles and runtime call graphs are outside scope.",
+    "Candidate-controlled catalog/guard/tests still require trusted independent policy review.",
+    "No app, database, performance or native qualification execution.",
+    "No push or merge."
+  ],
+  "checks": {
+    "architecture_tests": {
+      "status": "passed",
+      "tests": 114
+    },
+    "verifier_and_integration_tests": {
+      "status": "passed",
+      "tests": 37,
+      "execution": "process-group observation permitted"
+    },
+    "real_python_guard": {
+      "status": "passed",
+      "checked": [
+        "metadata",
+        "python"
+      ]
+    },
+    "unified_plan": {
+      "status": "planned",
+      "head": "59aca667135f692535ad8e96400061b1a1f52c03",
+      "architecture_guard_test_selected": true
+    }
+  },
+  "original_receipt_sha256": "26ccb354682afc1eaaa6942731bfbcd9a5f1713b3cce74dcdeb9f10da20c17a6",
+  "retained_raw_evidence": "/Users/maxwellsdm/Documents/Codex/disco-agent-native-20261211/evidence/cycle-guard",
+  "attribution": "Historical local source-validation summary for the named commit; later documentation commits and hosted CI have separate identities."
+}

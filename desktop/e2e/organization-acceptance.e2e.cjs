@@ -8,19 +8,128 @@ const os = require('node:os');
 const {createHash,randomUUID} = require('node:crypto');
 const {OwnedProcesses,within,run} = require('./organization-ownership.cjs');
 const {OwnedApplication,safeMessage} = require('./organization-owned-launcher.cjs');
+const {showProjectSidebar,rendererId} = require('./renderer-target.cjs');
 const ROOT = path.resolve(__dirname,'../..');
 const SOURCE_FILES = ['desktop/e2e/organization-acceptance.e2e.cjs',
-  'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs','tools/organization_e2e_fixture.py',
+  'desktop/e2e/organization-ownership.cjs','desktop/e2e/organization-owned-launcher.cjs',
+  'desktop/e2e/renderer-target.cjs','tools/organization_e2e_fixture.py',
   'tools/organization_e2e_readback.py','desktop/e2e/ORGANIZATION-ACCEPTANCE.md'];
+const RUNTIME_FILES=['desktop/runtime-generations.cjs','desktop/runtime-store.py',
+  'desktop/bootstrap.cjs','desktop/updater-validation.cjs','desktop/physical-fs.cjs'];
 const LAUNCHER_DEPENDENCIES={
   'lib/coreBundle.js':'549070af3acabb3efcc4f55bfe6210f9f7c2fcf633cf7eaa59bfe60719969171',
   'types/types.d.ts':'2806f6d7810fba0306066d500cd716a6d1128d90af2c3cf71723e3ea0a8904c4',
 };
 const STEPS = ['preflight','clone','launch','project','import','pages','tree-selection',
   'trace','group-save','export','readback','first-quit','reopen','reopened-readback','final-quit','immutability'];
+const MASK='mask-json-roundtrip-v1';
+const CHECKER='tools/organization_mask_readback.py';
+const MASK_STEPS=[...STEPS.slice(0,9),'mask-roundtrip','mask-readback','first-quit',
+  'mask-reopen','reopened-mask-readback','final-quit','immutability'];
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fileSha = async name => sha(await fs.readFile(name));
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
+
+function gateVersion(gate) {
+  assert.equal(gate.format,'disco-organization-execution-gate');
+  assert.ok([1,2,3].includes(gate.version),'Unsupported organization execution gate version');
+  if(gate.version===3) {
+    assert.equal(gate.scenario,MASK,'Explicit mask gate required');
+    assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip']);
+  }
+}
+async function canonicalDirectory(root,label) {
+  assert.ok(typeof root==='string'&&path.isAbsolute(root)&&path.resolve(root)===root,`${label} must be an absolute canonical path`);
+  assert.ok((await fs.lstat(root)).isDirectory(),`${label} must be a regular directory`);
+  assert.equal(await fs.realpath(root),root,`${label} must not traverse symbolic links`);
+  return root;
+}
+async function regularFile(filename,root) {
+  assert.ok(path.isAbsolute(filename)&&path.resolve(filename)===filename,'Regular file requires an absolute canonical path');
+  assert.ok((await fs.lstat(filename)).isFile(),'Expected a regular file');
+  assert.equal(await fs.realpath(filename),filename,'File must not traverse symbolic links');
+  if(root)assert.ok(within(root,filename),'File must remain inside its source root');
+  return filename;
+}
+async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,sourceSha256,storage}) {
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  assert.match(projectUuid||'',uuid,'Exact project UUID required');
+  assert.match(sourceSha256||'',/^[0-9a-f]{64}$/,'Exact source hash required');
+  await canonicalDirectory(projectsRoot,'Owned projects root');
+  await canonicalDirectory(projectPath,'Owned project');
+  assert.equal(path.dirname(projectPath),projectsRoot,'Project must be an immediate owned child');
+  const library=path.join(projectsRoot,'recordings'),directory=path.join(library,sourceSha256);
+  const source=path.join(directory,'synthetic.h5');
+  assert.equal(storage?.kind,'managed_library');assert.equal(storage.verified,true);
+  assert.equal(storage.path,source,'Managed source must be the exact synthetic library file');
+  assert.equal(storage.library_path,library);assert.equal(storage.sha256,sourceSha256);
+  await canonicalDirectory(library,'Owned recording library');
+  await canonicalDirectory(directory,'Owned checksum directory');
+  const read=async filename=>{
+    await regularFile(filename,projectsRoot);
+    const stat=await fs.stat(filename);assert.ok(stat.size<=1024*1024,'Bounded library metadata required');
+    return JSON.parse(await fs.readFile(filename,'utf8'));
+  };
+  const project=await read(path.join(projectPath,'project.json'));
+  assert.equal(project.format,'recording-project');assert.equal(project.version,1);
+  assert.equal(project.project_uuid,projectUuid,'Project manifest identity differs');
+  const marker=await read(path.join(library,'.disco-library.json'));
+  assert.equal(marker.format,'disco-recording-library');assert.equal(marker.version,1);
+  assert.match(marker.library_uuid||'',uuid,'Library marker requires a UUID');
+  const registry=await read(path.join(projectsRoot,'.disco-recordings.json'));
+  assert.equal(registry.format,'disco-managed-recordings');assert.equal(registry.version,2);
+  assert.deepEqual(Object.keys(registry.recordings||{}),[sourceSha256],'Only the synthetic recording may be registered');
+  const entry=registry.recordings[sourceSha256];
+  assert.equal(entry.path,`recordings/${sourceSha256}/synthetic.h5`);
+  assert.equal(entry.owner_kind,'library');assert.equal(entry.owner_library_uuid,marker.library_uuid);
+  assert.deepEqual(entry.consumers,[{project_uuid:projectUuid,project_directory:path.basename(projectPath)}],
+    'Library consumer must identify exactly the owned project');
+  await regularFile(source,library);
+  assert.equal((await fs.stat(source)).nlink,1,'Synthetic source must not be hard-linked');
+  assert.equal(await fileSha(source),sourceSha256,'Managed source differs from sealed input');
+  return {path:source,library_uuid:marker.library_uuid,project_uuid:projectUuid,sha256:sourceSha256};
+}
+async function cleanSource(root,commit,label,timeout) {
+  assert.match(commit||'',/^[0-9a-f]{40}$/,`${label} requires an exact commit SHA`);
+  await canonicalDirectory(root,label);
+  const options={cwd:root,timeout};
+  assert.equal((await run('git',['rev-parse','--show-toplevel'],options)).stdout.trim(),root,`${label} must be the Git checkout root`);
+  assert.equal((await run('git',['rev-parse','HEAD'],options)).stdout.trim(),commit,`${label} commit differs`);
+  assert.equal((await run('git',['status','--porcelain','--untracked-files=all'],options)).stdout.trim(),'',`${label} must be committed and clean`);
+}
+async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
+  gateVersion(gate);
+  const reviewedFiles=gate.version>=2?[...SOURCE_FILES,...RUNTIME_FILES]:SOURCE_FILES;
+  if(gate.version===3)reviewedFiles.push(CHECKER);
+  if(gate.version===1) {
+    const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
+    const {stdout:dirty}=await run('git',['status','--porcelain','--untracked-files=all'],{cwd:harnessRoot,timeout});
+    assert.equal(dirty.trim(),'','Harness source must be committed and clean');
+    assert.equal(head.trim(),gate.candidate_commit);
+  } else {
+    await cleanSource(harnessRoot,gate.harness_commit,'Harness source',timeout);
+    await cleanSource(gate.candidate_source_root,gate.candidate_commit,'Candidate source',timeout);
+    assert.deepEqual(Object.keys(gate.harness_files||{}).sort(),[...reviewedFiles].sort(),'Complete reviewed harness file set required');
+  }
+  for(const relative of reviewedFiles) {
+    const filename=path.join(harnessRoot,relative);
+    if(gate.version>=2)await regularFile(filename,harnessRoot);
+    assert.equal(await fileSha(filename),gate.harness_files[relative],gate.version>=2?`Harness hash differs: ${relative}`:undefined);
+    if(gate.version>=2&&RUNTIME_FILES.includes(relative)) {
+      const candidateFile=path.join(gate.candidate_source_root,relative);
+      await regularFile(candidateFile,gate.candidate_source_root);
+      assert.equal(await fileSha(candidateFile),gate.harness_files[relative],`Runtime preparation differs from packaged source: ${relative}`);
+    }
+  }
+  return {harness_commit:gate.version>=2?gate.harness_commit:gate.candidate_commit,
+    candidate_commit:gate.candidate_commit,harness_source_root:harnessRoot,
+    candidate_source_root:gate.version>=2?gate.candidate_source_root:harnessRoot};
+}
+function verifyCandidateManifest(gate,manifest) {
+  gateVersion(gate);
+  assert.equal(manifest.source_commit,gate.candidate_commit,'Packaged candidate source differs');
+  assert.equal(manifest.source_dirty,false,'Packaged candidate source must be clean');
+}
 
 async function inventory(root) {
   root = await fs.realpath(root);
@@ -47,6 +156,10 @@ function argumentsFrom(argv) {
   const values = {};
   for (let i=0;i<argv.length;i+=2) {
     const key=argv[i]?.replace(/^--/,'');
+    if(argv[i]==='--scenario') {
+      assert.ok(!values.scenario&&argv[i+1]===MASK,'Only one explicit mask scenario is supported');
+      values.scenario=MASK;continue;
+    }
     assert.ok(argv[i]?.startsWith('--')&&allowed.has(key)&&argv[i+1]&&!values[key], 'Explicit unique path arguments required');
     assert.ok(path.isAbsolute(argv[i+1]),'Use absolute paths'); values[key]=argv[i+1];
   }
@@ -54,16 +167,55 @@ function argumentsFrom(argv) {
   return values;
 }
 
+// Runs inside the owned Electron main context. Never use the baseline export matcher.
+function armMaskDownload({session},{owner,url,filename}) {
+  global.__organizationMask=new Promise(resolve=>session.fromPartition('rieke-desktop').once('will-download',(event,item,contents)=>{
+    if(contents?.id!==owner||item.getURL()!==url) {
+      event.preventDefault();resolve({state:'unexpected-download'});return;
+    }
+    item.setSavePath(filename);
+    item.once('done',(_event,state)=>resolve({state,path:item.getSavePath(),url:item.getURL(),owner:contents.id}));
+  }));
+}
+
+function canonicalMask(value) {
+  assert.equal(value.epochs.length,63);
+  return {...value,epochs:[...value.epochs].sort((a,b)=>a.epoch_uuid.localeCompare(b.epoch_uuid))};
+}
+
+function negativeMasks(expected) {
+  const foreign='00000000-0000-4000-8000-000000000000';
+  const change=fn=>{const copy=structuredClone(expected);fn(copy);return JSON.stringify(copy);};
+  const membership='Mask must match exactly the current query membership; no partial import was applied';
+  return [
+    ['truncated',JSON.stringify(expected).slice(0,-1),'The selected file is not valid JSON. Choose a Recording Selection Mask v1 file.',true],
+    ['protocol',change(x=>x.protocol_uuid=foreign),'This mask belongs to a different protocol. Open that protocol before importing it.',true],
+    ['foreign',change(x=>x.epochs[0].epoch_uuid=foreign),membership],
+    ['missing',change(x=>x.epochs.pop()),membership],
+    ['duplicate',change(x=>x.epochs[1].epoch_uuid=x.epochs[0].epoch_uuid),'Mask has a noncanonical or duplicate epoch UUID'],
+    ['boolean',change(x=>x.epochs[0].included=1),'Mask epochs require exactly epoch_uuid and a Boolean included value'],
+    ['source',change(x=>x.source_revisions=['0'.repeat(64)]),'Mask source revisions differ from the current main database query']
+  ];
+}
+
 class Acceptance {
   constructor(args) {
     this.args=args; this.page=null; this.app=null; this.process=null; this.owner=null;
     this.abort=false; this.responses=[]; this.pending=[]; this.quitRequested=false;
-    this.controllerReads=new Set();this.requestSequence=0;
+    this.controllerReads=new Set();this.requestSequence=0;this.observedPages=new WeakSet();
+    this.maskRequestStates=new Map();this.maskReadWaiters=new Set();this.observerOwners=new WeakMap();
+    this.observerOwnerSequence=0;this.observationOrder=0;this.maskFenceSequence=0;this.maskObservationLabel='startup';
     this.receipt={format:'disco-organization-acceptance',version:1,status:'unrun',
       started_at:new Date().toISOString(),checks:STEPS.map(name=>({name,status:'unrun'})),
       failures:[],limits:['Synthetic correctness only; no performance or release qualification.',
       'Only owned native project-folder chooser return is substituted; no HTTP or scientific mocks.',
       'No paused legacy/Ovation/newH5port/nativeexport experiment.']};
+    if(args.scenario!==undefined) {
+      assert.equal(args.scenario,MASK);
+      this.mask=true;this.maskWrites=[];
+      Object.assign(this.receipt,{format:'disco-organization-mask-roundtrip',scenario:MASK,
+        checks:MASK_STEPS.map(name=>({name,status:'unrun'}))});
+    }
   }
   async write() {
     await fs.writeFile(path.join(this.args.output,'receipt.json'),JSON.stringify(this.receipt,(_key,value)=>typeof value==='string'&&/(?:wss?:|Debugger listening|DevTools listening)/i.test(value)?'[debug endpoint text withheld]':value,2)+'\n',{mode:0o600});
@@ -93,13 +245,20 @@ class Acceptance {
     assert.equal(await fileSha(this.args.gate),this.receipt.gate_sha256);
     assert.equal(await fileSha(path.join(this.args['fixture-directory'],'fixture-receipt.json')),this.receipt.fixture_receipt_sha256);
     assert.equal(await fileSha(this.oraclePath),this.fixtureReceipt.oracle_sha256);
-    for(const relative of SOURCE_FILES)assert.equal(await fileSha(path.join(ROOT,relative)),this.gate.harness_files[relative]);
-    assert.equal((await run('git',['rev-parse','HEAD'],{cwd:ROOT,timeout:this.budget(10000)})).stdout.trim(),this.gate.candidate_commit);
-    assert.equal((await run('git',['status','--porcelain'],{cwd:ROOT,timeout:this.budget(10000)})).stdout.trim(),'');
+    await this.recheckSources();
+    const manifest=JSON.parse(await fs.readFile(path.join(this.gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
+    verifyCandidateManifest(this.gate,manifest);
+  }
+  async recheckSources() {
+    return verifySourceBindings(this.gate,ROOT,{timeout:this.budget(10000)});
   }
   async step(name,fn) {
+    if(this.mask)this.maskObservationLabel=name;
     this.assertActive(); const item=this.receipt.checks.find(row=>row.name===name); item.status='running'; await this.write();
-    try {item.evidence=await fn(); this.assertActive(); item.status='passed';}
+    try {
+      // Changed source blocks new work, but never prevents orderly teardown.
+      if(this.gate&&name!=='first-quit'&&name!=='final-quit')await this.recheckSources();
+      item.evidence=await fn(); this.assertActive(); item.status='passed';}
     catch(error) {item.status='failed'; item.message=error.message; throw error;}
     finally {await this.write();}
   }
@@ -108,7 +267,8 @@ class Acceptance {
     do {this.assertActive(); const value=await fn(); if(value)return value; await delay(200);}while(Date.now()<end);
     throw Error('Bounded workflow observation timed out');
   }
-  async api(endpoint,body) {
+  async api(endpoint,body,{timeout=20000}={}) {
+    assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=20000,'Bounded API read timeout required');
     this.assertActive();
     assert.ok(endpoint.startsWith('/api/')&&!endpoint.includes('://'));
     assert.ok(body===undefined||endpoint==='/api/annotations/read','Only allowlisted read POST is permitted');
@@ -118,28 +278,28 @@ class Acceptance {
         headers:{'Content-Type':'application/json','X-Workspace-Request':'1'},
         ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(timeout)});
       const value=await response.json();if(!response.ok)throw Error(value.error||`Read failed ${response.status}`);return value;
-    },{endpoint,body,timeout:this.budget(20000)});}finally{this.controllerReads.delete(endpoint);}
+    },{endpoint,body,timeout:this.budget(timeout)});}finally{this.controllerReads.delete(endpoint);}
   }
   async screenshot(name) {await this.page.screenshot({path:path.join(this.args.output,name+'.png')});}
   async preflight() {
     // Execution requires the exact parent-approved package/runtime/fixture gate below.
     const gate=JSON.parse(await fs.readFile(this.args.gate,'utf8')); this.gate=gate;
-    assert.equal(gate.format,'disco-organization-execution-gate'); assert.equal(gate.version,1);
+    gateVersion(gate);
+    assert.equal(gate.version===3,!!this.mask,'Selector and v3 gate must agree');
+    if(gate.version>=2)await regularFile(this.args.gate);
     await this.verifyLauncherDependencies();
     assert.equal(gate.parent_review,'approved'); assert.equal(gate.status,'passed');
     assert.ok(gate.quiet_window_reference&&Date.parse(gate.valid_until)>Date.now(),'Current reviewed quiet window required');
     assert.equal(gate.candidate_bundle,await fs.realpath(this.args['candidate-bundle']));
-    const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:ROOT});
-    const {stdout:dirty}=await run('git',['status','--porcelain'],{cwd:ROOT});
-    assert.equal(dirty.trim(),'','Harness source must be committed and clean'); assert.equal(head.trim(),gate.candidate_commit);
-    for(const relative of SOURCE_FILES) assert.equal(await fileSha(path.join(ROOT,relative)),gate.harness_files[relative]);
+    const sources=await verifySourceBindings(gate);
     for(const name of ['mapped_checks','source_closure','assembled_closure','native_audit','relocated_imports']) {
       const evidence=gate.evidence[name]; assert.equal(evidence.status,'passed'); assert.equal(evidence.candidate_commit,gate.candidate_commit);
+      if(gate.version>=2)await regularFile(evidence.path);
       assert.equal(await fileSha(evidence.path),evidence.sha256,`Evidence changed: ${name}`);
     }
     this.initial=await inventory(gate.candidate_bundle); assert.equal(this.initial.sha256,gate.bundle_inventory_sha256);
     this.manifest=JSON.parse(await fs.readFile(path.join(gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
-    assert.equal(this.manifest.source_commit,gate.candidate_commit); assert.equal(this.manifest.source_dirty,false);
+    verifyCandidateManifest(gate,this.manifest);
     assert.equal(this.manifest.parser_commit,'5dc9018ff754e1a01f60d929ceaf4e7f40815e70');
     const parserPath=path.join(gate.candidate_bundle,gate.packaged_parser_relative);
     assert.ok(within(gate.candidate_bundle,await fs.realpath(parserPath)));
@@ -156,7 +316,8 @@ class Acceptance {
     assert.equal(this.oracle.format,'disco-organization-oracle'); assert.equal(this.oracle.epochs.length,63);
     assert.equal(gate.local_author,'select-existing-default');
     assert.deepEqual(gate.extra_environment_keys,[],'No inherited app credentials or custom environment');
-    this.receipt.candidate_commit=gate.candidate_commit; this.receipt.gate_sha256=await fileSha(this.args.gate);
+    Object.assign(this.receipt,sources); this.receipt.execution_gate_version=gate.version;
+    this.receipt.gate_sha256=await fileSha(this.args.gate);
     this.receipt.bundle_inventory_sha256=this.initial.sha256; this.receipt.fixture_receipt_sha256=gate.fixture_receipt_sha256;
     return {source_clean:true,source_package_fixture_bound:true,prerequisite_evidence_verified:true};
   }
@@ -169,6 +330,8 @@ class Acceptance {
     for(const folder of [path.dirname(this.bundle),this.userData,this.preferences,this.projects,this.downloads])await fs.mkdir(folder,{recursive:true,mode:0o700});
     await run('/usr/bin/ditto',[this.gate.candidate_bundle,this.bundle],{timeout:this.budget(90000)});
     assert.equal((await inventory(this.bundle)).sha256,this.initial.sha256);
+    this.frontDoor=this.bundle;
+    if(this.gate.version>=2)await this.prepareRuntime();
     this.python=path.join(this.bundle,'Contents/Resources/runtime/python/bin/python3.11');
     assert.ok(within(this.bundle,await fs.realpath(this.python)));
     // No process.env spread. USER/LOGNAME retain the current local identity only.
@@ -179,52 +342,331 @@ class Acceptance {
     this.tag='organization-'+randomUUID(); this.projectName='Organization acceptance '+randomUUID().slice(0,8);
     this.projectPath=path.join(this.projects,'synthetic-project');
     await fs.writeFile(path.join(this.args.output,'bundle-inventory.json'),JSON.stringify(this.initial,null,2));
-    return {fresh_owned_home:true,clone_inventory_equal:true};
+    return {fresh_owned_home:true,clone_inventory_equal:true,...(this.runtimeStore?{managed_generation_prepared:true}: {})};
+  }
+  async prepareRuntime() {
+    const {RuntimeGenerations,runtimeStore}=require('../runtime-generations.cjs');
+    const root=runtimeStore(this.home);assert.ok(within(this.home,root),'Runtime store must remain in the owned home');
+    this.runtimeStore=new RuntimeGenerations({root,python:path.join(this.frontDoor,'Contents/Resources/runtime/python/bin/python3.11')});
+    const staged=await this.runtimeStore.stage(this.frontDoor);
+    const selected=(await this.runtimeStore.activate(staged)).generation;
+    assert.match(selected.id,/^[a-f0-9]{64}$/);
+    const expected=path.join(root,'generations',selected.id,'Disco.app');
+    assert.equal(selected.bundle,expected);assert.equal(await fs.realpath(selected.bundle),expected);
+    verifyCandidateManifest(this.gate,selected.manifest);
+    assert.equal((await inventory(selected.bundle)).sha256,this.initial.sha256,'Managed runtime differs from the reviewed bundle');
+    this.generation=selected;this.bundle=selected.bundle;
+    this.receipt.runtime_generation={id:selected.id,bundle:selected.bundle,source_commit:selected.manifest.source_commit,inventory_sha256:this.initial.sha256};
+  }
+  async verifyAdmission(retired=false) {
+    if(!this.runtimeStore)return {};
+    assert.ok(this.admissionToken&&this.app?.child?.pid&&this.app.rootCreated,'Runtime admission identity unavailable');
+    const read=async directory=>{
+      const file=path.join(this.runtimeStore.root,directory,this.admissionToken+'.json');
+      await regularFile(file,this.runtimeStore.root);return JSON.parse(await fs.readFile(file,'utf8'));
+    };
+    let record;
+    try {record=await read('admissions');}
+    catch(error) {if(!retired||error.code!=='ENOENT')throw error;record=await read('outcomes');}
+    assert.ok(record.id===this.generation.id&&record.profile===this.userData&&record.selected_profile===this.userData&&
+      record.pid===this.app.child.pid&&record.created_at===this.app.rootCreated,'Runtime admission does not identify the owned session');
+    if(retired)assert.equal(record.retired,true,'Ordinary Quit did not retire the runtime admission');
+    else assert.notEqual(record.retired,true,'Runtime admission retired before scientific readiness');
+    return retired?{runtime_admission_retired:true}:{runtime_admission_verified:true};
+  }
+  async reserveRuntime() {
+    if(!this.runtimeStore)return undefined;
+    const prepared=await this.runtimeStore.prepareLaunch({profile:this.userData,generation:this.generation});
+    // Reserving consumes this preparation pin. Reopen requests a new admission.
+    this.generation={...this.generation,preparation:undefined};
+    const {preparedRuntimeArguments}=require('./organization-owned-launcher.cjs');
+    const args=preparedRuntimeArguments(prepared,{bundle:this.bundle,userData:this.userData,generation:this.generation.id});
+    this.admissionToken=args[1].slice('--disco-runtime-admission='.length);
+    return prepared;
   }
   async launch() {
     this.assertActive();await this.recheckBindings();
     this.responses=[];this.pending=[];
+    const preparedRuntime=await this.reserveRuntime();
     assert.equal(require('playwright/package.json').version,'1.63.0');
-    this.owner=new OwnedProcesses({python:this.python,bundle:this.bundle,home:this.home,preferences:this.preferences,env:this.env});
-    this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap)});
+    this.owner=new OwnedProcesses({python:this.python,bundle:this.bundle,home:this.home,preferences:this.preferences,userData:this.userData,env:this.env,
+      maintenance:this.runtimeStore?{runtime_store_sha256:this.gate.harness_files['desktop/runtime-store.py']}:null});
+    this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap),preparedRuntime,generation:this.generation?.id});
     this.quitRequested=false;
     try {await this.app.start();}finally{this.process=this.app.process();}
-    this.page=await this.app.firstWindow({timeout:this.budget(45000)});this.page.setDefaultTimeout(this.budget(20000));
+    // Bind the new service before restored renderers can issue observed reads.
+    // Captured initiation identities are never relabeled after attachment.
+    if(this.mask)await this.bindLaunchSession();
+    await this.bindRenderer();
     await this.owner.capture();
-    const actual=await this.app.evaluate(({app,BrowserWindow})=>({packaged:app.isPackaged,name:app.getName(),version:app.getVersion(),
+    const actual=await this.app.evaluate(({app})=>({packaged:app.isPackaged,name:app.getName(),version:app.getVersion(),
       appPath:app.getAppPath(),home:process.env.HOME,userData:app.getPath('userData'),preferences:process.env.RIEKE_PREFERENCES_DIR,
-      electron:process.versions.electron,window:BrowserWindow.getAllWindows()[0]?.webContents.getLastWebPreferences()}));
+      electron:process.versions.electron}));
     assert.equal(actual.packaged,true); assert.equal(actual.name,'DISCO'); assert.equal(actual.version,this.manifest.application_version);
     assert.equal(actual.home,this.home); assert.equal(actual.userData,this.userData); assert.equal(actual.preferences,this.preferences);
     assert.ok(within(this.bundle,actual.appPath)); assert.equal(actual.electron,'44.9.2');
-    const preferences=await this.app.evaluate(({BrowserWindow})=>{
-      const value=BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
-      return {sandbox:value.sandbox,contextIsolation:value.contextIsolation,nodeIntegration:value.nodeIntegration,webSecurity:value.webSecurity};
-    });
-    assert.deepEqual(preferences,{sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true});
-    this.page.on('pageerror',error=>this.receipt.failures.push({kind:'pageerror',message:error.message}));
-    this.page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
-    this.page.on('request',request=>{
+    if(!this.firstSession)await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
+    assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
+    if(!this.mask)await this.bindLaunchSession();
+    await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
+    return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true,...await this.verifyAdmission()};
+  }
+  async bindLaunchSession() {
+    const filename=path.join(this.userData,'desktop-service.json');
+    const end=this.mask?Date.now()+this.budget(45000):null;
+    const remaining=()=>{assert.ok(Date.now()<end,'Owned service binding deadline');return end-Date.now();};
+    const read=async()=>{
+      try{
+        if(this.mask)await regularFile(filename,this.userData);
+        return JSON.parse(await fs.readFile(filename,'utf8'));
+      }
+      catch(error){if(this.mask&&error.code==='ENOENT')return false;throw error;}
+    };
+    const service=this.mask?await this.poll(read,{timeout:remaining()}):await read();
+    assert.ok(within(this.bundle,service.executable));assert.ok(service.session_id);
+    if(this.mask) {
+      assert.match(service.session_id,/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+      assert.notEqual(service.session_id,this.firstSession,'Reopen must bind a new service session before observation');
+      assert.deepEqual(Object.keys(service).sort(),['application_version','entry','executable','pid','port','session_id','source_commit']);
+      assert.equal(service.source_commit,this.gate.candidate_commit);assert.equal(service.source_commit,this.manifest.source_commit);
+      assert.equal(service.application_version,this.manifest.application_version);
+      const runtime=path.join(this.bundle,'Contents/Resources/runtime');
+      assert.equal(service.executable,await fs.realpath(path.join(runtime,'python/bin/python3.11')));
+      assert.equal(service.entry,await fs.realpath(path.join(runtime,'application/python/workspace_desktop.py')));
+      assert.ok(Number.isInteger(service.pid)&&service.pid>0&&Number.isInteger(service.port)&&service.port>0&&service.port<65536);
+      const rootPid=this.owner.rootPid,rootCreated=this.owner.rootCreated,rootExe=await fs.realpath(path.join(this.bundle,'Contents/MacOS/Disco'));
+      assert.equal(rootPid,this.process.pid);assert.equal(rootCreated,this.app.rootCreated);
+      const identity=rows=>{
+        const roots=rows.filter(row=>row.pid===rootPid),backends=rows.filter(row=>row.pid===service.pid);
+        assert.equal(roots.length,1);assert.equal(backends.length,1);
+        assert.equal(roots[0].created,rootCreated);assert.equal(roots[0].executable,rootExe);assert.equal(roots[0].ppid,process.pid);
+        const backend=backends[0];assert.equal(backend.ppid,rootPid);assert.equal(backend.executable,service.executable);
+        assert.ok(Number.isFinite(backend.created)&&backend.created>0);return backend;
+      };
+      let birth;
+      const backend=await this.poll(async()=>{
+        remaining();
+        const before=identity(await this.owner.capture());
+        remaining();
+        if(birth===undefined)birth=before.created;else assert.equal(before.created,birth,'Root backend PID identity changed');
+        assert.deepEqual(await read(),service,'Root service record changed during binding');
+        const after=identity(await this.owner.capture());assert.equal(after.created,birth,'Root backend PID identity changed');
+        remaining();
+        const listeners=after.listeners.filter(row=>row.port===service.port);
+        assert.ok(listeners.every(row=>['127.0.0.1','::1'].includes(row.host)),'Root service listener is not loopback');
+        return listeners.length&&after.ports.includes(service.port)?after:false;
+      },{timeout:remaining()});
+      this.receipt.mask_service_bindings||=[];
+      this.receipt.mask_service_bindings.push({session_id:service.session_id,pid:service.pid,created:backend.created,
+        root_pid:rootPid,root_created:rootCreated,source_commit:service.source_commit,application_version:service.application_version,
+        port:service.port,owned_loopback_listener:true});
+    }
+    this.session=service.session_id;this.checkMaskReadOwners();
+  }
+  observePage(page) {
+    if(this.observedPages.has(page))return;
+    this.observedPages.add(page);
+    this.observerOwners.set(page,++this.observerOwnerSequence);
+    const requests=new WeakMap();
+    page.on('pageerror',error=>this.receipt.failures.push({kind:'pageerror',message:error.message}));
+    page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
+    page.on('request',request=>{
       const url=new URL(request.url());
+      this.observeMask(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
-    });
-    this.page.on('response',response=>{
-      const url=new URL(response.url());
       if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
-        const provenance={path:url.pathname,url:response.url(),session_id:this.session,request_id:++this.requestSequence,
-          controller_read:this.controllerReads.has(url.pathname+url.search),status:response.status()};
-        const pending=response.json().then(value=>this.responses.push({...provenance,value}))
-          .catch(error=>this.receipt.failures.push({kind:'observed-response-read',message:error.message}));
-        this.pending.push(pending);
+        requests.set(request,{path:url.pathname,url:request.url(),session_id:this.session,request_id:++this.requestSequence,
+          controller_read:this.controllerReads.has(url.pathname+url.search)});
+      }
+      const row=requests.get(request);
+      if(row) {
+        Object.assign(row,{observer_page:page,owner_token:this.observerOwners.get(page),method:request.method(),
+          resource_type:request.resourceType?.()||'unknown',navigation:request.isNavigationRequest?.()===true,
+          initiated_order:++this.observationOrder,action_label:this.maskObservationLabel,action_sequence:this.maskFenceSequence,
+          mask_lifecycle:this.mask===true});
+        if(row.mask_lifecycle) {
+          if(this.maskRequestStates.size>=2048) {
+            this.observedReadFailure(row,'request-bound',Error('Observation bound'));return;
+          }
+          this.maskRequestStates.set(row.request_id,{row,finished:false,body_settled:false,failed:false,failures:new Set()});
+          this.checkMaskReadOwners();this.notifyMaskReads();
+        }
       }
     });
-    await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
-    assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
-    const service=JSON.parse(await fs.readFile(path.join(this.userData,'desktop-service.json'),'utf8'));
-    assert.ok(within(this.bundle,service.executable)); assert.ok(service.session_id);
-    this.session=service.session_id;
-    await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
-    return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true};
+    page.on('response',response=>{
+      const provenance=requests.get(response.request());
+      // A response can arrive after observation attaches or an action starts.
+      // Only its own captured initiation proves session, origin and freshness.
+      if(!provenance)return;
+      this.checkMaskReadOwners();
+      const state=this.maskRequestStates.get(provenance.request_id);
+      if(state?.response_order)this.observedReadFailure(provenance,'duplicate-response',Error('Duplicate response'));
+      Object.assign(provenance,{status:response.status(),response_order:++this.observationOrder});
+      if(state)state.response_order=provenance.response_order;
+      const body=(async()=>{
+        if(!provenance.mask_lifecycle)return response.json();
+        const bytes=await response.body();
+        assert.ok(bytes.length<=2*1024*1024,'Mask observation exceeds the evidence bound');
+        return JSON.parse(bytes);
+      })();
+      const pending=body.then(value=>{
+        this.checkMaskReadOwners();
+        if(state)state.body_settled=true;
+        provenance.body_settled_order=++this.observationOrder;
+        this.responses.push({...provenance,value});
+      }).catch(error=>{
+        if(state)state.body_settled=true;
+        provenance.body_settled_order=++this.observationOrder;
+        this.observedReadFailure(provenance,'body-read',error);
+      }).finally(()=>{this.checkMaskReadOwners();this.notifyMaskReads();});
+      this.pending.push(pending);
+    });
+    page.on('requestfinished',request=>{
+      const row=requests.get(request),state=row?.mask_lifecycle&&this.maskRequestStates.get(row.request_id);
+      if(!state)return;
+      this.checkMaskReadOwners();
+      state.finished=true;row.finished_order=++this.observationOrder;
+      if(row.terminal!=='failed')row.terminal='finished';
+      this.checkMaskReadOwners();this.notifyMaskReads();
+    });
+    page.on('requestfailed',request=>{
+      const row=requests.get(request);if(!row?.mask_lifecycle)return;
+      row.terminal='failed';row.failed_order=++this.observationOrder;
+      this.observedReadFailure(row,'request-failed',Error(request.failure?.()?.errorText||'Request failed'));
+    });
+    page.on('close',()=>this.invalidateMaskPage(page,'page-closed'));
+    page.on('framenavigated',frame=>{
+      if(page.mainFrame?.()!==frame)return;
+      const pending=[...this.maskRequestStates.values()].filter(state=>state.row.observer_page===page&&!this.maskReadComplete(state));
+      if(!pending.length)return;
+      this.receipt.mask_navigation_observations||=[];
+      if(this.receipt.mask_navigation_observations.length<128)this.receipt.mask_navigation_observations.push({
+        owner_token:this.observerOwners.get(page),order:++this.observationOrder,request_ids:pending.map(state=>state.row.request_id)});
+      this.invalidateMaskPage(page,'navigation-with-pending-read');
+    });
+  }
+  maskReadComplete(state) {return !!state&&state.finished&&state.body_settled&&!state.failed;}
+  notifyMaskReads() {for(const wake of this.maskReadWaiters)wake();}
+  observedReadFailure(row,stage,error) {
+    const state=row.mask_lifecycle&&this.maskRequestStates.get(row.request_id);
+    if(state){state.failed=true;if(state.failures.has(stage))return;state.failures.add(stage);}
+    const message=String(error?.message||'');
+    const category=/getResponseBody|No data found for resource/i.test(message)?'response-body-unavailable':
+      /abort|cancel/i.test(message)?'request-cancelled':error?.name==='SyntaxError'?'invalid-json':'observation-unconfirmed';
+    const clean=(value,limit)=>String(value??'').replace(/[^a-zA-Z0-9_./:-]/g,'_').slice(0,limit);
+    this.receipt.failures.push({kind:stage==='body-read'?'observed-response-read':'mask-request-observation',
+      message:category,stage,request_id:row.request_id,session_id:clean(row.session_id,64),owner_token:row.owner_token,
+      method:clean(row.method,12),path:clean(row.path,256),resource_type:clean(row.resource_type,24),
+      navigation:row.navigation===true,controller_read:row.controller_read,status:row.status??null,
+      action_label:clean(row.action_label,80),action_sequence:row.action_sequence,initiated_order:row.initiated_order,
+      response_order:row.response_order??null,body_settled_order:row.body_settled_order??null,
+      finished_order:row.finished_order??null,failed_order:row.failed_order??null,terminal:row.terminal??'pending'});
+    this.notifyMaskReads();
+  }
+  checkMaskReadOwners() {
+    for(const state of this.maskRequestStates.values())if(!this.maskReadComplete(state)&&
+      (state.row.observer_page!==this.page||state.row.session_id!==this.session))
+      this.observedReadFailure(state.row,'owner-changed',Error('Request owner changed'));
+  }
+  invalidateMaskPage(page,stage) {
+    for(const state of this.maskRequestStates.values())if(state.row.observer_page===page&&!this.maskReadComplete(state))
+      this.observedReadFailure(state.row,stage,Error('Request owner unavailable'));
+  }
+  async awaitObservedReads(label,{timeout=5000}={}) {
+    if(!this.mask)return;
+    assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=5000,'Bounded mask observation fence required');
+    this.checkMaskReadOwners();assert.deepEqual(this.receipt.failures,[]);
+    const budget=this.budget(timeout),end=Date.now()+budget,requestIds=new Set();
+    const action=++this.maskFenceSequence;this.maskObservationLabel=label;
+    while(true) {
+      this.checkMaskReadOwners();assert.deepEqual(this.receipt.failures,[]);
+      const pending=[...this.maskRequestStates.values()].filter(state=>!this.maskReadComplete(state));
+      for(const state of pending)requestIds.add(state.row.request_id);
+      if(Date.now()>=end) {
+        for(const state of pending)this.observedReadFailure(state.row,'fence-timeout',Error('Request completion deadline'));
+        this.receipt.failures.push({kind:'mask-observation-fence',message:'Observed request completion deadline',action_sequence:action,action_label:label});
+        throw Error('Observed request completion deadline');
+      }
+      this.assertActive();
+      if(!pending.length) {
+        this.receipt.mask_observation_fences||=[];
+        assert.ok(this.receipt.mask_observation_fences.length<512,'Mask fence evidence bound');
+        this.receipt.mask_observation_fences.push({action_sequence:action,label,session_id:this.session,
+          owner_token:this.observerOwners.get(this.page),through_request_id:this.requestSequence,
+          awaited_request_ids:[...requestIds],completed:requestIds.size,budget_ms:budget});
+        return;
+      }
+      await new Promise(resolve=>{
+        let timer;const wake=()=>{clearTimeout(timer);this.maskReadWaiters.delete(wake);resolve();};
+        this.maskReadWaiters.add(wake);timer=setTimeout(wake,Math.max(1,end-Date.now()));
+      });
+    }
+  }
+  async successfulQuit() {
+    if(!this.mask)return this.quit();
+    await this.awaitObservedReads('successful-quit');
+    const result=await this.quit();
+    // Reads started during Quit still cannot turn missing evidence into a pass.
+    for(const state of this.maskRequestStates.values())if(!this.maskReadComplete(state))
+      this.observedReadFailure(state.row,'unfinished-at-quit',Error('Request incomplete after ordinary Quit'));
+    assert.deepEqual(this.receipt.failures,[]);
+    return result;
+  }
+  observeMask(page,request,url,requests) {
+    if(!this.mask||!this.protocol)return;
+    const root='/api/protocols/'+this.protocol;
+    const route=url.pathname.slice(root.length);
+    const write=request.method()==='POST'&&/\/protocols\/[^/]+\/(curation|masks\/import)$/.test(url.pathname);
+    if(write&&(!this.maskAction||page!==this.page||request.url()!==this.maskAction.url||this.maskAction.write)) {
+      this.receipt.failures.push({kind:'unexpected-mask-write'});return;
+    }
+    // Electron may make a second navigation for the attachment. Only a
+    // renderer fetch/XHR can prove validation, never a navigation or API read.
+    if(!write&&!(url.pathname.startsWith(root+'/')&&request.method()==='GET'&&
+        ['fetch','xhr'].includes(request.resourceType())&&
+        (route==='/masks/export'||(route==='/epochs'&&(url.searchParams.has('cell_uuid')||url.searchParams.has('anchor_uuid'))))))return;
+    const row={url:request.url(),path:url.pathname,session_id:this.session,request_id:++this.requestSequence,
+      mask_page:page,controller_read:this.controllerReads.has(url.pathname+url.search)};
+    if(write) {
+      const bytes=request.postDataBuffer();
+      if(!bytes||bytes.length>65536){this.receipt.failures.push({kind:'invalid-mask-request-size'});return;}
+      try{row.posted=JSON.parse(bytes.toString('utf8'));}
+      catch{this.receipt.failures.push({kind:'invalid-mask-request'});return;}
+      this.maskAction.write=row;
+    }
+    requests.set(request,row);
+  }
+  async maskResponse(after,endpoint,match=()=>true) {
+    const url=new URL('/api/protocols/'+this.protocol+endpoint,this.page.url());
+    return this.poll(async()=>{
+      assert.deepEqual(this.receipt.failures,[]);
+      return this.responses.find(row=>row.request_id>after&&row.mask_page===this.page&&
+        row.session_id===this.session&&!row.controller_read&&row.path===url.pathname&&
+        (!row.mask_lifecycle||this.maskReadComplete(this.maskRequestStates.get(row.request_id)))&&
+        (endpoint==='/epochs'?new URL(row.url).origin===url.origin:row.url===url.href)&&match(row));
+    });
+  }
+  async maskWrite(endpoint,action,local=false) {
+    this.assertActive();assert.deepEqual(this.receipt.failures,[]);
+    await this.awaitObservedReads('before-mask-write');this.assertActive();assert.deepEqual(this.receipt.failures,[]);
+    const after=this.requestSequence;
+    this.maskAction={url:new URL('/api/protocols/'+this.protocol+endpoint,this.page.url()).href};
+    try {
+      await action();
+      const row=local?null:await this.maskResponse(after,endpoint);
+      assert.deepEqual(this.receipt.failures,[]);
+      assert.equal(this.maskAction.write?.request_id,row?.request_id);
+      if(row)this.maskWrites.push({request_id:row.request_id,session_id:row.session_id,
+        endpoint,status:row.status,event_uuid:row.value.event_uuid,query_revision:row.value.query_revision});
+      return row;
+    }finally{this.maskAction=null;}
+  }
+  async bindRenderer(projectName) {
+    this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
+    this.checkMaskReadOwners();this.notifyMaskReads();
+    this.page.setDefaultTimeout(this.budget(20000));this.observePage(this.page);
+    await this.app.verifyRendererSecurity(this.page);
+    return this.page;
   }
   async selectAuthor() {
     const profiles=await this.api('/api/annotation-profiles');
@@ -232,13 +674,28 @@ class Acceptance {
     assert.ok(existing&&profiles.attribution==='local_profile_not_authentication');
     if(profiles.selected_profile_uuid!==existing.profile_uuid) {
       const dialog=this.page.getByRole('dialog',{name:'Tag author',exact:true});
-      if(!await dialog.isVisible())await this.page.getByRole('button',{name:'Choose tag author profile',exact:true}).click();
+      await dialog.waitFor({state:'visible',timeout:this.budget(20000)});
       this.assertActive();
       await dialog.getByRole('button',{name:existing.display_name,exact:true}).click();
       await dialog.waitFor({state:'hidden'});
     }
     const selected=await this.api('/api/annotation-profiles');assert.equal(selected.selected_profile_uuid,existing.profile_uuid);
     this.profile=existing.profile_uuid; // Deliberately omit OS display name from receipt.
+  }
+  async projectReady() {
+    const end=Date.now()+this.budget(90000);
+    await this.poll(async()=>{
+      assert.ok(Date.now()<end,'Project readiness deadline');
+      const health=await this.api('/api/health',undefined,{timeout:Math.min(20000,end-Date.now())});
+      assert.ok(Date.now()<end,'Project readiness deadline');
+      assert.equal(health.status,'ready','Project shell is not ready');
+      assert.equal(health.project_uuid,this.project,'Project health UUID differs');
+      assert.equal(health.project_path,this.projectPath,'Project health path differs');
+      const data=health.project_data;
+      assert.ok(data&&['not_loaded','loading','ready'].includes(data.status),'Project data failed or returned an unknown state');
+      assert.ok(!data.error&&!data.cleanup_error,'Project data reported an opening or cleanup failure');
+      return data.status==='ready';
+    },{timeout:Math.max(1,end-Date.now())});
   }
   async createProject() {
     await this.page.getByRole('button',{name:/^Create a new project/}).click();
@@ -253,9 +710,14 @@ class Acceptance {
     assert.equal(await form.locator('#new-project-directory').inputValue(),this.projectPath);
     this.assertActive();
     await form.getByRole('button',{name:'Create & open',exact:true}).click();
-    await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
+    await this.bindRenderer(this.projectName);
     this.project=(await this.api('/api/projects')).current_project_uuid; assert.ok(this.project);
-    this.firstSession=this.session;await this.selectAuthor();await this.projectOwnership();
+    await this.projectReady();
+    await this.projectOwnership();
+    await this.selectAuthor();
+    await showProjectSidebar(this.page);
+    await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
+    this.firstSession=this.session;
     return {project_uuid:this.project,project_path:this.projectPath,existing_default_author_selected:true};
   }
   async importRecording() {
@@ -272,9 +734,9 @@ class Acceptance {
     },{timeout:120000});
     assert.equal(job.requires_reconciliation||false,false); assert.deepEqual(job.warnings||[],[]);
     assert.equal(job.source_sha256,this.fixtureReceipt.h5_sha256);
-    assert.equal(job.recording_storage?.verified,true); assert.ok(within(this.projectPath,await fs.realpath(job.recording_storage.path)));
-    assert.equal(await fileSha(job.recording_storage.path),this.fixtureReceipt.h5_sha256);
-    this.managedSource=job.recording_storage.path;
+    const managed=await verifyManagedLibrary({projectsRoot:this.projects,projectPath:this.projectPath,
+      projectUuid:this.project,sourceSha256:this.fixtureReceipt.h5_sha256,storage:job.recording_storage});
+    this.managedSource=managed.path;
     const overview=await this.api('/api/overview'); assert.equal(overview.sources.length,1);
     assert.equal(overview.counts.epochs,63); assert.equal(overview.counts.cells,2); assert.equal(overview.protocols.length,1);
     this.protocol=overview.protocols[0].protocol_uuid;
@@ -286,11 +748,16 @@ class Acceptance {
     assert.equal(source.metadata.uuid,this.oracle.experiment_uuid);
     assert.equal(source.metadata.label,this.oracle.root_label);
     assert.deepEqual(source.metadata.properties,this.oracle.root_properties);
-    const review=this.page.getByRole('dialog',{name:'Review imported data',exact:true});
-    if(!await review.isVisible())await this.page.getByRole('button',{name:/^Review import —/}).click();
-    await review.waitFor();await this.screenshot('import-complete');
+    // Completed imports auto-open review. Bind the actual visible native modal;
+    // retained hidden copies may share its labelled-by title ID.
+    const review=this.page.locator('dialog.import-review-dialog[open]:visible');
+    await review.waitFor({timeout:this.budget(20000)});assert.equal(await review.count(),1);
+    await review.getByRole('heading',{name:'Review imported data',exact:true}).waitFor();
+    await this.screenshot('import-complete');
     await review.getByRole('button',{name:'Done reviewing',exact:true}).click();
-    return {source_sha256:job.source_sha256,epochs:63,cells:2,protocols:1,expected_restoration_warning:detail.parser.warnings};
+    await review.waitFor({state:'hidden'});
+    return {source_sha256:job.source_sha256,epochs:63,cells:2,protocols:1,
+      managed_library_uuid:managed.library_uuid,expected_restoration_warning:detail.parser.warnings};
   }
   async pages() {
     for(const [name,heading] of [['Project overview',this.projectName],['Data stores','Data stores'],['Logs','Activity']]) {
@@ -299,24 +766,108 @@ class Acceptance {
     }
     await this.openInspection();return {actual_pages:['Project overview','Data stores','Logs','protocol inspection']};
   }
+  async waitForReopenedHierarchy() {
+    const end=Date.now()+this.budget(30000);
+    const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Reopened tree observation deadline');return Math.min(left,this.budget(30000));};
+    const owner=this.page.locator('.hierarchy-tree:visible'),error=owner.locator('.ht-error');
+    const hierarchy=owner.getByRole('tree',{name:'Recording hierarchy',exact:true});
+    const observe=async()=>{
+      const count=await owner.count();if(!count)return false;
+      assert.equal(count,1,'One visible hierarchy owner required');
+      if(await error.isVisible()) {
+        assert.equal(await error.count(),1,'One visible hierarchy error required');
+        assert.equal((await error.textContent({timeout:remaining()})).replace(/\s+/g,' ').trim(),
+          'Tree metadata or membership changed; reload the root before continuing Show tree',
+          'Only the observed stale-root error may be refreshed');
+        return 'stale';
+      }
+      return !await owner.locator('.ht-scroll[aria-busy="true"]').count()&&await hierarchy.isVisible()?'ready':false;
+    };
+    const initial=await this.poll(observe,{timeout:remaining()});remaining();
+    if(initial==='ready')return;
+    // The production control resets its own root read and rechecks generation.
+    // Retry once only; never clear saved authority or issue a controller reset.
+    const retry=error.getByRole('button',{name:'Show tree',exact:true});
+    assert.equal(await retry.count(),1,'One ordinary Show tree control required');
+    await retry.click({timeout:remaining()});
+    await error.waitFor({state:'hidden',timeout:remaining()});
+    const refreshed=await this.poll(observe,{timeout:remaining()});remaining();
+    assert.equal(refreshed,'ready','Reopened hierarchy remained stale after one root refresh');
+  }
   async openInspection() {
     await this.page.getByRole('button',{name:'Project overview',exact:true}).click();
     await this.page.locator('.ov-protocol-row:visible').first().click();
-    await this.page.getByRole('button',{name:'Go to epochs',exact:true}).click();
+    await this.page.getByRole('tab',{name:'Inspect',exact:true}).click();
     await this.page.getByRole('button',{name:'Split tree',exact:true}).click();
+    if(this.reopened)await this.waitForReopenedHierarchy();
     await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
   }
-  async expandTo(identity) {
-    // Fixture has one date, two cells, one block each. Expand actual controls,
-    // bounded by this known tiny topology, never inspect or mutate React state.
-    const tree=this.page.getByRole('tree',{name:'Recording hierarchy',exact:true});
+  async waitForHierarchyReady({timeout=30000}={}) {
+    const owner=this.page.locator('.hierarchy-tree:visible');
+    return this.poll(async()=>{
+      const count=await owner.count();if(!count)return false;
+      assert.equal(count,1,'One visible hierarchy owner required');
+      assert.equal(await owner.locator('.ht-error:visible, .ht-preparation:visible').count(),0,'Hierarchy has unresolved error or preparation');
+      // Existing pages remain mounted during reads: loading text alone is not a
+      // readiness witness, and disabled leaves must never authorize navigation.
+      if(await owner.locator('.ht-scroll[aria-busy="true"]').count()||await owner.locator('.ht-loading:visible').count()||
+         await owner.locator('[data-epoch-uuid]:disabled, li.ht-branch > button:disabled').count())return false;
+      const tree=owner.getByRole('tree',{name:'Recording hierarchy',exact:true});
+      return await tree.isVisible()?tree:false;
+    },{timeout:this.budget(timeout)});
+  }
+  async expandTo(identity,{timeout=30000}={}) {
+    const end=Date.now()+this.budget(timeout);
+    const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Synthetic tree navigation deadline');return Math.min(left,this.budget(timeout));};
+    // Follow real expanded-state controls, not names or a prior split layout.
+    // Every read settles before deciding that an exact UUID is absent.
     for(let n=0;n<8;n++) {
-      if(await tree.locator(`[data-epoch-uuid="${identity}"]`).count())return;
-      const closed=tree.locator('li.ht-branch > button[aria-expanded="false"]');
-      assert.ok(await closed.count(),'Expected synthetic tree branch is absent');await closed.first().click();
-      await this.poll(async()=>!(await tree.locator('.ht-loading').count()));
+      const tree=await this.waitForHierarchyReady({timeout:remaining()}),leaf=tree.locator(`[data-epoch-uuid="${identity}"]`);
+      const matches=await leaf.count();assert.ok(matches<=1,'Synthetic epoch is duplicated in the visible tree');
+      if(matches) {assert.ok(await leaf.isVisible()&&await leaf.isEnabled(),'Synthetic epoch is not ready');remaining();return;}
+      const branches=tree.locator('li.ht-branch > button[aria-expanded]');
+      const index=await branches.evaluateAll(nodes=>nodes.findIndex(node=>node.getAttribute('aria-expanded')==='false'));
+      assert.ok(index>=0,'Expected synthetic tree branch is absent after readiness');
+      const branch=branches.nth(index);await branch.click({timeout:remaining()});
+      await this.poll(async()=>await branch.getAttribute('aria-expanded')==='true',{timeout:remaining()});
     }
     throw Error('Synthetic branch expansion exceeded known topology');
+  }
+  async restoreReopenedEpochPage() {
+    const end=Date.now()+this.budget(30000);
+    const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Reopened epoch page deadline');return Math.min(left,this.budget(30000));};
+    const [first,last]=this.oracle.selection_ids,expected=this.oracle.cells[0].epoch_ids;
+    const pageFor=async(identity,after=0)=>this.poll(async()=>{
+      const tree=await this.waitForHierarchyReady({timeout:remaining()}),leaf=tree.locator(`[data-epoch-uuid="${identity}"]`);
+      const count=await leaf.count();assert.ok(count<=1,'Reopened epoch is duplicated');
+      if(!count||!await leaf.isVisible()||!await leaf.isEnabled())return false;
+      const page=leaf.locator('xpath=../..'),ids=await page.locator('[data-epoch-uuid]').evaluateAll(nodes=>nodes.map(node=>node.dataset.epochUuid));
+      const observed=this.responses.filter(row=>row.path==='/api/tree-pages'&&row.session_id===this.session&&row.status===200&&
+        !row.controller_read&&row.request_id>after&&row.value?.kind==='epochs'&&
+        JSON.stringify(row.value.epochs?.map(epoch=>epoch.epoch_uuid))===JSON.stringify(ids)).sort((a,b)=>b.request_id-a.request_id)[0];
+      if(!observed)return false;
+      assert.ok(Array.isArray(observed.value.path)&&observed.value.path.length&&typeof observed.value.revision==='string'&&observed.value.revision,
+        'Current native epoch page requires branch path and revision');
+      return {page,ids,observed};
+    },{timeout:remaining()});
+    let tree=await this.waitForHierarchyReady({timeout:remaining()}),before=null,after=0;
+    if(!await tree.locator(`[data-epoch-uuid="${last}"]`).count()) {
+      await this.expandTo(first,{timeout:remaining()});before=await pageFor(first);
+      assert.equal(before.observed.value.offset,0);assert.equal(before.observed.value.total,expected.length);
+      assert.equal(JSON.stringify(before.ids),JSON.stringify(expected.slice(0,60)),'Reopened first page membership differs');
+      const next=before.page.getByRole('button',{name:'Next Epochs page',exact:true});
+      assert.equal(await next.count(),1,'One pager in the exact epoch page required');assert.ok(await next.isEnabled());
+      after=this.requestSequence;await next.click({timeout:remaining()});
+    }
+    const target=await pageFor(last,after);remaining();
+    assert.equal(target.observed.value.offset,60);assert.equal(target.observed.value.total,expected.length);
+    assert.equal(JSON.stringify(target.ids),JSON.stringify([last]),'Reopened target page membership differs');
+    if(before) {
+      assert.deepEqual(target.observed.value.path,before.observed.value.path,'Reopened paging changed branch identity');
+      assert.equal(target.observed.value.revision,before.observed.value.revision,'Reopened paging changed revision');
+    }
+    return {epoch_uuid:last,epoch_ids:target.ids,path:target.observed.value.path,revision:target.observed.value.revision,
+      offset:target.observed.value.offset,renderer_request_id:target.observed.request_id};
   }
   async selectedOnPage() {
     return this.page.locator('.hierarchy-tree [data-epoch-uuid].selected').evaluateAll(nodes=>nodes.map(n=>n.dataset.epochUuid));
@@ -382,52 +933,335 @@ class Acceptance {
     return {tag:this.tag,profile_uuid:this.profile,exact_targets:this.oracle.tag_ids,negative_control:ids[2]};
   }
   async groupSave() {
+    const firstRequest=this.requestSequence;
     await this.expandTo(this.oracle.tag_ids[0]);
     const tree=this.page.getByRole('tree',{name:'Recording hierarchy',exact:true});
-    const cellButton=tree.locator('li.ht-branch > button').filter({hasText:'Synthetic cell B'});
-    assert.equal(await cellButton.count(),1);
-    await cellButton.locator('xpath=..').locator(':scope > button.tree-group-tag-button').click();
+    await tree.locator(`[data-epoch-uuid="${this.oracle.tag_ids[0]}"]`).click();
+    await this.page.getByRole('button',{name:'View tree',exact:true}).click();
+    const editor=this.page.locator('.column-tree.is-edit-tree:visible');
+    await editor.waitFor({state:'visible'});assert.equal(await editor.count(),1);
+    // The fixed fixture has one two-epoch group; a joint split may display its
+    // start time instead of the cell label. Never choose an arbitrary match.
+    assert.equal(this.oracle.tag_ids.length,2);
+    const group=editor.getByRole('button',{name:'Tag this group · 2 matching epochs',exact:true});
+    await group.waitFor({state:'visible'});assert.equal(await group.count(),1);
+    await group.click();
     const dialog=this.page.getByRole('dialog',{name:'Tag this group',exact:true});
-    await dialog.getByRole('button',{name:'Tag matching epochs · 2 epochs',exact:true}).click();
+    await dialog.waitFor({state:'visible'});
+    // Plain cells offer a target choice; joint groups preview epochs on open.
+    const epochChoice=dialog.getByRole('button',{name:'Tag matching epochs · 2 epochs',exact:true});
+    if(await epochChoice.isVisible())await epochChoice.click();
     await dialog.getByRole('combobox',{name:'Tag 2 selected epochs',exact:true}).fill(this.tag);
     this.assertActive();
     await dialog.getByRole('button',{name:'Add selected tag',exact:true}).click();
     await dialog.waitFor({state:'hidden',timeout:this.budget(30000)});await Promise.all(this.pending);
-    const preview=this.responses.find(row=>row.path==='/api/annotations/group-preview');
-    const saved=this.responses.find(row=>row.value?.format==='rieke-group-annotation-receipt');
-    assert.ok(preview&&saved);assert.equal(preview.value.count,2);assert.equal(preview.value.profile_uuid,this.profile);
+    const observed=this.responses.filter(row=>row.request_id>firstRequest&&row.session_id===this.session&&!row.controller_read);
+    const previews=observed.filter(row=>row.path==='/api/annotations/group-preview');
+    const saves=observed.filter(row=>row.path==='/api/annotations/group'&&row.value?.format==='rieke-group-annotation-receipt');
+    assert.equal(previews.length,1);assert.equal(saves.length,1);
+    const [preview]=previews,[saved]=saves;
+    assert.equal(preview.status,200);assert.equal(preview.value.count,2);assert.equal(preview.value.profile_uuid,this.profile);
     assert.equal(saved.status,200);assert.ok(saved.value.operation_uuid);
     assert.equal(saved.value.target_count,2);assert.equal(saved.value.profile_uuid,this.profile);assert.equal(saved.value.tag,this.tag);
-    return {...await this.verifyTags(),operation_uuid:saved.value.operation_uuid,opaque_group_save_observed:true};
+    const verified=await this.verifyTags();
+    await this.page.getByRole('button',{name:'Back to split tree',exact:true}).click();
+    await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
+    return {...verified,operation_uuid:saved.value.operation_uuid,opaque_group_save_observed:true,actual_tree_editor:true};
   }
-  async saveDownload(filename,click) {
+  async maskSnapshot() {
+    const page=await this.api('/api/protocols/'+this.protocol+'/epochs?offset=0&limit=80');
+    const profiles=await this.api('/api/annotation-profiles');
+    assert.equal(profiles.selected_profile_uuid,this.profile);
+    assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
+    const ids=this.oracle.epochs.map(e=>e.uuid);
+    assert.equal(page.total,63);assert.equal(page.epochs.length,63);assert.ok(page.query_revision);
+    const shared=await this.api('/api/annotations/read',{target_kind:'epoch',target_uuids:ids});
+    // Compare every field, including target/profile revisions, tag times and
+    // attribution. Preserve a digest instead of exposing the OS display name.
+    const targetHash=sha(JSON.stringify(ids.map(id=>shared.targets[id])));
+    this.receipt.shared_targets_sha256??=targetHash;
+    assert.equal(targetHash,this.receipt.shared_targets_sha256,'Shared annotation records changed');
+    assert.deepEqual(Object.keys(shared.targets).sort(),[...ids].sort());
+    const rows=new Map(page.epochs.map(e=>[e.epoch_uuid,e]));
+    const epochs=ids.map((epoch_uuid,i)=>{
+      const row=rows.get(epoch_uuid);assert.equal(row.cell_uuid,this.oracle.epochs[i].cell_uuid);
+      const target=shared.targets[epoch_uuid];
+      assert.equal(target.target_kind,'epoch');assert.equal(target.target_uuid,epoch_uuid);
+      assert.deepEqual(target.revisions,this.oracle.tag_ids.includes(epoch_uuid)?{[this.profile]:1}:{});
+      const shared_tags=target.tags.map(chip=>{
+        assert.equal(chip.target_kind,'epoch');assert.equal(chip.target_uuid,epoch_uuid);assert.equal(chip.revision,1);
+        return {tag:chip.tag,profile_uuid:chip.profile_uuid};
+      });
+      assert.deepEqual(shared_tags,this.oracle.tag_ids.includes(epoch_uuid)?[{tag:this.tag,profile_uuid:this.profile}]:[]);
+      return {epoch_uuid,...row.curation,shared_tags};
+    });
+    return {project_uuid:this.project,protocol_uuid:this.protocol,profile_uuid:this.profile,query_revision:page.query_revision,epochs};
+  }
+  async focusMaskEpoch(n,included) {
+    await this.awaitObservedReads('before-mask-focus');
+    const id=this.oracle.epochs[n].uuid;
+    const tree=await this.waitForHierarchyReady();
+    if(n<60&&await tree.locator('[data-epoch-uuid="'+this.oracle.epochs[60].uuid+'"]').isVisible()) {
+      await this.awaitObservedReads('before-mask-previous-page');
+      await tree.getByRole('button',{name:'Previous Epochs page',exact:true}).click();
+    }
+    await this.expandTo(id);
+    await this.awaitObservedReads('before-mask-leaf-click');
+    await tree.locator('[data-epoch-uuid="'+id+'"]').click();
+    await this.poll(async()=>JSON.stringify(await this.selectedOnPage())===JSON.stringify([id]));
+    const box=this.page.getByRole('checkbox',{name:'Include in export',exact:true});
+    await this.poll(async()=>await box.isVisible()&&await box.isEnabled()&&await box.isChecked()===included);
+    await this.awaitObservedReads('mask-focus-ready');
+    return box;
+  }
+  async curateMask(n,changes) {
+    const id=this.oracle.epochs[n].uuid,before=this.state;
+    const box=await this.focusMaskEpoch(n,before.epochs[n].included);
+    const review=this.page.locator('details.optional-review:visible');
+    if(n===0&&await review.getAttribute('open')===null)await review.locator('summary').click();
+    const row=await this.maskWrite('/curation',async()=>{
+      if(n===0)await review.getByRole('button',{name:'Mark focused epoch reviewed',exact:true}).click();
+      else await box.click(); // The state changes only after the server commits.
+    });
+    // Curation persists through its revision receipt, without an audit event.
+    assert.equal(row.status,200);assert.equal(row.value.event_uuid,null);
+    assert.deepEqual(row.posted.epoch_uuids,[id]);assert.deepEqual(row.posted.changes,changes);
+    assert.deepEqual(row.posted.expected_revisions,{[id]:before.epochs[n].revision});
+    assert.equal(row.posted.query_revision,before.query_revision);
+    const next=structuredClone(before);
+    Object.assign(next.epochs[n],changes,n===0?{reviewed:true}:{});
+    next.epochs[n].revision++;
+    assert.deepEqual(row.value.curation_revisions,{[id]:next.epochs[n].revision});
+    assert.notEqual(row.value.query_revision,before.query_revision);
+    next.query_revision=row.value.query_revision;
+    this.state=await this.maskSnapshot();assert.deepEqual(this.state,next);
+    if(n===0)await review.getByRole('button',{name:'Clear focused epoch review marker',exact:true}).waitFor();
+    else await this.poll(async()=>await box.isEnabled()&&await box.isChecked()===changes.included);
+    await this.awaitObservedReads('mask-curation-readback-complete');
+  }
+  async restrictMaskCell() {
+    const cell=this.oracle.cells[0];
+    await this.awaitObservedReads('before-mask-overview');
+    await this.page.getByRole('tab',{name:'Overview',exact:true}).click();
+    const section=this.page.getByRole('region',{name:'Cells by type',exact:true});
+    const detail=section.locator('details.cell-disclosure').filter({hasText:cell.uuid});
+    const toggle=section.locator('.cell-type-group').filter({hasText:cell.uuid}).locator('.cell-type-toggle');
+    if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+    if(await detail.getAttribute('open')===null)await detail.locator('summary').click();
+    await detail.getByText(cell.uuid,{exact:true}).waitFor();
+    await this.awaitObservedReads('before-mask-cell-inspection');
+    const start=this.requestSequence;
+    await detail.getByRole('button',{name:'Inspect & tag epochs',exact:true}).click();
+    const chip=this.page.locator('.inspection-focus-chip:visible');await chip.waitFor();
+    const row=await this.maskResponse(start,'/epochs',r=>new URL(r.url).searchParams.get('cell_uuid')===cell.uuid);
+    assert.equal(row.status,200);assert.equal(row.value.total,61);
+    assert.equal(row.value.query_revision,this.state.query_revision);
+    assert.ok(row.value.epochs.length>0&&row.value.epochs.every(e=>e.cell_uuid===cell.uuid&&cell.epoch_ids.includes(e.epoch_uuid)));
+    this.receipt.restricted_page={cell_uuid:cell.uuid,total:61,request_id:row.request_id,session_id:row.session_id};
+    await this.awaitObservedReads('mask-cell-page-complete');
+    return chip;
+  }
+  async maskDialog() {
+    await this.page.locator('.inspector-more:visible').getByRole('button',{name:'More',exact:true}).click();
+    await this.page.getByRole('button',{name:'Import mask file…',exact:true}).click();
+    const dialog=this.page.locator('dialog.selection-mask-dialog[open]:visible');
+    await dialog.getByRole('heading',{name:'Protocol selection mask',exact:true}).waitFor();
+    return dialog;
+  }
+  async closeMask(dialog) {
+    await dialog.getByRole('button',{name:'Done',exact:true}).click();
+    await dialog.waitFor({state:'hidden'});
+  }
+  async saveMask(name) {
+    const dialog=await this.maskDialog(),filename=path.join(this.downloads,name);
     assert.ok(within(this.downloads,filename));await assert.rejects(fs.lstat(filename),{code:'ENOENT'});
-    await this.app.evaluate(({session},filename)=>{
-      global.__organizationDownload=new Promise(resolve=>session.fromPartition('rieke-desktop').once('will-download',(_event,item)=>{
-        item.setSavePath(filename);item.once('done',(_e,state)=>resolve({state,path:item.getSavePath(),url:item.getURL()}));
+    const owner=await rendererId(this.app,this.page),origin=new URL(this.page.url()).origin;
+    assert.ok(Number.isInteger(owner)&&owner>0);assert.match(origin,/^http:\/\/127\.0\.0\.1:\d+$/);
+    const url=origin+'/api/protocols/'+this.protocol+'/masks/export';
+    await this.app.evaluate(armMaskDownload,{owner,url,filename});
+    await this.awaitObservedReads('before-mask-download');
+    const start=this.requestSequence;
+    this.assertActive();await dialog.getByRole('button',{name:'Save JSON mask',exact:true}).click();
+    const row=await this.maskResponse(start,'/masks/export');
+    assert.equal(row.status,200);
+    assert.deepEqual(canonicalMask(row.value),canonicalMask(this.expectedMask));
+    const result=await this.app.evaluate(()=>global.__organizationMask,undefined,{timeout:this.budget(60000)});
+    assert.deepEqual(result,{state:'completed',path:filename,url,owner});
+    await regularFile(filename,this.downloads);
+    assert.ok((await fs.stat(filename)).size<=65536);
+    const bytes=await fs.readFile(filename);
+    assert.deepEqual(canonicalMask(JSON.parse(bytes)),canonicalMask(this.expectedMask));
+    this.hashes[name]=sha(bytes);
+    this.receipt.mask_downloads.push({...result,request_id:row.request_id,session_id:row.session_id,sha256:sha(bytes)});
+    await this.awaitObservedReads('mask-download-complete');
+    await this.closeMask(dialog);
+  }
+  async refreshMaskRevision() {
+    // Curation overlays do not refresh Inspector's raw page revision. Import
+    // uses that raw token. Navigate off the page containing ordinal 61 and
+    // require the new anchor read before opening the file chooser.
+    const after=this.requestSequence,id=this.oracle.epochs[0].uuid;
+    await this.focusMaskEpoch(0,true);
+    const row=await this.maskResponse(after,'/epochs',r=>{
+      const query=new URL(r.url).searchParams;
+      return query.get('anchor_uuid')===id&&!query.has('cell_uuid');
+    });
+    assert.equal(row.status,200);assert.equal(row.value.total,63);
+    assert.equal(row.value.query_revision,this.state.query_revision);
+    assert.ok(row.value.epochs.some(e=>e.epoch_uuid===id&&e.curation.reviewed===true));
+    this.receipt.import_page={request_id:row.request_id,session_id:row.session_id,
+      anchor_uuid:id,query_revision:row.value.query_revision};
+  }
+  async submitMask(name,error,local=false) {
+    const filename=path.join(this.downloads,name),dialog=await this.maskDialog();
+    const bytes=await fs.readFile(await regularFile(filename,this.downloads));
+    assert.equal(sha(bytes),this.hashes[name]);
+    const row=await this.maskWrite('/masks/import',async()=>{
+      const [chooser]=await Promise.all([this.page.waitForEvent('filechooser'),
+        dialog.getByRole('button',{name:'Import JSON mask',exact:true}).click()]);
+      this.assertActive();await chooser.setFiles(filename);
+      if(error)await dialog.getByRole('alert').and(this.page.getByText(error,{exact:true})).waitFor();
+      else await dialog.locator('.tag-import-success').filter({hasText:'Imported '+name}).waitFor();
+    },local);
+    if(row) {
+      assert.deepEqual(row.posted,{mask:JSON.parse(bytes),query_revision:this.state.query_revision});
+      assert.equal(row.status,error?400:200);
+      if(error)assert.equal(row.value.error,error);
+      else {
+        assert.equal(row.value.event_uuid,null);assert.equal(row.value.imported_count,63);
+        assert.equal(row.value.included_count,61);assert.notEqual(row.value.query_revision,this.state.query_revision);
+      }
+    }
+    assert.equal(await fileSha(filename),this.hashes[name]);
+    await this.closeMask(dialog);
+    return row;
+  }
+  async maskRoundtrip() {
+    this.receipt.mask_downloads=[];this.hashes={};
+    assert.match(this.protocol,/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+    this.expectedMask={format:'recording-selection-mask',version:1,protocol_uuid:this.protocol,
+      source_revisions:[this.fixtureReceipt.h5_sha256],
+      epochs:this.oracle.epochs.map(({uuid,ordinal})=>({epoch_uuid:uuid,included:ordinal!==59&&ordinal!==61}))};
+    this.state=await this.maskSnapshot();
+    assert.ok(this.state.epochs.every(e=>e.included===true&&e.reviewed===false&&e.revision===0));
+    const snaps=this.snapshots={initial:this.state};
+    await this.curateMask(0,{review_state:'approved'});snaps.reviewed=this.state;
+    for(const n of [59,61])await this.curateMask(n,{included:false});
+    snaps.before=this.state;
+    const chip=await this.restrictMaskCell();
+    await this.saveMask('mixed-before.json');
+    await this.awaitObservedReads('before-mask-cell-unrestrict');
+    await chip.click();await chip.waitFor({state:'hidden'});
+    await this.awaitObservedReads('before-mask-split-tree');
+    await this.page.getByRole('button',{name:'Split tree',exact:true}).click();
+    for(const n of [59,61])await this.curateMask(n,{included:true});
+    snaps.restored=this.state;
+    await this.refreshMaskRevision();
+    const imported=await this.submitMask('mixed-before.json');
+    const expected=structuredClone(this.state);expected.query_revision=imported.value.query_revision;
+    for(const n of [59,61]){expected.epochs[n].included=false;expected.epochs[n].revision++;}
+    this.state=snaps.after=await this.maskSnapshot();assert.deepEqual(this.state,expected);
+    for(const n of [59,61])await this.focusMaskEpoch(n,false);
+    await this.saveMask('mixed-after.json');
+    const refusals=[];
+    for(const [reason,body,error,local] of negativeMasks(this.expectedMask)) {
+      const name='negative-'+reason+'.json';
+      await fs.writeFile(path.join(this.downloads,name),body,{flag:'wx',mode:0o600});
+      this.hashes[name]=sha(body);
+      const response=await this.submitMask(name,error,local);
+      snaps[reason]=await this.maskSnapshot();assert.deepEqual(snaps[reason],snaps.after);
+      refusals.push({reason,error,status:response?.status??'local',request_id:response?.request_id??null});
+    }
+    await this.saveMask('mixed-final.json');
+    return {writes:this.maskWrites,refusals,excluded_ordinals:[59,61],reviewed_ordinals:[0]};
+  }
+  async maskReopen() {
+    await this.reopenProject();
+    this.snapshots.reopened=await this.maskSnapshot();
+    assert.deepEqual(this.snapshots.reopened,{...this.snapshots.after,query_revision:this.snapshots.reopened.query_revision});
+    this.reopened=true;await this.openInspection();
+    for(const n of [59,61])await this.focusMaskEpoch(n,false);
+    await this.focusMaskEpoch(0,true);
+    await this.page.getByText('Optional review marker · Reviewed',{exact:true}).waitFor();
+    await this.saveMask('mixed-reopened.json');
+    await this.projectOwnership();
+    return {same_project_uuid:true,new_session:true,included:61,reviewed:1};
+  }
+  async maskReadback(phase) {
+    await this.recheckBindings();assert.deepEqual(this.receipt.failures,[]);
+    const dir=path.join(this.args.output,'mask-'+phase),expected=dir+'-expected.json',output=dir+'-result.json';
+    await fs.mkdir(dir,{mode:0o700});
+    const snapshots=JSON.stringify(this.snapshots);
+    await fs.writeFile(path.join(dir,'snapshots.json'),snapshots,{flag:'wx',mode:0o600});
+    for(const [name,hash] of Object.entries(this.hashes)) {
+      const file=await regularFile(path.join(this.downloads,name),this.downloads);
+      assert.equal(await fileSha(file),hash);
+      await fs.copyFile(file,path.join(dir,name),fs.constants.COPYFILE_EXCL);
+    }
+    const ids={project_uuid:this.project,protocol_uuid:this.protocol,profile_uuid:this.profile};
+    const artifact_sha256={...this.hashes,'snapshots.json':sha(snapshots)};
+    const bytes=JSON.stringify({scenario:MASK,phase,...ids,tag:this.tag,artifact_sha256,
+      oracle_sha256:this.fixtureReceipt.oracle_sha256,h5_sha256:this.fixtureReceipt.h5_sha256,
+      checker_sha256:this.gate.harness_files[CHECKER],source_revisions:[this.fixtureReceipt.h5_sha256],
+      excluded_ordinals:[59,61],reviewed_ordinals:[0]});
+    await fs.writeFile(expected,bytes,{flag:'wx',mode:0o600});
+    await run(this.python,['-I','-B',path.join(ROOT,CHECKER),'--oracle',this.oraclePath,
+      '--expected',expected,'--artifacts',dir,'--output',output],{env:this.env,timeout:this.budget(60000),maxBuffer:1024*1024});
+    const result=JSON.parse(await fs.readFile(output,'utf8'));
+    assert.deepEqual(result,{status:'passed',phase,scenario:MASK,...ids,epochs:63,included:61,
+      artifact_sha256,expected_sha256:sha(bytes)});
+    return result;
+  }
+  async saveDownload(filename,format,click) {
+    assert.ok(within(this.downloads,filename));await assert.rejects(fs.lstat(filename),{code:'ENOENT'});
+    const owner=await rendererId(this.app,this.page),origin=new URL(this.page.url()).origin;
+    assert.ok(Number.isInteger(owner)&&owner>0,'Download requires exact renderer identity');
+    // Arm the destination before the Save & export action: production starts the
+    // download immediately after its POST receipt, before a manual link exists.
+    await this.app.evaluate(({session},{filename,owner,origin})=>{
+      global.__organizationDownload=new Promise(resolve=>session.fromPartition('rieke-desktop').once('will-download',(event,item,contents)=>{
+        let url;try{url=new URL(item.getURL());}catch {event.preventDefault();resolve({state:'unexpected-download'});return;}
+        if(contents?.id!==owner||url.origin!==origin||url.search||url.hash||!/^\/api\/exports\/[a-f0-9-]{36}\/download$/i.test(url.pathname)) {
+          event.preventDefault();resolve({state:'unexpected-download'});return;
+        }
+        item.setSavePath(filename);
+        item.once('done',(_e,state)=>resolve({state,path:item.getSavePath(),url:item.getURL(),renderer_id:contents.id}));
       }));
-    },filename);
-    await click();
-    const result=await Promise.race([this.app.evaluate(()=>global.__organizationDownload,undefined,{timeout:this.budget(90000)}),delay(this.budget(90000)).then(()=>{throw Error('Download timed out');})]);
-    assert.equal(result.state,'completed');assert.equal(result.path,filename);assert.equal(new URL(result.url).origin,new URL(this.page.url()).origin);
-    return {sha256:await fileSha(filename),size:(await fs.stat(filename)).size};
+    },{filename,owner,origin});
+    const receipt=await click();
+    assert.equal(receipt.format,format);assert.equal(receipt.epoch_count,63);
+    for(const key of ['dataset_uuid','event_uuid'])assert.match(receipt[key]||'',/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i);
+    assert.match(receipt.artifact_sha256||'',/^[a-f0-9]{64}$/);
+    assert.equal(receipt.download_url,`/api/exports/${receipt.dataset_uuid}/download`);
+    const result=await this.app.evaluate(()=>global.__organizationDownload,undefined,{timeout:this.budget(90000)});
+    assert.equal(result.state,'completed');assert.equal(result.path,filename);assert.equal(result.renderer_id,owner);
+    assert.equal(result.url,new URL(receipt.download_url,origin).href,'Download must belong to this POST receipt');
+    const actual=await fileSha(filename);assert.equal(actual,receipt.artifact_sha256,'Downloaded bytes differ from saved export receipt');
+    const stat=await fs.lstat(filename);assert.ok(stat.isFile()&&!stat.isSymbolicLink());
+    return {sha256:actual,size:stat.size,dataset_uuid:receipt.dataset_uuid,event_uuid:receipt.event_uuid,
+      epoch_count:receipt.epoch_count,automatic_download:true};
   }
   async exports() {
     const exports={};
-    for(const [format,radio,label,filename] of [
-      ['wheeler-sqlite',/Wheeler SQL database/,'Download SQLite database','recordings.sqlite'],
-      ['matlab-mat',/MATLAB data \(\.mat\)/,'Download MAT data','recordings.mat']]) {
+    for(const [format,radio,filename] of [
+      ['wheeler-sqlite',/Wheeler SQL database/,'recordings.sqlite'],
+      ['matlab-mat',/MATLAB data \(\.mat\)/,'recordings.mat']]) {
       await this.page.getByRole('button',{name:'Export',exact:true}).first().click();
       const dialog=this.page.getByRole('dialog',{name:'Export protocol',exact:true});
       await dialog.getByRole('radio',{name:radio}).check();await dialog.getByRole('button',{name:'All protocol recordings',exact:true}).click();
       await dialog.getByRole('combobox',{name:'Export membership policy',exact:true}).selectOption('include_unreviewed');
       await dialog.getByRole('textbox',{name:'Export name',exact:true}).fill('Synthetic organization '+format);
-      const responsePromise=this.page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname===`/api/protocols/${this.protocol}/exports`);
-      this.assertActive();
-      await dialog.getByRole('button',{name:'Save & export 63 epochs',exact:true}).click();
-      const response=await responsePromise;assert.equal(response.status(),200);
-      const posted=response.request().postDataJSON();assert.equal(posted.format,format);assert.deepEqual(posted.filters,{});assert.ok(posted.query_revision);
-      exports[format]=await this.saveDownload(path.join(this.downloads,filename),()=>dialog.getByRole('link',{name:label,exact:true}).click());
+      exports[format]=await this.saveDownload(path.join(this.downloads,filename),format,async()=>{
+        const responsePromise=this.page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname===`/api/protocols/${this.protocol}/exports`,
+          {timeout:this.budget(90000)});
+        void responsePromise.catch(()=>{}); // A failed click still leaves this bounded observer; never retry the mutation.
+        this.assertActive();
+        await dialog.getByRole('button',{name:'Save & export 63 epochs',exact:true}).click();
+        const response=await responsePromise;assert.equal(response.status(),201);
+        const posted=response.request().postDataJSON();assert.equal(posted.format,format);assert.deepEqual(posted.filters,{});
+        assert.equal(posted.review_policy,'include_unreviewed');assert.ok(posted.query_revision);
+        return response.json();
+      });
       await dialog.getByRole('button',{name:'Close protocol export',exact:true}).click();
     }
     this.exportHashes=exports;return {all_protocol_epochs:63,formats:exports};
@@ -438,6 +1272,7 @@ class Acceptance {
     await run(this.python,['-I','-B',path.join(ROOT,'tools/organization_e2e_readback.py'),
       '--oracle',this.oraclePath,'--sqlite',path.join(this.downloads,'recordings.sqlite'),
       '--mat',path.join(this.downloads,'recordings.mat'),'--project-root',this.projectPath,
+      '--projects-root',this.projects,'--project-uuid',this.project,
       '--source-sha256',this.fixtureReceipt.h5_sha256,'--tag',this.tag,'--profile-uuid',this.profile,'--output',output],
       {env:this.env,timeout:this.budget(60000),maxBuffer:1024*1024});
     const result=JSON.parse(await fs.readFile(output,'utf8'));assert.equal(result.status,'passed');return result;
@@ -448,7 +1283,8 @@ class Acceptance {
     const quitDeadline=Date.now()+45000;
     const waitBounded=promise=>Promise.race([promise,delay(Math.max(1,quitDeadline-Date.now())).then(()=>{throw Error('Ordinary quit deadline; fixture retained');})]);
     if(!this.quitRequested) {
-      this.quitRequested=true;
+      if(this.owner)await this.owner.beginQuitObservation();
+      this.quitRequested=true;this.app.markQuitRequested();
       let result, bridgeUnavailable=!this.page;
       if(this.page) {
         try {
@@ -467,15 +1303,16 @@ class Acceptance {
         try {await waitBounded(this.app.evaluate(({app})=>{app.quit();},undefined,{timeout:Math.max(1,quitDeadline-Date.now())}));}
         catch(error){if(!/Target.*closed|has been closed|Execution context was destroyed|Main context disconnected/.test(error.message))throw error;}
       }
+      this.app.markQuitDelivered();
     }
-    this.app.markQuitDelivered();
+    assert.equal(this.app.quitDelivered,true,'Ordinary Quit delivery unconfirmed; no mutation retry');
     const code=await waitBounded(exit);
     const instrumentation=await this.app.disconnect();
     assert.equal(instrumentation.instrumentation_sockets_closed,true);
-    this.app.assertHealthy();
     assert.equal(code,0);
     assert.ok(this.owner,'Ownership observation never established; quit occurred but cleanup unproven');
     const ownership=await this.owner.assertExited();
+    const admission=await this.verifyAdmission(true);
     await assert.rejects(fs.lstat(path.join(this.userData,'desktop-service.json')),{code:'ENOENT'});
     if(this.project) {
       const native=JSON.parse(await fs.readFile(path.join(this.projectPath,'database/native-owner.json'),'utf8'));
@@ -486,23 +1323,45 @@ class Acceptance {
       try {const services=JSON.parse(await fs.readFile(servicesPath,'utf8'));assert.deepEqual(services.services,[]);assert.deepEqual(services.database_operations,[]);}
       catch(error){if(error.code!=='ENOENT')throw error;}
     }
+    // Provisional socket errors during the requested Quit cannot qualify until
+    // every actual exit/ownership/admission/native check above has passed.
+    this.app.assertQuitHealthy();
+    const quitTransportErrors=this.app.evidence().provisional_quit_transport_errors;
     this.receipt.process_sessions||=[];this.receipt.process_sessions.push({session_id:this.session,records:this.owner.snapshot(),launcher:this.app.evidence(),exit_code:code});
     this.app=null;this.page=null;this.process=null;
-    return {...ownership,exit_code:0,root_service_record_removed:true};
+    return {...ownership,...admission,exit_code:0,root_service_record_removed:true,quit_transport_errors:quitTransportErrors};
+  }
+  async reopenProject() {
+    await this.launch();assert.notEqual(this.session,this.firstSession);
+    // Normal startup can restore the project directly or show the launcher.
+    // Rebind before inspecting either state; a retained hidden launcher cannot
+    // qualify a click. Both routes still require the visible project identity.
+    await this.poll(async()=>{
+      await this.bindRenderer();
+      // Restored inspection may hide the project rail. Expose it through the
+      // visible control before requiring its current-project identity button.
+      await showProjectSidebar(this.page);
+      if(await this.page.getByRole('button',{name:`${this.projectName}, current project`,exact:true}).isVisible())return true;
+      if(await this.page.getByRole('heading',{name:'Your projects',exact:true}).isVisible()) {
+        await this.page.getByRole('button',{name:`Open ${this.projectName}, ${this.projectPath}`,exact:true}).click();
+        return true;
+      }
+      return false;
+    },{timeout:90000});
+    await this.bindRenderer(this.projectName);
+    assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
+    await this.projectReady();
+    await this.projectOwnership();
+    await showProjectSidebar(this.page);
+    await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
+    const profiles=await this.api('/api/annotation-profiles');assert.equal(profiles.selected_profile_uuid,this.profile);
   }
   async reopen() {
-    await this.launch();assert.notEqual(this.session,this.firstSession);
-    await this.page.getByRole('button',{name:new RegExp('^Open '+this.projectName+',')}).click();
-    await this.page.getByRole('button',{name:'Project overview',exact:true}).waitFor({timeout:this.budget(90000)});
-    assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
-    const profiles=await this.api('/api/annotation-profiles');assert.equal(profiles.selected_profile_uuid,this.profile);
+    await this.reopenProject();
     await this.verifyTags();const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
     this.reopened=true;await this.openInspection();
-    if(!await this.page.locator(`[data-epoch-uuid="${this.oracle.selection_ids[1]}"]`).count()) {
-      await this.expandTo(this.oracle.selection_ids[0]);
-      await this.page.getByRole('button',{name:'Next Epochs page',exact:true}).click();
-    }
-    await this.trace();await this.projectOwnership();return {same_project_uuid:true,new_session:true,tags_and_exports_persisted:true,trace_exact:true};
+    const reopened_epoch_page=await this.restoreReopenedEpochPage();
+    await this.trace();await this.projectOwnership();return {same_project_uuid:true,new_session:true,tags_and_exports_persisted:true,trace_exact:true,reopened_epoch_page};
   }
   async projectOwnership() {
     const processes=await this.owner.capture();
@@ -518,7 +1377,17 @@ class Acceptance {
   }
   async main() {
     assert.equal(await fs.realpath(path.dirname(this.args.output)),path.dirname(this.args.output),'Canonical output parent required');
-    assert.ok(!within(ROOT,this.args.output)&&!within(this.args['candidate-bundle'],this.args.output),'Evidence must remain outside source and package');
+    let initialGate;
+    try {initialGate=JSON.parse(await fs.readFile(this.args.gate,'utf8'));}catch {} // Preflight records a missing or invalid gate.
+    const protectedRoots=[ROOT,this.args['candidate-bundle']];
+    if(initialGate?.version>=2&&typeof initialGate.candidate_source_root==='string'&&path.isAbsolute(initialGate.candidate_source_root))
+      protectedRoots.push(initialGate.candidate_source_root);
+    for(const root of protectedRoots) {
+      const lexical=path.resolve(root);let physical;
+      try {physical=await fs.realpath(lexical);}catch {} // Root validity belongs to recorded preflight.
+      assert.ok(!within(lexical,this.args.output)&&(!physical||!within(physical,this.args.output)),
+        'Evidence must remain outside source and package');
+    }
     await fs.mkdir(this.args.output,{mode:0o700}); // exclusive; never overwrite a prior run
     this.deadline=Date.now()+600000;this.receipt.status='running';await this.write();
     // Cooperative expiry: never initiate quit concurrently with an unfinished UI
@@ -536,9 +1405,14 @@ class Acceptance {
       for(const [name,fn] of [['preflight',()=>this.preflight()],['clone',()=>this.clone()],['launch',()=>this.launch()],
         ['project',()=>this.createProject()],['import',()=>this.importRecording()],['pages',()=>this.pages()],
         ['tree-selection',()=>this.treeSelection()],['trace',()=>this.trace()],['group-save',()=>this.groupSave()],
-        ['export',()=>this.exports()],['readback',()=>this.readback('readback')],['first-quit',()=>this.quit()],
-        ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')],['final-quit',()=>this.quit()],
+        ...(this.mask?[
+          ['mask-roundtrip',()=>this.maskRoundtrip()],['mask-readback',()=>this.maskReadback('first')],
+          ['first-quit',()=>this.successfulQuit()],['mask-reopen',()=>this.maskReopen()],
+          ['reopened-mask-readback',()=>this.maskReadback('reopened')]
+        ]:[['export',()=>this.exports()],['readback',()=>this.readback('readback')],['first-quit',()=>this.quit()],
+        ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')]]),['final-quit',()=>this.mask?this.successfulQuit():this.quit()],
         ['immutability',async()=>{await this.recheckBindings();assert.equal((await inventory(this.bundle)).sha256,this.initial.sha256);
+          assert.equal((await inventory(this.frontDoor)).sha256,this.initial.sha256);
           assert.equal((await inventory(this.gate.candidate_bundle)).sha256,this.initial.sha256);
           assert.equal(await fileSha(this.input),this.fixtureReceipt.h5_sha256);assert.equal(await fileSha(this.managedSource),this.fixtureReceipt.h5_sha256);
           assert.deepEqual(this.receipt.failures,[]);return {bundle_and_sources_unchanged:true};}]])await this.step(name,fn);
@@ -553,11 +1427,42 @@ class Acceptance {
       catch(error){this.receipt.status='failed';this.receipt.failures.push({kind:'observer-stop',message:error.message});await this.write();process.exitCode=1;}
     }
   }
+  async captureFailureDiagnostics({timeout=5000}={}) {
+    assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=5000,'Bounded failure diagnostic timeout required');
+    const policy={screenshot_withheld:true,screenshot_policy:'Failure diagnostics collect sanitized DOM only'};
+    if(!this.app||!this.page)return {status:'unavailable',reason:'No bound owned page',...policy};
+    const end=Date.now()+timeout,controller=new AbortController(),domName='failure-visible-page.json';
+    let timer,writeStarted=false;
+    const remaining=()=>{assert.ok(!controller.signal.aborted&&Date.now()<end,'Failure diagnostic deadline');return Math.max(1,end-Date.now());};
+    const operation=(async()=>{
+      const captured=await this.app.captureFailurePage(this.page,{timeout:remaining()});
+      remaining();
+      const dom=Buffer.from(JSON.stringify(captured.dom,null,2)+'\n');
+      writeStarted=true;
+      await fs.writeFile(path.join(this.args.output,domName),dom,{flag:'wx',mode:0o600,signal:controller.signal});
+      remaining();
+      const digest=sha(dom);remaining();
+      return {status:'captured',renderer_id:captured.renderer_id,dom:{path:domName,sha256:digest},...policy};
+    })();
+    try {
+      return await Promise.race([operation,new Promise((_,reject)=>{
+        timer=setTimeout(()=>{controller.abort();reject(Error('Failure diagnostic deadline'));},timeout);
+      })]);
+    }catch(error) {
+      controller.abort();
+      // Aborted writes may leave partial or late-completed bytes. Never hash or
+      // qualify them, and never wait for them before the ordinary Quit attempt.
+      return {status:'unavailable',message:safeMessage(error),...policy,
+        ...(writeStarted?{unsealed_artifacts:[{path:domName,reason:'Diagnostic write did not complete within its bound'}]}:{})};
+    }finally{clearTimeout(timer);}
+  }
   async finishFailure(error) {
     if(this.finishing)return this.finishing;
     this.abort=true;
     this.finishing=(async()=>{
       this.receipt.status='failed';this.receipt.failures.push({kind:'workflow',message:error.message});await this.write();
+      try {this.receipt.failure_diagnostics=await this.captureFailureDiagnostics();}
+      catch(diagnostic) {this.receipt.failure_diagnostics={status:'unavailable',message:safeMessage(diagnostic)};}
       if(this.app) {
         try {this.receipt.failure_cleanup={status:'passed',evidence:await this.quit()};}
         catch(cleanup) {this.receipt.failure_cleanup={status:'failed',message:safeMessage(cleanup),fixture_retained:this.root};}
@@ -572,4 +1477,4 @@ class Acceptance {
 }
 
 if(require.main===module)new Acceptance(argumentsFrom(process.argv.slice(2))).main().catch(error=>{console.error(safeMessage(error));process.exitCode=1;});
-module.exports={inventory,argumentsFrom};
+module.exports={inventory,argumentsFrom,verifySourceBindings,verifyCandidateManifest,verifyManagedLibrary};

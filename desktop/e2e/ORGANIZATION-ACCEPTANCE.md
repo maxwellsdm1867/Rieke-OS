@@ -56,18 +56,21 @@ derive from its new namespace. The expected raw parser experiment UUID is the
 animal UUID; native import must emit exactly `experiment_identity_restored` with
 the oracle's distinct animal/root UUIDs. Unknown parser/native warnings fail.
 
-Then parent binds final clean source and packaging checks to the exact final
-candidate and prepares an external JSON execution gate:
+Then parent binds the exact clean packaged source and a separately reviewed clean
+harness checkout, retaining packaging checks for the candidate. A version 2
+external JSON execution gate names both commits explicitly:
 
 ```json
 {
   "format": "disco-organization-execution-gate",
-  "version": 1,
+  "version": 2,
   "status": "passed",
   "parent_review": "approved",
   "quiet_window_reference": "concrete reviewed window reference",
   "valid_until": "actual future ISO UTC deadline",
-  "candidate_commit": "final clean source commit",
+  "candidate_commit": "exact 40-character packaged source commit",
+  "candidate_source_root": "/canonical/clean/packaged-source-checkout",
+  "harness_commit": "exact 40-character harness checkout commit",
   "candidate_bundle": "/canonical/owned/build/Disco.app",
   "bundle_inventory_sha256": "inventory(root).sha256",
   "packaged_parser_relative": "actual relative parser source path within bundle",
@@ -78,9 +81,15 @@ candidate and prepares an external JSON execution gate:
     "desktop/e2e/organization-acceptance.e2e.cjs": "SHA256",
     "desktop/e2e/organization-ownership.cjs": "SHA256",
     "desktop/e2e/organization-owned-launcher.cjs": "SHA256",
+    "desktop/e2e/renderer-target.cjs": "SHA256",
     "tools/organization_e2e_fixture.py": "SHA256",
     "tools/organization_e2e_readback.py": "SHA256",
-    "desktop/e2e/ORGANIZATION-ACCEPTANCE.md": "SHA256"
+    "desktop/e2e/ORGANIZATION-ACCEPTANCE.md": "SHA256",
+    "desktop/runtime-generations.cjs": "SHA256",
+    "desktop/runtime-store.py": "SHA256",
+    "desktop/bootstrap.cjs": "SHA256",
+    "desktop/updater-validation.cjs": "SHA256",
+    "desktop/physical-fs.cjs": "SHA256"
   },
   "launcher_dependencies": {
     "lib/coreBundle.js": "549070af3acabb3efcc4f55bfe6210f9f7c2fcf633cf7eaa59bfe60719969171",
@@ -115,16 +124,56 @@ node desktop/e2e/organization-acceptance.e2e.cjs \
   --output /canonical/owned/new-evidence-directory
 ```
 
-Output must be outside the checkout and candidate bundle; it must not exist.
-The source checkout must be clean at the same commit as the candidate. The
-assembled bundle must include the exact parser source and bundled Python at
+Output must be outside both source checkouts and the candidate bundle; it must
+not exist. Version 2 requires canonical, nonsymlink Git checkout roots: the harness
+root is this script's repository, and `candidate_source_root` is a clean checkout
+at `candidate_commit`. The harness root must be clean at `harness_commit`. All
+listed harness files must be regular files within that root, with exact reviewed
+hashes; the gate and prerequisite receipt files must also be canonical regular
+files. The receipt records both commits and roots. Package manifest
+`source_commit` and `source_dirty: false` always describe the candidate, never the
+harness. This permits repaired verification code to test unchanged released app
+bytes without relabeling those bytes or manufacturing prerequisite passes.
+
+Version 1 remains supported with its original single-source contract: the
+harness checkout must be clean at `candidate_commit`. Unknown versions fail.
+Git status explicitly includes untracked files, independent of local status
+configuration. Invalid candidate roots produce a failed preflight receipt when
+the output location is safe; evidence paths inside either source checkout or the
+package are refused before writing, including resolved aliases.
+Both source identities and cleanliness are rechecked before each work step;
+source drift blocks new work but never prevents ordinary Quit or failure cleanup.
+The existing gate/fixture/launcher rechecks and final bundle inventories remain.
+The assembled bundle must include the exact parser source and bundled Python at
 `Contents/Resources/runtime/python/bin/python3.11`. Node Playwright is pinned to
 1.63.0; expected Electron is 44.9.2. Pin changes need reviewed rebinding.
 
 ## Workflow and authority checks
 
-One fresh temp HOME clones app bytes under `home/Applications/Disco.app`, avoiding
-the product bootstrap installer path. Allowlisted environment provides only OS
+One fresh temp HOME clones app bytes under `home/Applications/Disco.app`. Version 2
+then uses the existing `RuntimeGenerations.stage` and `activate` operations in that
+owned home before starting the process observer. Seal, platform, quarantine and
+copy verification remain production-owned; the physical generation must have the
+same complete inventory as the reviewed candidate. These preparation operations
+can execute ordinary verification/copy helpers, but do not launch the application.
+The five runtime-preparation source dependencies above are hash-bound with the
+harness and must also match the separately pinned packaged-source checkout. No maintenance, updater or installation operation is invoked by the
+controller.
+
+Before each launch, including cold reopen, `prepareLaunch` reserves the exact
+generation/profile. The custom launcher accepts only its canonical bundle, exact
+profile and single admission argument; it directly spawns that physical generation
+with the existing debug arguments. It never calls LaunchServices or Playwright
+Electron.launch, fabricates an admission ticket, or launches the front door.
+Production entry consumes the admission, and the harness checks its PID/creation
+time, selected profile and generation against the owned session. The initial
+process anchor and debugger announcements share one startup budget of at most
+45 seconds, clipped to the remaining workflow deadline. The anchor receives that
+explicit remaining budget; other helper deadlines stay unchanged. Expiry still
+fails without retrying or signalling the process. Ordinary Quit
+must retire that same admission. The front-door copy, selected generation and
+original candidate all remain inventory-checked. Version 1 retains its original
+flat-bundle launch path. Allowlisted environment provides only OS
 runtime paths, isolated HOME/userData/preferences/TMPDIR, locale and unchanged OS
 USER/LOGNAME. No inherited API credentials, project roots, development paths or
 test fixture reuse variables. Sandbox and CSP stay enabled. The ownership helper
@@ -132,10 +181,19 @@ checks **actual child** HOME and effective preferences (explicit path or the
 backend’s production HOME/.rieke-os fallback); a mismatch or inaccessible evidence
 fails, not a presumed pass. No full environment/command dump is emitted.
 
-Create one real native project; select existing default local Tag author via UI;
-no profile-creation request. This writes only disposable local attribution and
+After binding a new or reopened project renderer, bounded read-only health checks
+require the exact project UUID/path and wait only for `not_loaded` or `loading`
+to become `ready`. Failed, unknown or inconsistent states fail immediately.
+The production renderer performs activation; the controller never activates or
+retries project data. Existing process/session/native-socket ownership checks
+still run after readiness, before navigation or scientific actions.
+
+Create one real native project; after readiness and ownership proof, wait for the
+first-run Tag author modal and select the existing default through its actual UI
+before sidebar/navigation. Confirm the persisted choice by a read; do not create
+a profile or bypass preferences. This writes only disposable local attribution and
 isolated preferences, not an external account. Import via actual file input,
-verify managed copy and the one expected restoration warning, visit pages and
+verify the managed library copy and the one expected restoration warning, visit pages and
 actual split tree, select epochs 60/61 across the 60-row page boundary, inspect
 trace and compare response values against the analytic oracle. Require a fresh
 renderer request in each session and cursor sample 17 with actual chart readouts
@@ -156,11 +214,70 @@ all stimuli; verify associations, timestamps, source hash, sample counts and Hz
 units in both formats. Root label/properties are checked in the native overview
 source metadata and MAT experiment metadata; SQLite has no root metadata field.
 
+Quit records actual socket-error events separately from protocol failures. Errors
+before the explicit Quit request, malformed protocol messages and forbidden
+commands remain permanent failures. Socket errors during a requested Quit stay
+provisional and visible in the receipt; they cannot support new work. Both
+controller sockets are deliberately disconnected after Quit delivery. A deferred
+or unconfirmed request is never bypassed or repeated by cleanup. Only after the
+owned root exits zero without a signal, owned processes/listeners/sockets are
+proved gone, runtime admission is retired and native clean shutdown is verified
+can the Quit step pass with those transport observations retained. Their cause is
+not inferred from their timing, and disconnect alone never establishes shutdown.
+
 Normal quit, new-session cold reopen of same UUID/path, tag/export/trace readback,
 and final normal quit are mandatory. UI selectors are source-bound but unrun;
 missing controls or contract changes fail and require reviewed source adjustment,
 not silent alternate actions or fallback mocking. Actual macOS chooser UI is
 not qualified by the owned return-path substitution.
+
+The fresh project's recording is exactly the sibling
+`<owned-projects-root>/recordings/<sealed-sha256>/synthetic.h5`. Both the harness
+and the independent readback oracle require canonical nonsymlink project/library
+paths, the exact project manifest UUID, a valid `.disco-library.json` UUID, and
+the version 2 `.disco-recordings.json` entry matching that library UUID, relative
+path and sole project consumer (UUID plus directory name). The harness also
+checks the `managed_library` receipt's library path and checksum. Each verifier
+hashes the actual source; the oracle accepts export pointers only to that exact
+file, including MAT experiment and epoch pointers. Neither a legacy file inside
+the project nor arbitrary sibling/parent containment substitutes for this proof.
+The oracle receives explicit `--projects-root` and `--project-uuid` bindings;
+it imports no application storage code. Existing identity, sample, tag and
+membership expectations remain unchanged.
+
+## Managed-runtime maintenance observation
+
+The version 2 observer admits only these read-only system helpers used by the
+unchanged production maintenance path. This is not a general system-executable
+allowlist; other helpers and argument forms fail closed.
+
+| Canonical executable | Exact arguments after executable | Required parent |
+| --- | --- | --- |
+| `/usr/libexec/PlistBuddy` | `-c`, `Print :DiscoRuntimeGenerationProtocol`, exact owned front-door `Contents/Info.plist` | Anchored generation Electron PID/creation time |
+| `/usr/bin/defaults` | `export`, `com.apple.dock`, `-` | Owned bundled Python running the exact reviewed runtime-store script, directly under the anchored root |
+| `/bin/ps` | `-axww`, `-o`, `pid=,command=` | Same runtime-store Python parent |
+
+The script SHA comes from the hash-bound runtime-store source, which must match
+`candidate_source_root` during preflight and source rechecks. It is never learned
+from a running process. Parent Python argv must be exactly its owned executable,
+`-I`, `-B`, `-c`, and script bytes matching that SHA. Before and after transient
+argv observation, the probe checks the helper, parent and root PID/creation time,
+UID, executable and lineage. Each must retain the fixture HOME and preferences.
+The front-door plist must be a canonical regular file in the owned home.
+
+Raw argv, script contents and arbitrary environment values are never returned or
+logged. Receipts retain only the named operation and existing process/isolation
+facts. Helpers participate in exit checks; rejection never yields a partial green
+inventory. Unknown executables, different commands/paths/parents, PID reuse or
+changed script bytes remain failures. Maintenance is neither disabled nor
+replaced. Supervisor process probes and installer/update helpers are outside this
+policy. Version 1 retains the strict bundle-only observer.
+
+The regression suite exercises the actual Python observation policy against
+controlled process facts, including every admitted operation and negative
+controls. It does not execute those system helpers or qualify their native use.
+The original failed launch remains failed; this compatibility change requires a
+new independently reviewed gate and fresh native run.
 
 ## Teardown and failures
 
@@ -185,6 +302,19 @@ deferred quit, lingering owned children, reused-port ambiguity or surviving sock
 files fail cleanup and preserve the fixture. Parent handles any subsequent normal
 recovery; never retry by launching another instance.
 
+Darwin can report a disappearing process's environment read as `AccessDenied`
+instead of `NoSuchProcess`. Only that environment error (or `PermissionError`)
+gets a single 250 ms observation budget. Each retry constructs fresh process
+objects and checks creation time, executable, UID and parent against the original
+identity before and after the actual environment read. Only a fresh
+`NoSuchProcess` inspection may use the existing vanished-process path; zombies,
+changed identity, unavailable identity proof and persistent live permission denial
+remain failures. Actual HOME/preferences are never inferred from a parent.
+Failure diagnostics retain bounded identity hashes, stage and error type, not
+environment values, argv or raw exception text. The inert
+`organization-environment-policy.test.cjs` controls exercise these distinctions;
+they do not establish the cause of an earlier failed native observation.
+
 One existing native-runtime exception is explicit: MySQL uses a short socket
 directory `/tmp/rieke-mysql-<uid>-<token>` on macOS. The observer verifies token
 derivation from this exact project path and descriptor instance UUID, current UID,
@@ -208,6 +338,7 @@ a failed workflow into passed.
 ```sh
 node --check desktop/e2e/organization-acceptance.e2e.cjs
 node --check desktop/e2e/organization-ownership.cjs
+node --test desktop/tests/organization-acceptance-gate.test.cjs desktop/tests/organization-provenance.test.cjs desktop/tests/organization-runtime-admission.test.cjs desktop/tests/organization-maintenance-policy.test.cjs
 python3 -B - <<'PY'
 import ast
 from pathlib import Path
@@ -215,6 +346,10 @@ for name in ('tools/organization_e2e_fixture.py', 'tools/organization_e2e_readba
     ast.parse(Path(name).read_text(), filename=name)
 PY
 ```
+
+The provenance tests create only temporary Git repositories and validate real
+source identities, dirty-state refusal, regular paths, hashes and package manifest
+binding. They do not launch the app, Playwright or native dependencies.
 
 These checks do not establish parser compatibility, SQL population, GUI selectors,
 native import compatibility, process ownership observability or orderly shutdown.
@@ -265,8 +400,9 @@ Transport guards refuse app-close/crash/target-create and certificate-relaxation
 commands. Ordinary quit may close the inspector socket to release debugger exit
 waiting; socket disconnection alone never qualifies app shutdown.
 
-The source freeze removes the unconditional stop so the harness commit can match
-the assembled manifest. Execution still requires the explicit parent-approved,
+The source freeze removes the unconditional stop. Version 1 binds a shared
+harness/package commit; version 2 binds independently reviewed harness and
+packaged-source commits. Execution still requires the explicit parent-approved,
 unexpired gate, exact source and package identities, passed prerequisite receipts,
 and qualified synthetic fixture. Source review does not authorize execution.
 Missing, unapproved, expired or mismatched gates fail before application launch;
@@ -275,3 +411,271 @@ No helper/app/native execution was performed during implementation.
 Pin both reviewed Playwright-core source hashes in the external gate, and bind
 the new helper alongside all existing harness source files. Any changed runtime
 or dependency pin needs deliberate review, never automatic hash replacement.
+
+## Visible renderer binding
+
+The owned launcher reuses the hash-bound `renderer-target.cjs` qualification
+helper. It selects the one visible main-owned attached WebContentsView (or legacy
+scientific BrowserWindow), maps its exact CDP target to WebContents ID, checks DOM
+visibility, and rechecks attachment after asynchronous reads. The helper is a
+harness dependency, not a packaged runtime dependency. Discovery diagnostics are
+disabled here so failures remain in the external receipt; no source-tree dump or
+raw debugger endpoint is written. Hidden retained documents never qualify.
+
+After project creation and cold reopening, the controller rebinds and attaches
+request/error observers once per actual page. Cold reopening accepts ordinary
+startup restoration or a visible launcher followed by the actual Open button;
+both require the same visible project name and existing UUID/path checks. A
+restored hidden project rail is exposed only through its visible Show sidebar
+control before checking that name. Exact project/session readiness and native
+socket ownership still precede subsequent navigation and scientific reads.
+
+Inspect tab reselection resets display modes, not saved tree authority. On cold
+reopen only, the controller observes one visible hierarchy owner. The exact
+retained stale-root message may invoke its own ordinary Show tree control once;
+that production path re-admits a root read with current generation checks. A
+single shared 30-second bound requires the error and loading state to clear and
+the hierarchy to become visible. Unknown errors, repeated stale results, missing
+controls or ambiguous owners fail. No React state or controller API resets are used.
+
+Subsequent branch traversal waits for the unique visible hierarchy's `aria-busy`
+and loading states to clear and its leaf/branch controls to be enabled. A retained
+page without loading text does not prove readiness. Expansion follows actual
+expanded-state controls and exact epoch UUIDs, independent of saved split labels.
+On reopen, the page containing the first selected oracle UUID owns its Next Epochs
+pager. The harness requires the exact first 60 UUIDs before that click and the
+exact final UUID afterward, with current-session renderer page evidence, matching
+branch path/revision and a fresh request after paging. The page observer assigns
+request identity, session and controller-read provenance at the actual request
+initiation, then binds the response to that same request object. A request begun
+before the pager action cannot become fresh by responding afterward. Responses
+whose initiation was not observed supply no qualifying evidence, including requests
+already in flight when observation attached. Trace and group evidence use the same
+initiation binding. Already restored final pages require the same native membership
+proof. One shared 30-second page bound
+fails missing, duplicate, disabled, stale, foreign or wrong-offset evidence;
+no other branch is clicked while the requested page is still loading.
+The reopen receipt retains this page identity in addition to existing tag,
+export, trace, project/session and ownership checks.
+
+The controller records each instrumentation socket-close request and socket error.
+A controller close is not an application Quit: errors before the explicit Quit
+request remain permanent, including errors following controller-requested closure.
+During requested Quit, observations follow the complete shutdown proof above;
+protocol errors always remain fatal. Socket closure alone never proves application
+exit. Disconnect receipts retain each channel's own settled result, socket ready
+state, close-request flag and observed-close-event flag. Launcher snapshots retain
+those current states as well. These fixed fields omit endpoint URLs and close-event
+payloads. Launcher evidence preserves one independent first-disconnect snapshot
+before any caller assertion, so failure cleanup's later disconnect observation
+cannot replace the original failed channels. A late close cannot rewrite an
+earlier disconnect receipt. The existing one-second socket-close deadline and strict all-channel predicate remain unchanged.
+An actual close event observed before settling satisfies the same closure criterion
+as an event arriving during the wait; the adapter's eager closed flag and process
+exit never substitute for that event or a WebSocket CLOSED state.
+
+Completed import review waits for the unique visible open native import dialog,
+checks its heading, and uses Done reviewing before continuing. Retained hidden
+dialogs do not qualify; the controller never clicks the background review launcher
+under an automatically opened modal.
+
+Every initial/project/reopen binding checks sandbox, context isolation, disabled
+Node integration and web security on that exact scientific WebContents ID, with
+visible attachment rechecked around the read. Shell preferences cannot qualify
+a different attached document.
+
+## Chromium singleton socket observation
+
+The observer can admit Chromium's exact live `SingletonSocket` outside isolated
+TMPDIR only after proving all of these facts in the anchored root observation:
+PID/creation time, UID and executable are stable; HOME/preferences remain owned;
+the canonical owned userData has a same-UID `SingletonSocket` symlink; its target
+is the root's actual UNIX socket; and its non-symlink `scoped_dir` parent is mode
+0700, same UID and directly inside the OS-reported per-user temporary directory.
+The target itself must be a same-UID socket. Link, directory and socket identities
+are rechecked along with process identity and socket ownership while alive.
+
+Only the observed spelling and proven canonical socket path are admitted. Other
+external sockets still fail cleanup unless covered by the existing independent
+native MySQL proof. Both singleton spellings must disappear after normal Quit;
+absence without the earlier ownership proof does not count as cleanup success.
+
+Before ordinary Quit delivery, the controller finishes any pending work-phase
+capture and then marks subsequent probe invocations as quitting. The timer stays
+active; failed captures remain permanent errors and never prevent ordinary Quit
+delivery. A work-phase probe cannot gain permission retrospectively. Each owned
+launch has a fresh observation-session UUID; prior singleton proofs are bound to
+that session, root PID/birth/parent/executable and exact profile.
+
+Only ENOENT from the initial lstat of that exact profile's SingletonSocket link,
+after observing the anchored root socket, permits one fresh root snapshot during
+quitting. Its exact socket must already have the complete live proof above. One
+shared 250 ms monotonic budget covers fresh identity, actual environment, all
+socket/listener reads and complete singleton revalidation; an environment retry
+cannot reset that budget. A surviving singleton with a missing link, foreign or
+unproved path, changed identity, unavailable metadata, zombie, other filesystem
+error, second failure or expired budget fails. Only a fresh identity inspection
+returning NoSuchProcess may report the root absent; a socket/environment syscall
+error alone is insufficient.
+
+The fresh row contains only fresh facts. The discarded snapshot's endpoints are
+retained separately in cumulative cleanup sets; an unproved external endpoint in
+either snapshot fails. Refresh never grants an external path admission merely
+because it disappeared. Both previously verified singleton aliases, every
+observed port/socket, all PID/birth identities, admission and native cleanup
+remain subject to the unchanged final checks. A bounded refresh observation is
+retained in a successful Quit receipt, but actual Quit delivery and every final
+shutdown proof are still required. Existing failed native receipts stay failed.
+
+The per-user temporary root lookup is explicitly Darwin-only and uses numeric
+`confstr(65537)`, the `_CS_DARWIN_USER_TEMP_DIR` selector in Darwin `unistd.h`.
+CPython 3.11 may omit its symbolic name despite supporting the numeric selector.
+A focused real-interpreter check executes that exact lookup without process scans
+or app launch; other platforms remain refused for this external-socket proof.
+
+After binding a created or reopened project renderer, the controller reads the
+authenticated current project UUID and proves the native service/process/socket
+ownership before waiting on navigation controls. It then uses the visible Show
+sidebar control when needed and retains the Project overview visibility assertion.
+A name/path match alone never grants native socket ownership. A later navigation
+failure therefore retains the already established ownership evidence for Quit.
+
+## Failure diagnostics before Quit
+
+On workflow failure, one five-second diagnostic budget attempts a bounded visible
+DOM/control summary and its exclusive JSON write before ordinary Quit. Only the
+already bound page from the owned CDP browser is eligible: exact visible
+attachment and WebContents identity are checked before and after the reads. No
+hidden-page fallback, navigation, scientific write or source-tree dump occurs.
+Capture or write failure is recorded and never prevents the normal quit attempt.
+
+Failure screenshots are withheld by policy: input values, placeholders and canvas
+pixels cannot be proven free of debugger endpoint text by inspecting DOM text.
+Successful named workflow screenshots retain their existing separate path. The
+DOM summary excludes input values, limits text/control counts, and redacts URLs.
+
+The external exclusive run output retains `failure-visible-page.json` with a
+SHA-256 reference only when capture and write both complete within the shared
+budget. Timeout aborts the write and records any started artifact as unsealed;
+partial or late-completed bytes never receive a hash or qualification claim.
+Diagnostics neither clear the original failure nor establish cleanup or success.
+
+## Inspection and group-tag controls
+
+Inspection enters through the always-visible Inspect tab, whose production handler
+resets inspection navigation even when the prior Inspect panel was retained. Group
+tagging first focuses a cell-B epoch, opens View tree, and uses the visible column
+editor's unique exact two-epoch Tag control. A joint split can label this group by
+start time; cell display labels are not an identity requirement. Missing or
+ambiguous two-epoch controls fail before opening the tag editor. After the dialog
+is visible, a plain-cell epoch choice is used when present; joint groups preview
+epochs automatically. The browse-only split tree does not provide group-tag
+controls. One fresh group preview and one group-save
+response from this session are required, followed by exact UUID/profile readback.
+The controller returns through Back to split tree before opening export controls.
+
+The export controller arms the owned destination before the actual Save & export
+action, then captures that action's first automatic download. It never follows a
+second manual download link. The POST must return the source-defined 201 receipt
+for the requested format, empty export filters, include-unreviewed policy and 63
+epochs. The file must originate from the exact renderer and receipt dataset URL;
+its SHA-256 must equal the saved artifact hash. Dataset and event UUIDs remain in
+the evidence. Unknown download owners/URLs are synchronously cancelled with the download
+event's preventDefault before reporting failure. Mismatched receipts also fail
+without a scientific retry; independent SQLite/MAT readback still checks all exact members.
+
+## Optional JSON mask round-trip
+
+This scenario remains pending on qualified macOS. It needs independent review of
+the exact source and a fresh parent-approved execution gate. Neither the earlier
+organization passes nor a hosted startup test qualifies it. Omitting the selector
+retains the original 16-step organization workflow and version 1/2 gates.
+
+For the new workflow only, add `--scenario mask-json-roundtrip-v1` to the existing
+invocation. Use the complete version 2 gate above with version set to 3,
+`scenario` set to `mask-json-roundtrip-v1`, `control_authority` exactly
+`["ordinary-ui-mask-roundtrip"]`, and one additional hash in `harness_files`
+for `tools/organization_mask_readback.py`. Neither a selector alone nor a gate
+alone enables this workflow. Keep all runtime, source, ownership, quiet window,
+deadline and teardown obligations. No controller curation writes or fault
+injection are authorized.
+
+The distinct `disco-organization-mask-roundtrip` v1 receipt shares the baseline
+through group save. Mark ordinal 0 reviewed, exclude 59 and 61, open the cell A
+inspector through Overview, and download the whole-protocol mask. Require a fresh
+renderer validation GET and the exact renderer-owned attachment. Restore the two
+decisions through the inspector. Return from ordinal 61 to ordinal 0 to obtain
+a fresh renderer page whose revision matches the restored state. Curation
+overlays alone cannot prove this revision for import. Submit the original file
+through the chooser and verify the committed 61/2 vector, review, fingerprints,
+profile and group tags. Compare complete shared target records at every read.
+Only a digest of the full records and the tag/profile associations are retained
+so the OS display name stays private.
+Re-export before and after seven refused files. Truncated JSON and wrong protocol
+must fail locally. Foreign, missing, duplicate, non-Boolean and wrong-source cases
+must produce one specific HTTP 400 each. All seven must preserve every decision
+and revision. No uncertain write is retried.
+
+Retain the original downloads and submissions with the isolated home, and their
+hash-verified copies and state snapshots in exclusive output directories
+`mask-first` and `mask-reopened`. The corresponding sibling
+`mask-<phase>-expected.json` binds the sealed oracle and H5, checker, fixed
+ordinals, project, protocol, profile, tag and each artifact digest. The harness
+runs the following read-only check before each ordinary Quit. The second phase
+first cold-reopens the same project in a new session and saves another mask.
+
+```sh
+"$PYTHON" -I -B tools/organization_mask_readback.py \
+  --oracle "$FIXTURE/oracle.json" --expected "$OUT/mask-$PHASE-expected.json" \
+  --artifacts "$OUT/mask-$PHASE" --output "$OUT/mask-$PHASE-result.json"
+```
+
+The result path must be unused. The checker validates original bytes and strict
+JSON against the external expectation. It cannot prove UI execution. This
+scenario contains no SQLite or MAT export, supplies no baseline receipt, and
+does not change the scientific coverage adapter. Focused source controls are
+`node --test desktop/tests/organization-mask.test.cjs desktop/tests/organization-provenance.test.cjs`
+and `python -m unittest python.tests.test_organization_mask_readback`.
+
+The mask scenario alone records admitted request lifecycles from initiation.
+Successful completion requires both the terminal request-finished event and the
+bounded, parsed response body. A response/body alone, an empty fence or a saved
+download never replaces an action's required fresh renderer witness. The actual
+new desktop-service session is read and validated before mask page observation
+attaches, including on cold reopen; requests never acquire a different session
+after initiation. The canonical regular service record must match the exact
+packaged Python executable/entry and candidate source/version. Fresh ownership
+captures bracket a repeated unchanged record read, bind the backend's PID/birth
+and direct current-Electron ancestry, and prove its exact loopback listener.
+One shared 45-second startup bound permits an otherwise validated backend to
+finish binding its listener; changed or unavailable process identity fails.
+The receipt retains the observed backend/root births and session. Baseline v1/v2 retains its request categories and body-error
+verdicts without these new lifecycle or fence prerequisites.
+
+Before mask focus/page changes, curation/import actions, Overview/cell navigation,
+cell-scope clearing, split-tree transitions and Save JSON mask, the controller
+waits for admitted outstanding requests. It also waits after focus control
+readiness and committed curation/download readback. Each fence has one five-second
+budget capped by the existing work deadline, includes matching requests initiated
+while it waits, and admits at most 2,048 lifecycle records for the run. It uses
+event completion rather than sleeps or browser-wide network idle. The observer
+stays attached after a fence resolves. The fence proves only completion of the
+observed request set, not that no future request can begin.
+
+Cancellation (including ERR_ABORTED), missing bodies, invalid JSON, oversized
+bodies, timeouts, pending reads losing their page/session, and navigation/closure
+while reads remain pending are permanent failures. Old-owner requests cannot be
+silently filtered out of a fence. Late success, body failure or cancellation never
+clears a previous failure. No body refetch, diagnostic request retrigger, action
+retry, interception, held response or product cancellation change is used.
+Failure receipts retain bounded method/path (without host/query), request/session/
+owner identity, resource type, response status, action label and event ordering;
+raw bodies, headers, URLs and error payloads are not copied into these diagnostics.
+Observed main-frame navigation is recorded without asserting that it caused a
+body-read error. Playwright's generic navigation hint is not causal evidence.
+
+Only successful mask first/final Quit steps use the completion fence before the
+existing ordinary Quit path, followed by a final check for late/incomplete reads.
+Failure cleanup calls ordinary Quit directly: a failed or expired fence cannot
+block its delivery or turn a failed run green. Every original scientific readback,
+download, process, socket, admission and native cleanup requirement remains.

@@ -27,7 +27,7 @@ an unavailable prerequisite, partial run, skipped case or timeout into success.
 | [benchmark_routes.py](benchmark_routes.py) | `run --source-root --output [--profile NAME]`, `pair --baseline-source --source-root --output`, `compare BASELINE CANDIDATE --output`; million-epoch backend route track (production Flask routes, real sealed metadata index, SQL doubles, no H5/traces/browser). Each case records one cold and three warm samples plus a separate cProfile counting pass (attestations, generation reads, SQLite statements, deep copies, witness/marshal calls, bytes). Profiles 1M/1M, 1M/20k and 100k/100k show flat versus growing work. Diagnostic only; not part of the required CI families. |
 | [benchmark_ci.py](benchmark_ci.py) | `resolve`, `run --family backend|browser`, `aggregate`; resolves immutable source roles, schedules distinct SHAs serially within each family, preserves byte-identical role aliases and requires complete passing family evidence. It orchestrates existing benchmarks without changing their receipts, cases or thresholds. |
 | [benchmark_native.py](benchmark_native.py) | `--evidence-root` with attachment arguments or `--verify`; binds immutable native research evidence and preserves the measured commit. An attachment does not grant release qualification. |
-| [verify.py](verify.py) | `doctor`, `plan`, `run`, `compare` orchestrate existing owners; `validate-plan` checks retained PR-plan identity without executing checks. See [the saved-plan contract](#unified-verification-and-saved-plans). |
+| [verify.py](verify.py) | `doctor`, `plan`, `run` and `compare` orchestrate existing owners. [`validate-plan`](#unified-verification-and-saved-plans) checks saved PR plans without executing checks. [`scientific --profile --expected --output`](../docs/dev/scientific-coverage.md) validates retained coverage without launching native work, qualifying a release or clearing pending PR requirements. |
 | [integration_scope.py](integration_scope.py) | Keeps the native/install/pages selector and authorizes caller/event/run identities for [shared CI plans](#ci-shared-plan-binding). It performs no remote evidence validation or scientific execution. |
 
 Mapped Python and frontend test workers have a 600-second limit; desktop workers
@@ -209,6 +209,48 @@ workflow wiring and the verdict; `test_integration_reuse.py` retains the existin
 exact-tree proof controls. These local tests do not establish hosted CI execution
 or independent approval. No repository protection is changed, and no pending PR
 requirement in `verify.py` is cleared by shared-plan validation.
+
+## Bounded CI evidence transport
+
+`desktop_source_ci.py` retains the existing publication/reuse transport owner.
+`api(path)` runs only an explicit GitHub.com GET, with a 30-second deadline,
+4 MiB response limit and 64 KiB error-output limit. It refuses duplicate JSON
+fields and nonfinite numbers without exposing stderr or credentials. Archive
+GETs have a 120-second deadline; the existing 16 MiB archive, 256 MiB exact
+million-diagnostic archive and 8 MiB member bounds remain. A timeout fails and
+reaps the owned `gh` process; unconfirmed cleanup remains a failure. Both pipe
+reads and process exit are bounded, including a process that closes its pipes
+before exiting. This transport does not run candidate code or artifact commands.
+
+`api_pages(path, field)` accepts an unpaged endpoint and `artifacts`, `jobs` or
+`workflow_runs`. It requires the GitHub `total_count`/array shape, reads complete
+100-row pages within one 60-second deadline and at most ten pages, and rejects
+missing/duplicate IDs, changed totals, truncation and oversized collections.
+It cannot turn a partial collection into a successful result.
+
+`artifact_bytes(repository, run, name, member)` is the additive raw-member seam.
+It requires a complete expected run ID/attempt, repository IDs/name and head SHA;
+uses complete artifact pagination; verifies the artifact's originating run,
+repository/head identities and mandatory archive digest; and returns `(bytes,
+artifact_metadata)` without extracting files or decoding the member JSON.
+The returned bytes still need the existing strict saved-plan decoder and source
+comparison. An attempt-suffixed artifact name is required but does not prove the
+producer job's attempt or current PR identity. Those checks belong to the next
+adapter, not this transport. No reviewed code may treat returned bytes as approval.
+
+Existing `artifact(..., with_digest=...)` retains its parsed return shape,
+optional digest compatibility, original member-byte digest and scoped archive
+cache. Existing publication/reuse selection and qualification rules are unchanged;
+they receive bounded GETs but do not implicitly adopt the new exact-run raw seam.
+No new remote verification mode, reviewer authority or repository enforcement is
+introduced by this transport step. Independent-current-head, native, scientific
+and performance requirements remain pending in `verify.py`.
+
+The [source-CI tests](../python/tests/test_desktop_source_ci.py) exercise real
+owned fake-`gh` processes, exact command arguments and API/ZIP shapes, open/closed
+pipe timeouts, transport bounds, pagination faults, artifact provenance and original
+member bytes. Existing publication/reuse regression controls remain separate from
+hosted qualification; these tests make no network requests or release mutations.
 
 ## Desktop build, profile, release and diagnostics
 

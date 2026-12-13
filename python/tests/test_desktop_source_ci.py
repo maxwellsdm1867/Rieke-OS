@@ -1,10 +1,13 @@
 """Exact-source publication refuses missing, stale, skipped and failed evidence."""
+import contextlib
 import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
+import time
 import tempfile
 import unittest
 import zipfile
@@ -18,6 +21,33 @@ sys.path.pop(0)
 SHA = 'a' * 40
 REPO = 'maxwellsdm1867/Rieke-OS'
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@contextlib.contextmanager
+def github_cli(raw, *, status=0, errors=b'', mode='complete'):
+    """Exercise the real pipe/deadline code with an owned executable, never GitHub."""
+    with tempfile.TemporaryDirectory(prefix='disco-ci-transport-') as directory:
+        root = Path(directory)
+        payloads = raw if isinstance(raw, dict) else {'*': raw}
+        routes = {}
+        for index, (endpoint, payload) in enumerate(payloads.items()):
+            target = root / ('body-' + str(index))
+            target.write_bytes(payload); routes[endpoint] = str(target)
+        (root / 'errors').write_bytes(errors)
+        invocation = root / 'invocations.jsonl'
+        script = root / 'gh'
+        script.write_text('#!' + sys.executable + '\n' +
+            'import json,os,sys,time\nfrom pathlib import Path\n' +
+            f'with Path({str(invocation)!r}).open("a") as out: out.write(json.dumps({{"pid":os.getpid(),"args":sys.argv[1:]}})+"\\n")\n' +
+            f'routes={routes!r}\nbody=Path(routes.get(sys.argv[-1],routes.get("*","missing"))).read_bytes()\n' +
+            'sys.stdout.buffer.write(body);sys.stdout.buffer.flush()\n' +
+            f'sys.stderr.buffer.write(Path({str(root / "errors")!r}).read_bytes());sys.stderr.buffer.flush()\n' +
+            ('os.close(1);os.close(2)\n' if mode == 'closed-pipes' else '') +
+            ('time.sleep(10)\n' if mode != 'complete' else '') +
+            f'raise SystemExit({status!r})\n')
+        script.chmod(0o700)
+        with patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ.get('PATH', '')}):
+            yield invocation
 
 
 class SourceCITests(unittest.TestCase):
@@ -414,12 +444,13 @@ class ArtifactProofTests(unittest.TestCase):
         row = {'id': 7, 'name': name, 'expired': False,
                'size_in_bytes': len(raw) if declared is None else declared}
         if digest is not None: row['digest'] = digest
-        process = unittest.mock.Mock()
-        process.stdout = io.BytesIO(raw)
-        process.wait.return_value = status
-        process.poll.return_value = status
-        return patch.object(gate, 'api', return_value={'artifacts': [row]}), \
-            patch.object(gate.subprocess, 'Popen', return_value=process)
+        @contextlib.contextmanager
+        def transport():
+            with github_cli(raw, status=status) as invocation, patch.object(gate, '_gh_get', wraps=gate._gh_get) as download:
+                download.invocation = invocation
+                yield download
+        return patch.object(gate, 'api', return_value={'artifacts': [row]}), transport()
+
 
     def test_digest_binds_original_member_bytes_not_reserialized_json(self):
         raw = b'{ "status" : "passed" }\n'; archive = self.archive()
@@ -460,14 +491,13 @@ class ArtifactProofTests(unittest.TestCase):
         raw = self.archive()
         api, process = self.ports(raw, declared=1)
         with api, process as download, patch.object(gate, 'SMALL_ARCHIVE_LIMIT', len(raw) - 1):
-            download.return_value.poll.return_value = None
             with self.assertRaisesRegex(ValueError, 'actual-byte transport bound'):
                 with gate._artifact_scope():
                     folder = gate._ARTIFACT_CACHE.get()[0]
                     gate.artifact(REPO, {'id': 2}, 'proof', 'candidate/receipt.json')
-            download.return_value.kill.assert_called_once()
-            download.return_value.wait.assert_called_once()
-            self.assertTrue(download.return_value.stdout.closed)
+            download.assert_called_once()
+            process = json.loads(download.invocation.read_text().splitlines()[0])['pid']
+            with self.assertRaises(ProcessLookupError): os.kill(process, 0)
             self.assertFalse(folder.exists())
         api, process = self.ports(raw, declared=1)
         with api, process, patch.object(gate, 'SMALL_ARCHIVE_LIMIT', len(raw) - 1):
@@ -511,6 +541,184 @@ class ArtifactProofTests(unittest.TestCase):
             with api, process as fresh:
                 gate.artifact(REPO, {'id': 2}, 'proof', 'candidate/receipt.json')
                 fresh.assert_called_once()
+
+
+class EvidenceTransportTests(unittest.TestCase):
+    endpoint = f'repos/{REPO}/actions/runs/701'
+
+    def test_real_gh_shape_uses_only_explicit_github_get_and_original_json(self):
+        with github_cli(b'{ "id": 701 }\n') as invocation:
+            self.assertEqual(gate.api(self.endpoint), {'id': 701})
+            call = json.loads(invocation.read_text())
+            self.assertEqual(call['args'], ['api', '--hostname', 'github.com', '--method', 'GET', self.endpoint])
+            with self.assertRaises(ProcessLookupError): os.kill(call['pid'], 0)
+
+    def test_api_refuses_ambiguous_malformed_and_nonfinite_json(self):
+        for raw in (b'{"id":1,"id":2}', b'{"value":NaN}', b'{"value":Infinity}', b'{"value":-Infinity}', b'{"value":1e999}', b'{', b''):
+            with self.subTest(raw=raw), github_cli(raw), self.assertRaises(ValueError):
+                gate.api(self.endpoint)
+
+    def test_stdout_stderr_and_failed_requests_are_bounded_without_error_disclosure(self):
+        for raw, errors, status, pattern in ((b' ' * 33, b'', 0, 'actual-byte'),
+                (b'{}', b'x' * 33, 0, 'error output'), (b'{}', b'SENSITIVE ERROR', 1, 'request failed')):
+            with self.subTest(pattern=pattern), github_cli(raw, errors=errors, status=status) as invocation, \
+                    patch.object(gate, 'API_BYTE_LIMIT', 32), patch.object(gate, 'ERROR_BYTE_LIMIT', 32):
+                with self.assertRaisesRegex(ValueError, pattern) as failure: gate.api(self.endpoint)
+                self.assertNotIn('SENSITIVE ERROR', str(failure.exception))
+                process = json.loads(invocation.read_text())['pid']
+                with self.assertRaises(ProcessLookupError): os.kill(process, 0)
+
+    def test_deadline_covers_open_pipes_and_wait_after_both_pipes_close(self):
+        for mode in ('open-pipes', 'closed-pipes'):
+            with self.subTest(mode=mode), github_cli(b'{}', mode=mode) as invocation:
+                start = time.monotonic()
+                with self.assertRaisesRegex(ValueError, 'timed out'): gate.api(self.endpoint, timeout=0.75)
+                self.assertLess(time.monotonic() - start, 3)
+                process = json.loads(invocation.read_text())['pid']
+                with self.assertRaises(ProcessLookupError): os.kill(process, 0)
+
+    def test_invalid_deadlines_do_not_start_a_process(self):
+        for timeout in (0, -1, True, float('nan'), float('inf')):
+            with self.subTest(timeout=timeout), patch.object(gate.subprocess, 'Popen') as process:
+                with self.assertRaises(ValueError): gate.api(self.endpoint, timeout=timeout)
+                process.assert_not_called()
+
+    def test_untrusted_api_paths_are_refused_before_starting_a_process(self):
+        for path in ('https://example.invalid/steal', '/repos/o/r/actions', 'repos/o/r/../secrets',
+                     'repos/o/r/%2e%2e/secrets', 'repos/o/r/actions#fragment', 'repos/o/r/actions\nGET'):
+            with self.subTest(path=path), patch.object(gate.subprocess, 'Popen') as process:
+                with self.assertRaises(ValueError): gate.api(path)
+                process.assert_not_called()
+
+    def test_complete_collection_reads_every_page_with_a_single_total_deadline(self):
+        all_rows = [{'id': index + 1} for index in range(201)]
+        values = [{'total_count': 201, 'jobs': all_rows[start:start+100]} for start in (0, 100, 200)]
+        with patch.object(gate, 'api', side_effect=values) as api:
+            self.assertEqual(gate.api_pages(self.endpoint + '/attempts/2/jobs?filter=all', 'jobs'), all_rows)
+        self.assertEqual([call.args[0] for call in api.call_args_list],
+            [self.endpoint + f'/attempts/2/jobs?filter=all&per_page=100&page={page}' for page in (1, 2, 3)])
+        self.assertTrue(all(0 < call.kwargs['timeout'] <= gate.API_TIMEOUT for call in api.call_args_list))
+
+    def test_collection_refuses_truncation_duplicates_count_drift_and_shape_substitution(self):
+        hundred = [{'id': value} for value in range(1, 101)]
+        bad_pages = [
+            [{'jobs': []}], [{'total_count': True, 'jobs': []}], [{'total_count': 0, 'jobs': {}}],
+            [{'total_count': 1001, 'jobs': []}], [{'total_count': 1, 'jobs': hundred}],
+            [{'total_count': 101, 'jobs': hundred[:1]}], [{'total_count': 1, 'jobs': [{'id': True}]}],
+            [{'total_count': 2, 'jobs': [{'id': 1}, {'id': 1}]}],
+            [{'total_count': 101, 'jobs': hundred}, {'total_count': 101, 'jobs': []}],
+            [{'total_count': 101, 'jobs': hundred}, {'total_count': 101, 'jobs': [{'id': 1}]}],
+            [{'total_count': 101, 'jobs': hundred}, {'total_count': 102, 'jobs': [{'id': 101}]}],
+        ]
+        for pages in bad_pages:
+            with self.subTest(pages=pages), patch.object(gate, 'api', side_effect=pages), self.assertRaises(ValueError):
+                gate.api_pages(self.endpoint + '/attempts/2/jobs', 'jobs')
+        with patch.object(gate, 'api', return_value={'total_count': 0, 'jobs': []}), \
+                patch.object(gate.time, 'monotonic', side_effect=[0, 0, 61]):
+            with self.assertRaisesRegex(ValueError, 'timed out'):
+                gate.api_pages(self.endpoint + '/attempts/2/jobs', 'jobs')
+        for suffix, field in (('?page=2', 'jobs'), ('?per_page=1', 'jobs'), ('', 'reviews')):
+            with patch.object(gate, 'api') as api, self.assertRaises(ValueError):
+                gate.api_pages(self.endpoint + suffix, field)
+            api.assert_not_called()
+
+
+class ExactArtifactBytesTests(unittest.TestCase):
+    def setUp(self):
+        self.run = {'id': 701, 'run_attempt': 2, 'head_sha': SHA,
+                    'repository': {'id': 10, 'full_name': REPO}, 'head_repository': {'id': 10}}
+        self.name = 'disco-verification-plan-701-2'
+        # These bytes deliberately need the caller's strict decoder. The raw
+        # transport must not silently collapse duplicate fields or reserialize.
+        self.raw = b'{ "same": 1, "same": 2, "value": NaN }\n'
+        self.archive = ArtifactProofTests().archive([('plan.json', self.raw)])
+        self.row = {'id': 17, 'name': self.name, 'expired': False, 'size_in_bytes': len(self.archive),
+                    'digest': 'sha256:' + hashlib.sha256(self.archive).hexdigest(),
+                    'workflow_run': {'id': 701, 'repository_id': 10, 'head_repository_id': 10, 'head_sha': SHA}}
+
+    def test_actual_cli_api_and_zip_preserve_exact_original_member_bytes(self):
+        endpoint = f'repos/{REPO}/actions/runs/701/artifacts?per_page=100&page=1'
+        routes = {endpoint: json.dumps({'total_count': 1, 'artifacts': [self.row]}).encode(),
+                  f'repos/{REPO}/actions/artifacts/17/zip': self.archive}
+        with github_cli(routes) as invocation:
+            raw, metadata = gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+            self.assertEqual(raw, self.raw); self.assertEqual(metadata, self.row)
+            self.assertEqual(len(invocation.read_text().splitlines()), 2)
+        self.assertIsNone(gate._ARTIFACT_CACHE.get())
+
+    def test_origin_digest_and_attempt_name_must_match_before_download(self):
+        variants = [dict(digest=None), dict(digest='bad'), dict(expired=True), dict(expired=0)]
+        for key in self.row['workflow_run']:
+            origin = {**self.row['workflow_run'], key: 'b' * 40 if key == 'head_sha' else 11}
+            variants.append(dict(workflow_run=origin))
+        variants += [dict(workflow_run=None), dict(workflow_run={**self.row['workflow_run'], 'id': True})]
+        for change in variants:
+            with self.subTest(change=change), patch.object(gate, 'api', return_value={
+                    'total_count': 1, 'artifacts': [{**self.row, **change}]}), patch.object(gate, '_gh_get') as download:
+                with self.assertRaises(ValueError): gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+                download.assert_not_called()
+        for run, name in ((self.run, 'disco-verification-plan-701-1'), ({**self.run, 'id': True}, self.name),
+                ({**self.run, 'repository': []}, self.name), ({**self.run, 'run_attempt': '2'}, self.name)):
+            with patch.object(gate, 'api') as api, self.assertRaises(ValueError):
+                gate.artifact_bytes(REPO, run, name, 'plan.json')
+            api.assert_not_called()
+
+    def test_malformed_rival_cannot_disappear_from_either_reader(self):
+        for field in ('name', 'expired'):
+            rival = {**self.row, 'id': 101}
+            del rival[field]
+            first = [self.row] + [dict(id=i, name='other', expired=False) for i in range(1, 101) if i != 17]
+            for reader, pages in (
+                    (gate.artifact, [{'artifacts': [self.row, rival]}]),
+                    (gate.artifact_bytes, [{'total_count': 101, 'artifacts': first},
+                                           {'total_count': 101, 'artifacts': [rival]}])):
+                with self.subTest(field=field, reader=reader.__name__), patch.object(
+                        gate, 'api', side_effect=pages), patch.object(gate, '_gh_get') as download:
+                    with self.assertRaisesRegex(ValueError, 'Malformed CI artifact'):
+                        reader(REPO, self.run, self.name, 'plan.json')
+                    download.assert_not_called()
+
+    def test_cache_hit_cannot_hide_invalid_size_type(self):
+        pages = [{'total_count': 1, 'artifacts': [{**self.row, 'size_in_bytes': size}]}
+                 for size in (len(self.archive), float(len(self.archive)))]
+        with github_cli(self.archive), gate._artifact_scope(), patch.object(gate, 'api', side_effect=pages):
+            gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+            with self.assertRaisesRegex(ValueError, 'valid size'):
+                gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+
+    def test_exact_member_rejects_zip_name_truncated_by_zipfile(self):
+        archive = ArtifactProofTests().archive([('plan.json-other', self.raw)])
+        archive = archive.replace(b'plan.json-other', b'plan.json\x00other')
+        row = {**self.row, 'size_in_bytes': len(archive),
+               'digest': 'sha256:' + hashlib.sha256(archive).hexdigest()}
+        with github_cli(archive), patch.object(gate, 'api', return_value={'total_count': 1, 'artifacts': [row]}):
+            with self.assertRaisesRegex(ValueError, 'member'):
+                gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+
+    def test_raw_reader_sees_duplicate_artifact_names_on_later_pages(self):
+        first = [{**self.row, 'id': index, 'name': 'unrelated-' + str(index)} for index in range(1, 101)]
+        first[0] = {**self.row, 'id': 1}
+        pages = [{'total_count': 101, 'artifacts': first},
+                 {'total_count': 101, 'artifacts': [{**self.row, 'id': 101}]}]
+        with patch.object(gate, 'api', side_effect=pages), patch.object(gate, '_gh_get') as download:
+            with self.assertRaisesRegex(ValueError, 'ambiguous'):
+                gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+            download.assert_not_called()
+
+    def test_raw_reader_rejects_digest_and_archive_timeout_and_discards_partial_cache(self):
+        for mode, digest, pattern in (('complete', 'sha256:' + '0' * 64, 'digest differs'),
+                                     ('open-pipes', self.row['digest'], 'timed out')):
+            with self.subTest(mode=mode), github_cli(self.archive, mode=mode) as invocation, \
+                    patch.object(gate, 'ARCHIVE_TIMEOUT', 0.75 if mode != 'complete' else 5), patch.object(gate, 'api', return_value={
+                        'total_count': 1, 'artifacts': [{**self.row, 'digest': digest}]}):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    with gate._artifact_scope():
+                        folder = gate._ARTIFACT_CACHE.get()[0]
+                        gate.artifact_bytes(REPO, self.run, self.name, 'plan.json')
+                        self.fail('Unverified bytes cannot return')
+                self.assertFalse(folder.exists()); self.assertIsNone(gate._ARTIFACT_CACHE.get())
+                process = json.loads(invocation.read_text())['pid']
+                with self.assertRaises(ProcessLookupError): os.kill(process, 0)
 
 
 class PublicationBoundaryTests(unittest.TestCase):

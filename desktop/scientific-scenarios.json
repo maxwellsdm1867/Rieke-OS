@@ -1,0 +1,47 @@
+{
+  "format": "disco-scientific-scenarios",
+  "version": 1,
+  "organization": {
+    "receipt_format": "disco-organization-acceptance",
+    "receipt_version": 1,
+    "required_runs": 2,
+    "steps": ["preflight", "clone", "launch", "project", "import", "pages", "tree-selection", "trace", "group-save", "export", "readback", "first-quit", "reopen", "reopened-readback", "final-quit", "immutability"],
+    "source_artifacts": [
+      "desktop/e2e/organization-acceptance.e2e.cjs",
+      "desktop/e2e/organization-ownership.cjs",
+      "desktop/e2e/organization-owned-launcher.cjs",
+      "desktop/e2e/renderer-target.cjs",
+      "tools/organization_e2e_fixture.py",
+      "tools/organization_e2e_readback.py",
+      "desktop/e2e/ORGANIZATION-ACCEPTANCE.md",
+      "desktop/runtime-generations.cjs",
+      "desktop/runtime-store.py",
+      "desktop/bootstrap.cjs",
+      "desktop/updater-validation.cjs",
+      "desktop/physical-fs.cjs"
+    ],
+    "prerequisites": ["mapped_checks", "source_closure", "assembled_closure", "native_audit", "relocated_imports"]
+  },
+  "profiles": {
+    "organization-baseline-v1": {
+      "scenarios": [
+        {"id": "import.identity-membership", "steps": ["import", "readback"]},
+        {"id": "trace.rendered-values-units", "steps": ["trace", "reopen"]},
+        {"id": "annotations.group-membership", "steps": ["group-save", "readback", "reopened-readback"]},
+        {"id": "export.sqlite-membership-values", "steps": ["export", "readback", "reopened-readback"]},
+        {"id": "export.mat-membership-values", "steps": ["export", "readback", "reopened-readback"]},
+        {"id": "persistence.orderly-reopen", "steps": ["first-quit", "reopen", "reopened-readback", "final-quit"]},
+        {"id": "resources.immutability", "steps": ["immutability"]}
+      ]
+    },
+    "scientific-qualification-v1": {
+      "extends": "organization-baseline-v1",
+      "unsupported_scenarios": [
+        {"id": "mask.json-roundtrip", "reason": "The organization harness does not exercise mask download and import."},
+        {"id": "mask.export-membership", "reason": "All-protocol export does not prove exclusion-mask membership."},
+        {"id": "recovery.interrupted-import", "reason": "Orderly reopen does not prove interrupted-import recovery."},
+        {"id": "lifecycle.active-writer-drain", "reason": "No causally synchronized active-writer deferral evidence is consumed by this adapter."}
+      ]
+    }
+  }
+}
