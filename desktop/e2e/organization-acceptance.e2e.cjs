@@ -1091,6 +1091,7 @@ class Acceptance {
     const quitDeadline=Date.now()+45000;
     const waitBounded=promise=>Promise.race([promise,delay(Math.max(1,quitDeadline-Date.now())).then(()=>{throw Error('Ordinary quit deadline; fixture retained');})]);
     if(!this.quitRequested) {
+      if(this.owner)await this.owner.beginQuitObservation();
       this.quitRequested=true;this.app.markQuitRequested();
       let result, bridgeUnavailable=!this.page;
       if(this.page) {

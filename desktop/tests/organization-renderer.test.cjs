@@ -633,7 +633,7 @@ function quitFixture({fault,transportError=true,exitCode=0,signal=null}={}) {
     if(exitCode!==null){processHandle.exitCode=exitCode;app.exit={code:exitCode,signal};processHandle.emit('exit',exitCode,signal);}
     return {ready:true};
   }};
-  a.owner={assertExited:async()=>{calls.push('owned-exit');if(fault==='owner-unconfirmed')throw Error('Owned processes remain');return {pid_creation_time_verified:true,actual_child_preferences_verified:true};},snapshot:()=>[]};
+  a.owner={beginQuitObservation:async()=>calls.push('quit-observation'),assertExited:async()=>{calls.push('owned-exit');if(fault==='owner-unconfirmed')throw Error('Owned processes remain');return {pid_creation_time_verified:true,actual_child_preferences_verified:true};},snapshot:()=>[]};
   a.verifyAdmission=async retired=>{assert.equal(retired,true);calls.push('admission-retired');if(fault==='admission-unretired')throw Error('Admission remains active');return {runtime_admission_retired:true};};
   const confirm=app.assertQuitHealthy.bind(app);app.assertQuitHealthy=()=>{calls.push('final-observation');confirm();};
   if(fault==='preexisting')app.fail('Earlier observation failure');
@@ -641,6 +641,7 @@ function quitFixture({fault,transportError=true,exitCode=0,signal=null}={}) {
 }
 test('Quit transport observations qualify only after complete actual shutdown proof',async()=>{
   const {a,app,calls}=quitFixture();const result=await a.quit();
+  assert.ok(calls.indexOf('quit-observation')<calls.indexOf('normal-quit'));
   assert.equal(result.exit_code,0);assert.equal(result.quit_transport_errors.length,1);
   assert.equal(a.receipt.process_sessions[0].launcher.provisional_quit_transport_errors.length,1);
   for(const step of ['owned-exit','admission-retired','native-clean','native-runtime.json-absent','registry-empty'])

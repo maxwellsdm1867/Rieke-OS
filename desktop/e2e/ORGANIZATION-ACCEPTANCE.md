@@ -500,6 +500,33 @@ external sockets still fail cleanup unless covered by the existing independent
 native MySQL proof. Both singleton spellings must disappear after normal Quit;
 absence without the earlier ownership proof does not count as cleanup success.
 
+Before ordinary Quit delivery, the controller finishes any pending work-phase
+capture and then marks subsequent probe invocations as quitting. The timer stays
+active; failed captures remain permanent errors and never prevent ordinary Quit
+delivery. A work-phase probe cannot gain permission retrospectively. Each owned
+launch has a fresh observation-session UUID; prior singleton proofs are bound to
+that session, root PID/birth/parent/executable and exact profile.
+
+Only ENOENT from the initial lstat of that exact profile's SingletonSocket link,
+after observing the anchored root socket, permits one fresh root snapshot during
+quitting. Its exact socket must already have the complete live proof above. One
+shared 250 ms monotonic budget covers fresh identity, actual environment, all
+socket/listener reads and complete singleton revalidation; an environment retry
+cannot reset that budget. A surviving singleton with a missing link, foreign or
+unproved path, changed identity, unavailable metadata, zombie, other filesystem
+error, second failure or expired budget fails. Only a fresh identity inspection
+returning NoSuchProcess may report the root absent; a socket/environment syscall
+error alone is insufficient.
+
+The fresh row contains only fresh facts. The discarded snapshot's endpoints are
+retained separately in cumulative cleanup sets; an unproved external endpoint in
+either snapshot fails. Refresh never grants an external path admission merely
+because it disappeared. Both previously verified singleton aliases, every
+observed port/socket, all PID/birth identities, admission and native cleanup
+remain subject to the unchanged final checks. A bounded refresh observation is
+retained in a successful Quit receipt, but actual Quit delivery and every final
+shutdown proof are still required. Existing failed native receipts stay failed.
+
 The per-user temporary root lookup is explicitly Darwin-only and uses numeric
 `confstr(65537)`, the `_CS_DARWIN_USER_TEMP_DIR` selector in Darwin `unistd.h`.
 CPython 3.11 may omit its symbolic name despite supporting the numeric selector.
