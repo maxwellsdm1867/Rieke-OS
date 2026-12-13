@@ -126,3 +126,109 @@ test('late disappearance cannot turn an expired observation into a vanished succ
   const result=observe('late-absence');assert.equal(result.status,'unconfirmed');
   assert.equal(result.detail.stage,'environment-deadline');assert.equal(result.sleeps.length,0);
 });
+
+// Run the entire PROBE with a deterministic process iterator. The worker
+// can leave the iterator after discovery; no real process is queried.
+function pythonSweep(mode){
+  const mock=String.raw`
+import os,sys,types,json
+mode=sys.argv[1]
+bundle='/owned/home/Disco.app'
+home='/owned/home'
+py=bundle+'/Contents/Resources/runtime/python/bin/python3.11'
+exe=bundle+'/Contents/MacOS/Disco'
+worker_exe=py+'-other' if mode=='other' else py
+if mode=='alias':
+    worker_exe=py+'-alias'
+    os.path.realpath=lambda path:py if path==worker_exe else path
+class Gone(Exception):pass
+class Zombie(Gone):pass
+class Denied(Exception):pass
+events=[]
+class Proc:
+    def __init__(self,pid,ppid,filename):
+        self.pid=pid;self.filename=filename;self.parent=ppid
+        self.info={'pid':pid,'ppid':ppid,'exe':filename,'create_time':pid+1000}
+        self.finished=False
+    def create_time(self):
+        if self.pid==200:
+            if mode=='initial-gone':raise Gone('secret')
+            if mode=='initial-zombie':raise Zombie('secret')
+            if mode=='final-zombie' and self.finished:raise Zombie('secret')
+            if mode=='reused' and self.finished:return 999
+        return self.pid+1000
+    def ppid(self):return 1 if self.pid==200 and self.finished and mode=='ppid' else self.parent
+    def uids(self):return types.SimpleNamespace(real=os.getuid()+int(self.pid==200 and mode=='uid'))
+    def exe(self):return '/foreign' if self.pid==200 and self.finished and mode=='changed' else self.filename
+    def status(self):
+        if self.pid==200 and mode=='status-zombie':return 'zombie'
+        if self.pid==200 and mode=='status-denied':raise Denied('secret')
+        return 'running'
+    def environ(self):
+        events.append(('env',self.pid))
+        if self.pid==200:
+            if mode=='env-zombie':raise Zombie('secret')
+            if mode=='env-gone':raise Gone('secret')
+            if mode=='late-gone' and iteration>1:raise Gone('secret')
+            if mode=='env-foreign':return {'HOME':'/foreign'}
+            if mode=='preferences':return {'HOME':home,'RIEKE_PREFERENCES_DIR':'/foreign'}
+        return {'HOME':home,'SECRET':'secret'}
+    def net_connections(self,kind):
+        events.append(('network',self.pid));self.finished=True
+        if self.pid!=200:return []
+        if mode=='network-gone':raise Gone('secret')
+        if mode=='network-zombie':raise Zombie('secret')
+        if mode=='network-denied':raise Denied('secret')
+        return [types.SimpleNamespace(status='LISTEN',laddr=types.SimpleNamespace(ip='127.0.0.1',port=4312)),
+                types.SimpleNamespace(status='NONE',laddr=home+'/worker.sock')]
+root=Proc(100,50,exe)
+worker=Proc(200,100,worker_exe)
+leaf=Proc(300,200,'/foreign' if mode=='foreign-child' else bundle+'/Contents/Helpers/helper')
+iteration=0
+def processes(fields):
+    global iteration
+    iteration+=1
+    assert iteration<=3
+    yield root
+    first=2 if mode=='second-scan' else 1
+    if iteration==first:
+        yield worker
+        events.append(('past-worker',iteration))
+    if iteration>first and mode.startswith('contradictory-'):
+        worker.info[mode.split('-')[1]]=1 if mode!='contradictory-exe' else None
+        yield worker
+    if iteration>=2:yield leaf
+psutil=types.ModuleType('psutil');psutil.NoSuchProcess=Gone;psutil.ZombieProcess=Zombie;psutil.AccessDenied=Denied
+psutil.STATUS_ZOMBIE='zombie';psutil.STATUS_DEAD='dead';psutil.CONN_LISTEN='LISTEN'
+psutil.Process=lambda pid:{100:root,200:worker,300:leaf}[pid]
+psutil.process_iter=processes;sys.modules['psutil']=psutil
+observation={'phase':'quitting' if mode=='quit' else 'work','singletons':[],'session':'00000000-0000-4000-8000-000000000001'}
+if mode!='unreviewed':
+    observation['database_identity']={'source_commit':'bb69c7ecc26a7db78d6192bedef2009fa41c051d','desktop_sha256':'1'*64,'mysql_sha256':'2'*64}
+sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1100','null',home+'/state',json.dumps(observation)]
+`;
+  const program=mock+'\n'+moduleObject.exports.TestProbe+'\nsys.stderr.write(json.dumps(events))';
+  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode],{encoding:'utf8',timeout:10000});
+  assert.ifError(result.error);assert.doesNotMatch(result.stdout+result.stderr,/secret/);return result;
+}
+for(const mode of ['first-scan','second-scan','late-gone','unreviewed','quit','other','alias'])
+  test('bundled Python observation order and complete descendant graph: '+mode,()=>{
+    const result=pythonSweep(mode);assert.equal(result.status,0,result.stderr);
+    const events=JSON.parse(result.stderr),{rows}=JSON.parse(result.stdout);
+    assert.deepEqual(rows.map(row=>[row.pid,row.ppid]),[[100,50],[200,100],[300,200]]);
+    const worker=rows[1];
+    assert.equal(worker.created,1200);assert.deepEqual(worker.isolation,{HOME:'/owned/home',RIEKE_PREFERENCES_DIR:null});
+    assert.deepEqual(worker.ports,[4312]);assert.deepEqual(worker.listeners,[{host:'127.0.0.1',port:4312}]);
+    assert.deepEqual(worker.sockets,['/owned/home/worker.sock']);
+    assert.deepEqual(events.filter(([,pid])=>pid===200),[['env',200],['network',200]]);
+    const now=['first-scan','second-scan','late-gone'].includes(mode);
+    assert.equal(events.findIndex(([name,pid])=>name==='network'&&pid===200)<events.findIndex(([name])=>name==='past-worker'),now);
+  });
+for(const mode of ['initial-gone','initial-zombie','env-gone','env-zombie','env-foreign','preferences','network-gone','network-zombie',
+  'network-denied','status-zombie','status-denied','final-zombie','changed','uid','ppid','reused','foreign-child',
+  'contradictory-exe','contradictory-ppid','contradictory-create_time'])
+  test('no partial bundled Python observation or hidden descendant: '+mode,()=>{
+    const result=pythonSweep(mode);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+    assert.match(result.stderr,mode==='foreign-child'?/Unexpected descendant executable/:mode==='env-zombie'?
+      /Owned environment observation unconfirmed/:/Bundled Python snapshot/);
+  });

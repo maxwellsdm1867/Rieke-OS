@@ -395,6 +395,19 @@ environment values, argv or raw exception text. The inert
 `organization-environment-policy.test.cjs` controls exercise these distinctions;
 they do not establish the cause of an earlier failed native observation.
 
+For the independently hash-verified bb69c7ec managed candidate only, a
+work-phase probe captures an exact canonical runtime/python/bin/python3.11
+row immediately when discovered in either the bundle or descendant scan.
+Require stable PID, creation time, parent, real UID and executable, actual
+HOME and effective preferences, all endpoints, applicable socket proofs,
+non-zombie status and final stable identity. The ordinary environment
+observation policy still applies. No second inventory attempt is made.
+A missing process during the snapshot, a zombie, an incomplete observation
+or a contradictory rediscovery fails the probe. The fully verified row
+continues to participate in descendant discovery, ordinary JS validation,
+endpoint retention and post-Quit exit checks even if later scans omit it.
+This does not change Quit-phase ordering or helper admission.
+
 One existing native-runtime exception is explicit: MySQL uses a short socket
 directory `/tmp/rieke-mysql-<uid>-<token>` on macOS. The observer verifies token
 derivation from this exact project path and descriptor instance UUID, current UID,

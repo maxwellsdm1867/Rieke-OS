@@ -828,6 +828,42 @@ if root_pid:
         assert root.uids().real == os.getuid() and os.path.realpath(root.exe()).startswith(bundle + os.sep)
     except psutil.NoSuchProcess:
         pass
+# Capture only canonical managed work-phase Python rows while the discovery
+# handle is current. A completed row remains a graph node and exit obligation.
+python_path = (os.path.join(bundle, 'Contents/Resources/runtime/python/bin/python3.11')
+               if database and root_pid > 0 and observation['phase'] == 'work' else None)
+python_snapshots = {}
+def discovered_row(process, item, exe, operation=None):
+    assert item['pid'] not in python_snapshots, 'Bundled Python snapshot duplicated'
+    if python_path is not None and exe == python_path == item['exe'] and operation is None:
+        stage = 'identity'
+        try:
+            pid, ppid, created = item['pid'], item['ppid'], item['create_time']
+            assert type(pid) is int and 0 < pid < 2**31 and pid == process.pid and pid != root_pid
+            assert type(ppid) is int and 0 < ppid < 2**31
+            assert type(created) in (int, float) and 0 < created < 253402300800
+            assert pid not in python_snapshots
+            stable(process, item, exe)
+            stage = 'isolation'
+            isolation = isolated(process, item, exe)
+            stage = 'endpoints'
+            network = endpoints(process)
+            stage = 'singleton-proofs'
+            assert not singleton_proofs(process, item, exe, network)
+            stage = 'final-identity'
+            assert process.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+            stable(process, item, exe)
+            item = item.copy()
+            python_snapshots[pid] = dict(pid=pid, ppid=ppid, created=created,
+                executable=exe, isolation=isolation, **network)
+        except psutil.ZombieProcess:
+            raise RuntimeError('Bundled Python snapshot zombie: ' + stage) from None
+        except psutil.NoSuchProcess:
+            raise RuntimeError('Bundled Python snapshot missing: ' + stage) from None
+        except (psutil.AccessDenied, OSError, AssertionError, ValueError):
+            raise RuntimeError('Bundled Python snapshot unconfirmed: ' + stage) from None
+    return (process, item, exe, operation)
+
 rows = []
 missing_quit_row = None
 project_child_seen = False
@@ -842,7 +878,7 @@ for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
             continue
         exe = os.path.realpath(item['exe'] or '')
         if item['pid'] != os.getpid() and exe.startswith(bundle + os.sep):
-            rows.append((process, item, exe, None))
+            rows.append(discovered_row(process, item, exe))
     except psutil.NoSuchProcess:
         pass
 owned = {item['pid']: (process, item, exe, operation) for process, item, exe, operation in rows}
@@ -856,6 +892,9 @@ while changed:
     for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
         try:
             item = process.info
+            prior = python_snapshots.get(item['pid'])
+            if prior is not None:
+                assert (item['exe'], item['ppid'], item['create_time']) == (prior['executable'], prior['ppid'], prior['created']), 'Bundled Python snapshot changed'
             if mysql and item['ppid'] == mysql['project']['pid']:
                 assert not project_absences, 'Child after project absence'
                 project_child_seen = True
@@ -877,7 +916,7 @@ while changed:
                         continue
                     operation = maintenance_helper(item, exe, owned)
                     assert operation is not None, descendant_refusal(item, exe, owned[item['ppid']])
-                row = (process, item, exe, operation)
+                row = discovered_row(process, item, exe, operation)
                 rows.append(row); owned[item['pid']] = row; changed = True
         except MaintenanceChildAbsent:
             pass
@@ -885,6 +924,9 @@ while changed:
             pass
 result = []
 for process, item, exe, operation in rows:
+    if item['pid'] in python_snapshots:
+        result.append(python_snapshots.pop(item['pid']))
+        continue
     try:
         stable(process, item, exe)
         env = observed_environment(process, item, exe)
@@ -919,6 +961,7 @@ for process, item, exe, operation in rows:
                 pass
             else:
                 raise RuntimeError('Maintenance identity unavailable but fresh child remains live') from None
+assert not python_snapshots
 output = dict(rows=result + database_rows, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)
 if mysql_absences:
     output['mysql_absences'] = mysql_absences
