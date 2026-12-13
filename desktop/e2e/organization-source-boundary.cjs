@@ -1,6 +1,7 @@
 'use strict';
 // Inert Task05 scenario support. Only the existing acceptance runner may launch.
 const assert=require('node:assert/strict');
+const {isDeepStrictEqual}=require('node:util');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {createHash}=require('node:crypto');
@@ -284,7 +285,7 @@ function diagnosticUrl(raw) {
   }catch{return {url_sha256:digest(String(raw))};}
 }
 class BoundaryDiagnostics {
-  constructor(){this.requests=[];this.initiators=[];this.markers=[];this.attachments=[];this.bytes=0;this.truncated=false;this.clock=0;this.pageSequence=0;this.pages=new WeakMap();this.pageAttachments=new WeakMap();}
+  constructor(){this.requests=[];this.transports=[];this.initiators=[];this.markers=[];this.attachments=[];this.bytes=0;this.truncated=false;this.clock=0;this.pageSequence=0;this.pages=new WeakMap();this.pageAttachments=new WeakMap();}
   page(page){if(!this.pages.has(page))this.pages.set(page,++this.pageSequence);return this.pages.get(page);}
   add(list,row){
     const bytes=Buffer.byteLength(JSON.stringify(row));
@@ -321,7 +322,7 @@ class BoundaryDiagnostics {
     const matches=(row,other)=>row.session_id===other.session_id&&row.page_id===other.page_id&&row.method===other.method&&
       row.url_sha256===other.url_sha256&&row.body_sha256===other.body_sha256&&other.body_available;
     return {format:'disco-task05-refusal-diagnostics',version:1,authority:'diagnostic-only',truncated:this.truncated,
-      markers:this.markers,attachments:this.attachments,initiators:this.initiators,requests:this.requests.map(row=>{
+      markers:this.markers,attachments:this.attachments,initiators:this.initiators,transports:this.transports,requests:this.requests.map(row=>{
         const candidates=this.initiators.filter(other=>matches(row,other));
         const unique=candidates.length===1&&this.requests.filter(other=>matches(other,candidates[0])).length===1;
         return {...row,initiator_correlation:unique?{status:'unique',ordinal:candidates[0].ordinal}:
@@ -368,15 +369,41 @@ class BoundaryDiagnostics {
 }
 
 const STALE_ROOT='Tree metadata or membership changed; reload the root before continuing';
-function staleRootWitness(requests,{session,page,protocol,after,label}){
+function cancelledBefore(row,next) {
+  assert.ok(next&&row.request_id<next.request_id,'Cancelled Main read needs a later renderer witness');
+  assert.equal(row.phase,'main-entry');assert.equal(next.phase,'main-entry');
+  assert.ok(row.page===next.page&&row.session_id===next.session_id,'Main cancellation context changed');
+  for(const read of [row,next]){
+    assert.equal(read.controller_read,false);assert.equal(read.frozen_window,false);
+    assert.ok(Number.isSafeInteger(read.terminal_order)&&read.terminal_order>0);
+  }
+  assert.equal(row.transport_state,'failed');assert.ok(row.failure_code==='net::ERR_ABORTED','Unconfirmed Main transport cancellation');
+  assert.ok(row.http_status===undefined&&next.response_seen===true&&next.http_status===next.completion?.status);
+  assert.ok(new URL(row.url).origin===new URL(next.url).origin,'Changed Main origin');
+  assert.ok(row.response_seen===false&&row.completion===undefined,'Cancelled Main read had a response');
+  assert.equal(next.transport_state,'finished');assert.ok(row.terminal_order<next.terminal_order);
+  return {request_id:row.request_id,terminal_order:row.terminal_order,transport_state:'failed',
+    failure_code:'net::ERR_ABORTED',response_seen:false,following_request_id:next.request_id,
+    following_terminal_order:next.terminal_order,url_sha256:digest(row.url),
+    ...(row.posted?{anchor_uuid:row.posted.anchor_uuid,posted_json_sha256:digest(JSON.stringify(row.posted))}:{})};
+}
+function staleRootWitness(requests,{session,page,protocol,after,label,anchor}){
   const reads=requests.filter(row=>row.request_id>after&&row.session_id===session&&row.page===page&&
     !row.controller_read&&row.path.startsWith('/api/tree-pages'));
   assert.ok(reads.length,'Stale hierarchy needs current renderer evidence');
-  const stale=reads.at(-1);
+  const stale=reads.at(-1);let cancelledAnchor=null;
   for(const row of reads){
     assert.equal(row.phase,'main-entry');assert.equal(row.method,'POST');assert.equal(row.path,'/api/tree-pages');
     assert.equal(row.posted.protocol_uuid,protocol);
-    assert.equal(row.transport_state,'finished');assert.equal(row.completion.status,row===stale?409:200);
+    assert.ok(!new URL(row.url).search,'Unexpected tree query');
+    if(row!==stale&&row.transport_state==='failed'){
+      assert.ok(!cancelledAnchor,'Multiple cancelled Main anchors');
+      assert.ok(isDeepStrictEqual(row.posted,{protocol_uuid:protocol,counts_only:true,filters:{},splits:stale.posted.splits,
+        path:[],offset:0,limit:60,anchor_uuid:anchor}),'Only the exact earlier A anchor can be cancelled');
+      cancelledAnchor=cancelledBefore(row,stale);
+    }else{
+      assert.equal(row.transport_state,'finished');assert.equal(row.completion.status,row===stale?409:200);
+    }
   }
   const {revision,splits}=stale.posted;
   assert.match(revision,/^[0-9a-f]{64}$/);text(splits);
@@ -384,7 +411,7 @@ function staleRootWitness(requests,{session,page,protocol,after,label}){
   assert.deepEqual(stale.completion.value,{code:'stale_tree_revision',error:STALE_ROOT});
   assert.match(stale.completion.sha256,/^[a-f0-9]{64}$/);
   return {session_id:session,transition:label,protocol_uuid:protocol,entry_after:after,
-    stale_request_id:stale.request_id,stale_revision:revision,splits,status:409,code:'stale_tree_revision',
+    cancelled_anchor:cancelledAnchor,stale_request_id:stale.request_id,stale_revision:revision,splits,status:409,code:'stale_tree_revision',
     message:STALE_ROOT,response_sha256:stale.completion.sha256,visible_control:'Show tree'};
 }
 function recoveredRootWitness(requests,{session,page,protocol},stale,tree){
@@ -446,7 +473,35 @@ function mainReadinessWitness({requests,session,page,protocol,project,revision,b
   const tree=latest(row=>row.path==='/api/tree-pages');
   const lists=relevant.filter(row=>row.path===base+'/epochs');
   const list=lists.filter(row=>!new URL(row.url).searchParams.has('cell_uuid')).at(-1);
-  const auxiliary=lists.filter(row=>!list||row.request_id>list.request_id).map(row=>auxiliaryCellRead(row,oracle,queryRevision,binding));
+  const auxiliary=[],cancelledCells=[];
+  for(const row of lists){
+    if(!new URL(row.url).searchParams.has('cell_uuid'))continue;
+    if(list&&row.request_id<=list.request_id&&row.request_id<=after)continue;
+    if(row.transport_state!=='failed'){
+      auxiliary.push(auxiliaryCellRead(row,oracle,queryRevision,binding));continue;
+    }
+    assert.ok(row.request_id>after&&!cancelledCells.length,'Unexpected auxiliary cancellation');
+    const duplicate=lists.find(other=>other.request_id>row.request_id&&other.url===row.url);
+    const cancelled=cancelledBefore(row,duplicate);
+    assert.ok(row.posted===undefined&&duplicate.posted===undefined);
+    if(recovery)assert.ok(duplicate.request_id<=recovery.before_click&&duplicate.terminal_order<=recovery.before_click_terminal_order,
+      'Post-refresh cell cancellation');
+    const success=auxiliaryCellRead(duplicate,oracle,queryRevision,binding);
+    cancelledCells.push({...cancelled,cell_uuid:success.cell_uuid,offset:success.offset,response_sha256_of_duplicate:success.response_sha256});
+  }
+  // Earlier failures cannot be hidden by choosing a later successful global,
+  // descriptor or tree response. The only exceptions carry their own proof.
+  for(const row of relevant.filter(row=>row.request_id>after)){
+    if(row.transport_state!=='failed'){
+      assert.equal(row.transport_state,'finished','Main renderer read did not finish');
+      assert.equal(row.completion.status,row.request_id===recovery?.stale_request_id?409:200,'Main renderer response failed');
+      continue;
+    }
+    if(row.path==='/api/tree-pages'&&recovery?.cancelled_anchor?.request_id===row.request_id){
+      assert.deepEqual(cancelledBefore(row,relevant.find(item=>item.request_id===recovery.stale_request_id)),
+        recovery.cancelled_anchor);
+    }else assert.ok(cancelledCells.some(item=>item.request_id===row.request_id),'Main renderer read did not finish');
+  }
   assert.equal(dom.epoch_position,'Epoch 61 of 63 matching epochs');assert.equal(dom.focus_cell,false);
   if(!descriptor||!tree||!list)return false;
   for(const row of [descriptor,tree,list]) {
@@ -479,7 +534,7 @@ function mainReadinessWitness({requests,session,page,protocol,project,revision,b
   return {session_id:session,protocol_uuid:protocol,project_uuid:project,main_revision_uuid:revision,
     query_revision:queryRevision,binding_version:binding,anchor_uuid:anchor,tree_epoch_ids:treeIds,list_epoch_ids:listIds,
     hierarchy_recovery:recovery?recoveredRootWitness(requests,{session,page,protocol},recovery,tree):null,
-    auxiliary_cell_reads:auxiliary,epoch_position:dom.epoch_position,focus_cell:dom.focus_cell,
+    cancelled_auxiliary_reads:cancelledCells,auxiliary_cell_reads:auxiliary,epoch_position:dom.epoch_position,focus_cell:dom.focus_cell,
     last_main_request_id:Math.max(...relevant.map(row=>row.request_id)),renderer_reads:[descriptor,tree,list].map(row=>({request_id:row.request_id,response_sha256:row.completion.sha256,
       reused_same_session:row.request_id<=after})),tree_revision:t.revision,outstanding_main_reads:0,visible_main_ready:true};
 }
@@ -487,7 +542,7 @@ function mainReadinessWitness({requests,session,page,protocol,project,revision,b
 class SourceBoundary {
   constructor(acceptance,{verifyManagedLibrary}) {
     this.a=acceptance;this.verifyManagedLibrary=verifyManagedLibrary;
-    this.records=[];this.pending=[];this.pages=new WeakSet();this.sequence=0;this.bytes=0;this.phase='setup';this.diagnostics=new BoundaryDiagnostics();this.requestObservations=[];
+    this.records=[];this.pending=[];this.pages=new WeakSet();this.sequence=0;this.terminalSequence=0;this.bytes=0;this.phase='setup';this.diagnostics=new BoundaryDiagnostics();this.requestObservations=[];
   }
   async fixture() {
     const a=this.a;gateFields(a.gate);
@@ -560,15 +615,42 @@ class SourceBoundary {
         }
         if(diagnostic)diagnostic.classification='admitted';
         const row={request_id:++this.sequence,url:url.href,path:url.pathname,method:request.method(),posted,
+          diagnostic_id:diagnostic?.request_id??null,response_seen:false,frozen_window:!!this.frozenWindowActive,
           session_id:a.session,page,phase:this.phase,controller_read:a.controllerReads.has(url.pathname+url.search),transport_state:'pending'};
         requests.set(request,row);this.requestObservations.push(row);
       }catch(error){if(diagnostic){diagnostic.classification='refused';diagnostic.refusal_sha256=digest(error.message);}
         a.receipt.failures.push({kind:'boundary-request-observation',message:error.message});}
     });
-    page.on('requestfinished',request=>{const row=requests.get(request);if(row)row.transport_state='finished';});
-    page.on('requestfailed',request=>{const row=requests.get(request);if(row)row.transport_state='failed';});
+    const terminal=(request,state)=>{
+      const row=requests.get(request);if(!row)return;
+      if(row.phase!=='main-entry'){row.transport_state=state;return;}
+      if(row.transport_state!=='pending'){
+        a.receipt.failures.push({kind:'boundary-request-observation',message:'Conflicting renderer transport events'});return;
+      }
+      row.transport_state=state;row.terminal_order=++this.terminalSequence;
+      if(state==='failed'){
+        let reason;
+        try{reason=request.failure()?.errorText;}catch{/* An unavailable failure code grants no cancellation. */}
+        row.failure_code=reason==='net::ERR_ABORTED'?reason:'unknown';
+      }
+      this.diagnostics.add(this.diagnostics.transports,{
+        ...this.diagnostics.stamp(),request_id:row.diagnostic_id,observation_id:row.request_id,
+        terminal_order:row.terminal_order,transport_state:state,response_seen:row.response_seen,
+        http_status:row.http_status??null,failure_code:row.failure_code??null});
+    };
+    page.on('requestfinished',request=>terminal(request,'finished'));
+    page.on('requestfailed',request=>terminal(request,'failed'));
     page.on('response',response=>{
       const row=requests.get(response.request());if(!row)return;
+      // Record headers arrival before awaiting the body. A failed body or a
+      // late response cannot become a response-free transport cancellation.
+      if(row.phase==='main-entry'){
+        if(row.response_seen||row.transport_state==='failed'){
+          a.receipt.failures.push({kind:'boundary-response-observation',message:'Conflicting renderer response events'});
+        }
+        row.response_seen=true;
+        const status=response.status();row.http_status=Number.isInteger(status)&&status>=100&&status<=599?status:null;
+      }
       const pending=response.body().then(bytes=>{
         this.bytes+=bytes.length;assert.ok(bytes.length<=2*1024*1024&&this.bytes<=32*1024*1024,'Boundary response observation limit');
         const headers=response.headers(),type=(headers['content-type']||'').split(';')[0];
@@ -576,7 +658,8 @@ class SourceBoundary {
         row.completion={...row,status:response.status(),sha256:digest(bytes),content_type:type,
           context_fresh:headers['x-disco-workbench-context']==='fresh-v1',value};
         this.records.push(row.completion);
-      }).catch(error=>a.receipt.failures.push({kind:'boundary-response-observation',message:error.message}));
+      }).catch(error=>a.receipt.failures.push({kind:'boundary-response-observation',
+        message:row.phase==='main-entry'?'Main response unavailable or invalid, request '+row.request_id:error.message}));
       this.pending.push(pending);
     });
   }
@@ -829,14 +912,14 @@ class SourceBoundary {
         assert.ok(await retry.isVisible()&&await retry.isEnabled());
       };
       await staleUI();
-      const observe=()=>staleRootWitness(this.requestObservations,{session,page,protocol,after,label});
+      const observe=()=>staleRootWitness(this.requestObservations,{session,page,protocol,after,label,anchor});
       await a.poll(()=>this.requestObservations.every(row=>row.session_id!==session||row.page!==page||row.controller_read||
         !row.path.startsWith('/api/tree-pages')||row.transport_state==='failed'||row.transport_state==='finished'&&row.completion),
         {timeout:remaining()});
       const stale=observe();
       await this.save(label+'-main-stale',stale);
       await staleUI();assert.deepEqual(observe(),stale);
-      recovery={...stale,before_click:this.sequence};
+      recovery={...stale,before_click:this.sequence,before_click_terminal_order:this.terminalSequence};
     }});
     await checkPin();
     await this.treePage(a.oracle,0,60);

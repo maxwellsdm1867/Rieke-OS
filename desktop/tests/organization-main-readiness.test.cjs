@@ -185,3 +185,86 @@ for(const [name,change] of [
 ])test('Main rearm requires fresh post-recovery root and A leaf: '+name,async()=>{
   const r=recoveryFixture();change(r);await assert.rejects(r.s.mainReady('frozen-first',0));assert.equal(r.s.diagnostics.markers.length,0);
 });
+
+function aborted(row,order){
+  return {...row,phase:'main-entry',transport_state:'failed',terminal_order:order,frozen_window:false,
+    response_seen:false,completion:undefined,failure_code:'net::ERR_ABORTED'};
+}
+function completed(row,order){
+  return {...row,phase:'main-entry',terminal_order:order,frozen_window:false,response_seen:true,http_status:row.completion.status};
+}
+function anchorCancellation(){
+  const r=recoveryFixture(),early=aborted(r.f.requests[1],1);
+  r.f.requests[1]=early;Object.assign(r.stale,completed(r.stale,2));
+  return {...r,early};
+}
+test('one cancelled A anchor is recorded only ahead of exact stale evidence and fresh recovery',async()=>{
+  const r=anchorCancellation(),proof=await r.s.mainReady('frozen-first',0);
+  const event=proof.hierarchy_recovery.cancelled_anchor;
+  assert.equal(event.request_id,2);assert.equal(event.following_request_id,4);assert.equal(event.response_seen,false);
+  assert.deepEqual(event,r.saved[0].value.cancelled_anchor);assert.equal(event.failure_code,'net::ERR_ABORTED');
+  assert.equal(r.early.transport_state,'failed');assert.deepEqual(proof.renderer_reads.map(row=>row.request_id),[1,6,3]);
+});
+for(const [name,change] of [
+  ['unknown transport',r=>r.early.failure_code='unknown'],['missing code',r=>delete r.early.failure_code],
+  ['response started',r=>r.early.response_seen=true],['decoded response',r=>r.early.completion={status:200}],
+  ['unknown response state',r=>delete r.early.response_seen],['late failure',r=>r.early.terminal_order=3],
+  ['wrong anchor',r=>r.early.posted={...r.early.posted,anchor_uuid:uuid(999)}],
+  ['pinned',r=>r.early.posted={...r.early.posted,revision:'a'.repeat(64)}],
+  ['different splits',r=>r.early.posted={...r.early.posted,splits:'other'}],
+  ['unexpected query',r=>r.early.url+='?token=secret'],['frozen',r=>r.early.frozen_window=true],
+  ['repeated',r=>r.f.requests.splice(1,0,{...r.early,request_id:1})],
+  ['no stale response',r=>r.stale.response_seen=false],['wrong stale status',r=>r.stale.completion.status=200],
+  ['stale transport failure',r=>Object.assign(r.stale,aborted(r.stale,2))]
+])test('earlier anchor cancellation refuses '+name,async()=>{
+  const r=anchorCancellation();change(r);await assert.rejects(r.s.mainReady('frozen-first',0));
+  assert.ok(!r.calls.includes('show-tree'));assert.equal(r.s.diagnostics.markers.length,0);
+});
+test('an earlier failed descriptor, global list or anchor cannot be hidden by later success',()=>{
+  for(const index of [0,1,2]){
+    const f=fixture();f.requests.unshift(aborted({...f.requests[index],request_id:1},1));
+    assert.throws(()=>mainReadinessWitness(f),/did not finish/);
+  }
+});
+function cellCancellation(){
+  const f=fixture(),first=aborted(auxiliary(f),4),next=completed({...auxiliary(f),request_id:5},5);
+  f.requests.push(first,next);return {f,first,next};
+}
+test('cancelled auxiliary stays separate from its validated identical replacement and global page',()=>{
+  const {f}=cellCancellation(),proof=mainReadinessWitness(f);
+  assert.deepEqual(proof.cancelled_auxiliary_reads.map(row=>[row.request_id,row.following_request_id]),[[4,5]]);
+  assert.deepEqual(proof.auxiliary_cell_reads.map(row=>row.request_id),[5]);assert.equal(proof.renderer_reads[2].request_id,3);
+  f.requests.splice(2,1);assert.equal(mainReadinessWitness(f),false);
+});
+for(const [name,change] of [
+  ['missing replacement',r=>r.f.requests.pop()],['other session',r=>r.next.session_id='foreign'],
+  ['other page',r=>r.next.page={}],['controller',r=>r.next.controller_read=true],['wrong phase',r=>r.first.phase='main'],
+  ['not current',r=>r.f.after=4],['unconfirmed failure',r=>r.first.failure_code='unknown'],
+  ['response started',r=>r.first.response_seen=true],['HTTP status',r=>r.first.http_status=500],
+  ['terminal order',r=>r.next.terminal_order=3],['different URL',r=>r.next.url+='&tag=other'],
+  ['failed replacement',r=>r.next.transport_state='failed'],['bad membership',r=>r.next.completion.value.epochs=[]],
+  ['wrong query',r=>r.next.completion.value.query_revision='changed'],['changed binding',r=>r.next.completion.value.expected_binding_version=99],
+  ['non-200 replacement',r=>r.next.completion.status=409],['repeated failure',r=>r.f.requests.push({...r.first,request_id:6},{...r.next,request_id:7})]
+])test('auxiliary cancellation refuses '+name,()=>{
+  const r=cellCancellation();change(r);assert.throws(()=>mainReadinessWitness(r.f));
+});
+test('combined cancellations leave three independent completed Main renderer witnesses',async()=>{
+  const r=anchorCancellation(),cell=auxiliary(r.f);
+  const cancelled=aborted(cell,2),success=completed({...cell,request_id:5},3);
+  Object.assign(r.stale,{request_id:6,terminal_order:4});r.root.request_id=7;r.fresh.request_id=8;r.s.sequence=6;r.s.terminalSequence=4;
+  r.f.requests.splice(3,0,cancelled,success);
+  const proof=await r.s.mainReady('frozen-first',0);
+  assert.deepEqual(proof.renderer_reads.map(row=>row.request_id),[1,8,3]);
+  assert.equal(proof.hierarchy_recovery.cancelled_anchor.anchor_uuid,uuid(60));
+  assert.match(proof.hierarchy_recovery.cancelled_anchor.posted_json_sha256,/^[0-9a-f]{64}$/);
+  assert.deepEqual(proof.cancelled_auxiliary_reads.map(row=>row.request_id),[4]);
+  assert.deepEqual(proof.auxiliary_cell_reads.map(row=>row.request_id),[5]);
+});
+test('post-refresh auxiliary cancellation still blocks Main readiness',async()=>{
+  const r=anchorCancellation(),cell=auxiliary(r.f),navigate=r.s.treePage;
+  r.s.treePage=async(...args)=>{
+    r.f.requests.push(aborted({...cell,request_id:7},7),completed({...cell,request_id:8},8));
+    return navigate(...args);
+  };
+  await assert.rejects(r.s.mainReady('frozen-first',0),/Post-refresh/);assert.equal(r.s.diagnostics.markers.length,0);
+});

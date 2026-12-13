@@ -155,3 +155,28 @@ test('different session supersedes even an attachment not yet started',async()=>
   await Promise.all([d.attach(p,'old'),d.attach(p,'new')]);assert.equal(opened,1);
   cdp.emit('Network.requestWillBeSent',event(request()));assert.equal(d.initiators.length,1);assert.equal(d.initiators[0].session_id,'new');
 });
+test('actual Main observer retains only bounded transport facts, no raw error messages',async()=>{
+  const p=page(),a={page:p,session:'session-a',controllerReads:new Set(),receipt:{failures:[]}};
+  const s=new SourceBoundary(a,{});s.phase='main-entry';s.observePage(p);
+  for(const failure of [()=>({errorText:'net::ERR_ABORTED'}),()=>({errorText:'net::ERR_ABORTED secret-value'}),()=>{throw Error('secret-value');}]){
+    const req={...request(),failure};p.emit('request',req);p.emit('requestfailed',req);
+  }
+  const req=request();p.emit('request',req);p.emit('response',{request:()=>req,status:()=>409,
+    headers:()=>({'content-type':'application/json'}),body:async()=>Buffer.from('invalid secret-value')});
+  p.emit('requestfinished',req);await Promise.all(s.pending);
+  const snapshot=s.diagnostics.snapshot();assert.deepEqual(snapshot.transports.map(row=>row.failure_code),['net::ERR_ABORTED','unknown','unknown',null]);
+  assert.deepEqual(snapshot.transports.map(row=>row.terminal_order),[1,2,3,4]);
+  assert.deepEqual(snapshot.transports.map(row=>row.request_id),[1,2,3,4]);
+  assert.equal(snapshot.transports.at(-1).http_status,409);assert.equal(snapshot.transports.at(-1).response_seen,true);
+  assert.equal(a.receipt.failures.length,1);assert.ok(!JSON.stringify([snapshot,a.receipt]).includes('secret-value'));
+});
+test('response arrival prevents cancellation even with delayed body and conflicting terminal events',async()=>{
+  const p=page(),a={page:p,session:'session-a',controllerReads:new Set(),receipt:{failures:[]}};
+  const s=new SourceBoundary(a,{});s.phase='main-entry';s.observePage(p);let release;
+  const req={...request(),failure:()=>({errorText:'net::ERR_ABORTED'})};p.emit('request',req);
+  p.emit('response',{request:()=>req,status:()=>200,headers:()=>({}),body:()=>new Promise(resolve=>{release=resolve;})});
+  p.emit('requestfailed',req);assert.equal(s.requestObservations[0].response_seen,true);
+  assert.equal(s.diagnostics.snapshot().transports[0].response_seen,true);assert.equal(s.requestObservations[0].completion,undefined);
+  p.emit('requestfinished',req);assert.equal(a.receipt.failures.length,1);
+  release(Buffer.from('{}'));await Promise.all(s.pending);assert.equal(s.requestObservations[0].transport_state,'failed');
+});

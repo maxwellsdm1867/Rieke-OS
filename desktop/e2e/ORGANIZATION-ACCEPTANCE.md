@@ -807,6 +807,25 @@ click count. A second stale error, a preparation request, changed authority or
 a missing fresh leaf blocks arming. Other navigation and the frozen window
 never acquire this recovery action.
 
+Task05 Main entry accounts for two narrowly defined cancellations before
+arming. Both require the exact Playwright failure code `net::ERR_ABORTED`,
+no response event or decoded body, and earlier request and terminal order
+than the matching finished renderer read on this page and service session.
+
+* At most one earlier counts-only A anchor POST with the same pin and splits,
+  no filters, empty path, offset zero and limit 60 may precede the proven
+  stale-root 409 and matching visible alert. The stale receipt keeps its
+  failed transport state separately. It cannot witness the recovered tree.
+* At most one auxiliary cell GET may be cancelled if a later identical URL
+  returns the fully validated A cell page in this transition. Both requests
+  must precede Show tree if recovery is needed. The Main readiness receipt
+  lists the failed transport separately from the successful auxiliary read.
+
+Neither case retries a request. Unconfirmed failures, response-bearing errors,
+other failed Main descriptor, tree or list reads and post-refresh cancellations
+block readiness. The latest successful global list, exact tree and descriptor
+are still required. The frozen window has no cancellation exception.
+
 The descriptor binds project, pin, saved revision, query revision and binding;
 the ordinary renderer list must return A's exact last page at offset60, limit60,
 total63 with the same query/binding. Its query permits only the Inspector's
@@ -857,7 +876,11 @@ contexts containing local author display names are not written to evidence.
 Task05 also retains a diagnostic-only request ledger before classification,
 including refusals. It records exact admitted service session, a local identifier
 for the already bound page, phase, monotonic observation order/time, method,
-redacted URL/body structure and body digest. Semantic protocol/scope UUIDs remain;
+redacted URL/body structure and body digest. Main-entry transport records
+link diagnostic and observer request IDs with terminal order, finished or failed
+state, response presence and numeric HTTP status where available. Only the
+exact cancellation code is retained. Other failure reasons are recorded as
+unknown and raw error text is omitted. Semantic protocol/scope UUIDs remain;
 unknown/token-like fields are hashed as whole values before type or nested-field inspection.
 Only closed route literals and scientific UUID positions remain in URL paths;
 unknown components and script paths are hashed for mapping against sealed assets. Headers, cookies, raw
