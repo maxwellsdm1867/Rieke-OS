@@ -35,7 +35,7 @@ PROFILES = ('diagnostic', 'source', 'pr')
 INPUTS = (
     'tools/verify.py', 'tools/architecture_guard.py', 'tools/architecture_module_policy.py',
     'tools/integration_scope.py', 'tools/desktop_release_plan.py',
-    'tools/desktop_source_ci.py', 'desktop/scientific-scenarios.json',
+    'tools/integration_reuse.py', 'tools/desktop_source_ci.py', 'desktop/scientific-scenarios.json',
     'docs/architecture/adopted-port-checks.json', 'benchmarks/registry.json',
     '.github/workflows/workspace-ci.yml', '.github/workflows/integration.yml',
     '.github/workflows/everyday-million.yml', 'python/workspace-runtime.lock',
@@ -300,7 +300,7 @@ def read_saved_plan(path, expected_sha256):
         raise ValueError('Saved plan JSON nesting exceeds the parser limit') from error
 
 
-def validate_plan(root, base, saved_path, expected_sha256):
+def validate_plan(root, base, saved_path, expected_sha256, *, github_output=None):
     """Compare retained plan data with current owners; never execute its commands."""
     if not re.fullmatch('[0-9a-f]{40}', base) or base == '0' * 40:
         raise ValueError('Plan validation requires an explicit full ancestor SHA')
@@ -326,6 +326,17 @@ def validate_plan(root, base, saved_path, expected_sha256):
         raise ValueError('Saved PR plan differs from the current source, policy or required checks')
     if snapshot(root) != fresh['source'] or input_hashes(root) != fresh['input_sha256']:
         raise ValueError('Source or verification policy changed during plan validation')
+    if github_output is not None:
+        try:
+            inside_source = github_output.resolve().is_relative_to(root)
+        except RuntimeError as error:
+            raise ValueError('GitHub output path cannot be resolved') from error
+        if inside_source:
+            raise ValueError('GitHub output must be outside the source checkout')
+        flags = ('documentation_only', 'source_changed', 'javascript_required', 'python_required', 'desktop_required')
+        outputs = {name: fresh['architecture'][name] for name in flags}
+        outputs.update(fresh['integration'], base=fresh['base'], plan_sha256=expected_sha256, plan_validated=True)
+        integration_scope.write_github_outputs(github_output, outputs)
     return {'format': FORMAT, 'version': 1, 'mode': 'validate-plan', 'status': 'passed',
             'profile': 'pr', 'source': fresh['source'], 'base': fresh['base'],
             'input_sha256': fresh['input_sha256'], 'plan_sha256': expected_sha256,
@@ -402,20 +413,23 @@ def stop_source_group(child):
         for sig in (signal.SIGTERM, signal.SIGKILL):
             if not group_alive(child.pid):
                 child.wait(timeout=1)
-                return True
+                return not group_alive(child.pid)
             os.killpg(child.pid, sig)
             deadline = time.monotonic() + 1
-            while time.monotonic() < deadline:
-                child.poll()
-                if not group_alive(child.pid):
-                    child.wait(timeout=1)
-                    return True
-                time.sleep(.02)
-        child.poll()
-        if not group_alive(child.pid):
-            child.wait(timeout=1)
-            return True
-        return False
+            # A dying leader can make a signal-0 probe ambiguous on Darwin.
+            # Reap within the same grace period, then prove the whole group gone.
+            try:
+                child.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                continue  # Escalate a surviving leader just like any other member.
+            while group_alive(child.pid):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(.02, remaining))
+            else:
+                return True
+        return child.poll() is not None and not group_alive(child.pid)
     except ProcessLookupError:
         # The group can disappear between its liveness check and killpg.
         # Reap the owned leader and recheck; other signaling errors stay unknown.
@@ -635,6 +649,7 @@ def main(argv=None):
     item.add_argument('--base', required=True, help='Independently selected full ancestor SHA')
     item.add_argument('--plan', type=Path, required=True)
     item.add_argument('--sha256', required=True, help='Independently supplied SHA-256 of the saved plan bytes')
+    item.add_argument('--github-output', type=Path, help='Append only successfully validated selection fields outside the checkout')
     args = parser.parse_args(argv)
     try:
         root = args.root.resolve(strict=True)
@@ -643,7 +658,7 @@ def main(argv=None):
         elif args.mode == 'plan':
             result = detailed_plan(root, args.base, args.head, args.profile)
         elif args.mode == 'validate-plan':
-            result = validate_plan(root, args.base, args.plan, args.sha256)
+            result = validate_plan(root, args.base, args.plan, args.sha256, github_output=args.github_output)
         elif args.mode == 'run':
             result = run(root, args.base, args.head, args.profile, args.output)
         elif args.mode == 'scientific':

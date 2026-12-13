@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -108,6 +109,118 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(result['independent_review'], 'not-performed')
         self.assertFalse(result['checks_executed'])
         self.assertEqual(self.git('status', '--porcelain'), before)
+
+    def test_saved_plan_exports_only_validated_selection_to_github_outputs(self):
+        selected = self.cli('plan', '--base', self.base)
+        saved = self.temp / 'plan.json'
+        saved.write_text(json.dumps(selected))
+        digest = hashlib.sha256(saved.read_bytes()).hexdigest()
+        output = self.temp / 'github-output'
+        output.write_text('existing=value\n')
+        result = self.cli('validate-plan', '--base', self.base, '--plan', str(saved), '--sha256', digest,
+                          '--github-output', str(output))
+        outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        self.assertEqual(outputs, {'existing': 'value', 'base': self.base, 'plan_sha256': digest,
+            'plan_validated': 'true', 'documentation_only': 'true', 'source_changed': 'false',
+            'javascript_required': 'false', 'python_required': 'false', 'desktop_required': 'false',
+            'native': 'false', 'install': 'false', 'pages': 'false'})
+        self.assertEqual(result['qualification'], 'none')
+        self.assertEqual(result['pending_requirements'], ['independent-current-head-review'])
+        before = output.read_bytes()
+        self.cli('validate-plan', '--base', self.base, '--plan', str(saved), '--sha256', '0' * 64,
+                 '--github-output', str(output), code=1)
+        self.assertEqual(output.read_bytes(), before)
+
+    def test_actual_ci_plan_steps_share_bytes_for_documentation_and_source_changes(self):
+        import yaml
+        workflows = {name: yaml.load((ROOT / '.github/workflows' / name).read_text(), Loader=yaml.BaseLoader)
+                     for name in ('integration.yml', 'workspace-ci.yml', 'everyday-million.yml')}
+        marker = self.temp / 'source-check-must-not-run'
+        executable_dir = self.temp / 'executables'
+        executable_dir.mkdir()
+        (executable_dir / 'python3').symlink_to(sys.executable)
+        counter = 0
+        for stage in ('documentation', 'source', 'release-pages'):
+            comparison_base = self.base
+            if stage == 'source':
+                self.write('python/policy.py', 'def result(): return 4\n')
+                self.write('python/tests/test_policy.py', 'from pathlib import Path\nPath(' + repr(str(marker)) + ').write_text("executed")\n')
+                self.commit()
+            elif stage == 'release-pages':
+                comparison_base = self.git('rev-parse', 'HEAD')
+                self.write('README.md', 'Staged release-page update.\n')
+                self.commit()
+            pr_head = self.git('rev-parse', 'HEAD')
+            merge = pr_head if stage == 'release-pages' else self.git(
+                'commit-tree', 'HEAD^{tree}', '-p', comparison_base, '-p', pr_head, '-m', 'owned CI merge')
+            self.git('checkout', '-q', merge)
+            runner = self.temp / ('runner-' + stage)
+            runner.mkdir()
+            event = self.temp / ('event-' + stage + '.json')
+            kind = 'workflow_dispatch' if stage == 'release-pages' else 'pull_request'
+            ref = 'refs/heads/disco-release-pages-ci/' + merge if stage == 'release-pages' else 'refs/pull/7/merge'
+            payload = {'inputs': {'base_sha': comparison_base}} if stage == 'release-pages' else {
+                'pull_request': {'number': 7, 'base': {'sha': comparison_base}, 'head': {'sha': pr_head}}}
+            event.write_text(json.dumps({'repository': {'full_name': 'example/Disco'}, **payload}))
+            env = {**os.environ, 'PATH': str(executable_dir) + os.pathsep + os.environ['PATH'],
+                   'GITHUB_REPOSITORY': 'example/Disco', 'GITHUB_WORKFLOW_REF': 'example/Disco/.github/workflows/integration.yml@' + ref,
+                   'GITHUB_EVENT_NAME': kind, 'GITHUB_REF': ref, 'GITHUB_SHA': merge,
+                   'GITHUB_EVENT_PATH': str(event), 'GITHUB_RUN_ID': '701', 'GITHUB_RUN_ATTEMPT': '2',
+                   'RUNNER_TEMP': str(runner), 'BASE': comparison_base, 'BASE_REF': comparison_base, 'EVENT_NAME': kind}
+            def run_step(workflow, job, step_id, *, expected_code=0, **extra):
+                nonlocal counter
+                counter += 1
+                output = self.temp / ('step-outputs-' + str(counter))
+                step = next(item for item in workflows[workflow]['jobs'][job]['steps'] if item.get('id') == step_id)
+                result = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], cwd=self.root,
+                    env={**env, **extra, 'GITHUB_OUTPUT': str(output)}, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, expected_code, result.stdout + result.stderr)
+                return dict(line.split('=', 1) for line in output.read_text().splitlines()) if output.exists() else {}
+            with self.subTest(stage=stage):
+                producer_context = run_step('integration.yml', 'scope', 'context')
+                produced = run_step('integration.yml', 'scope', 'plan')
+                raw = (runner / 'plan.json').read_bytes()
+                selected = json.loads(raw)
+                self.assertEqual(produced['plan_sha256'], hashlib.sha256(raw).hexdigest())
+                self.assertEqual(selected['source']['head'], merge)
+                self.assertEqual(produced['documentation_only'], str(stage != 'source').lower())
+                self.assertEqual(produced['pages'], str(stage == 'release-pages').lower())
+                downloaded = runner / 'shared-verification-plan'
+                downloaded.mkdir()
+                (downloaded / 'plan.json').write_bytes(raw)
+                for workflow, job, artifact in (('workspace-ci.yml', 'architecture', 'architecture-plan.json'),
+                                                ('everyday-million.yml', 'scope', 'performance-scope.json')):
+                    context = run_step(workflow, job, 'context', PLAN_SHA256=produced['plan_sha256'],
+                                       PLAN_RUN_ID=producer_context['plan_run_id'], PLAN_RUN_ATTEMPT=producer_context['plan_run_attempt'])
+                    observed = run_step(workflow, job, 'plan', PLAN_REQUIRED=context['plan_required'],
+                                        PLAN_SHA256=context['plan_sha256'], FULL_CHECKS='true', DISCO_TIMING_POLICY='integration')
+                    self.assertEqual(observed, produced)
+                    guarded = json.loads((runner / artifact).read_text())
+                    self.assertEqual({key: guarded[key] for key in selected['architecture']}, selected['architecture'])
+                if stage == 'documentation':
+                    (downloaded / 'plan.json').write_bytes(raw + b' ')
+                    for workflow, job in (('workspace-ci.yml', 'architecture'), ('everyday-million.yml', 'scope')):
+                        rejected = run_step(workflow, job, 'plan', expected_code=1, PLAN_REQUIRED='true',
+                            PLAN_SHA256=produced['plan_sha256'], FULL_CHECKS='', DISCO_TIMING_POLICY='integration')
+                        self.assertEqual(rejected, {}, 'Changed artifact bytes cannot publish selection outputs')
+                    rejected = run_step('workspace-ci.yml', 'architecture', 'plan', expected_code=1,
+                        PLAN_REQUIRED='', PLAN_SHA256='', FULL_CHECKS='true')
+                    self.assertEqual(rejected, {}, 'Missing context mode cannot select standalone full checks')
+                self.assertFalse(marker.exists(), 'Planning must never run the described source checks')
+                self.assertEqual(self.git('status', '--porcelain'), '')
+        # Direct qualification dispatch keeps its explicit all-check path. The
+        # same event type through integration above still required the shared plan.
+        for workflow, job, artifact in (('workspace-ci.yml', 'architecture', 'architecture-plan.json'),
+                                        ('everyday-million.yml', 'scope', 'performance-scope.json')):
+            env['GITHUB_WORKFLOW_REF'] = f'example/Disco/.github/workflows/{workflow}@{ref}'
+            context = run_step(workflow, job, 'context', PLAN_SHA256='', PLAN_RUN_ID='', PLAN_RUN_ATTEMPT='')
+            self.assertEqual(context['plan_required'], 'false')
+            observed = run_step(workflow, job, 'plan', PLAN_REQUIRED='false', PLAN_SHA256='',
+                                FULL_CHECKS='true', DISCO_TIMING_POLICY='qualification')
+            self.assertEqual(observed['documentation_only'], 'false')
+            self.assertNotIn('plan_validated', observed)
+            self.assertEqual(json.loads((runner / artifact).read_text())['selection'], 'all')
+        self.assertFalse(marker.exists())
 
     def test_saved_plan_accepts_an_identical_clone_and_another_python_location(self):
         self.write('new-tool.py', 'raise RuntimeError("must never run application code")\n')
@@ -632,6 +745,75 @@ class VerificationTests(unittest.TestCase):
         with patch.object(verify, 'group_alive', side_effect=stale_first_probe):
             self.assertTrue(verify.stop_source_group(child))
         self.assertFalse(original(child.pid))
+
+    def test_timeout_reaps_before_probing_and_never_seals_on_permission_denial(self):
+        for permanent in (False, True):
+            with self.subTest(permanent=permanent):
+                output = self.temp / f'probe-denied-{permanent}'
+                output.mkdir()
+                events = []
+                def signal_group(pid, sig):
+                    self.assertEqual(pid, 123)
+                    if sig:
+                        events.append(sig)
+                    elif events:
+                        events.append('probe')
+                        if permanent or 'reaped' not in events:
+                            raise PermissionError('cannot inspect group')
+                        raise ProcessLookupError('group exited')
+
+                def wait(timeout):
+                    if not events:
+                        raise subprocess.TimeoutExpired('owned', timeout)
+                    self.assertGreaterEqual(timeout, 0)
+                    self.assertLessEqual(timeout, 1)
+                    events.append('reaped')
+                    return -signal.SIGTERM
+
+                with patch.object(verify.subprocess, 'Popen') as spawn, patch.object(
+                        verify.os, 'killpg', side_effect=signal_group):
+                    spawn.return_value.pid = 123
+                    spawn.return_value.wait.side_effect = wait
+                    row = verify.execute('owned', ['owned'], self.root, output)
+                self.assertEqual(events, [signal.SIGTERM, 'reaped', 'probe'])
+                self.assertEqual(row['status'], 'failed')
+                if permanent:
+                    self.assertEqual(row['cleanup'], 'unconfirmed')
+                    self.assertTrue(row['log_unsealed'])
+                    self.assertNotIn('log_sha256', row)
+                else:
+                    self.assertEqual(row['cleanup'], 'process-group-exited')
+                    self.assertEqual(row['log_sha256'], hashlib.sha256(b'').hexdigest())
+
+    def test_reaped_leader_does_not_hide_an_owned_group_member_ignoring_term(self):
+        # Both children belong to this test so it can reap the survivor itself.
+        command = [sys.executable, '-B', '-c', 'import time; time.sleep(10)']
+        leader = subprocess.Popen(command, process_group=0)
+        def finish(child):
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=5)
+        self.addCleanup(finish, leader)
+        ready = self.temp / 'ignoring-term'
+        script = ('import pathlib, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                  'pathlib.Path(sys.argv[1]).touch(); time.sleep(10)')
+        survivor = subprocess.Popen([*command[:3], script, str(ready)], process_group=leader.pid)
+        self.addCleanup(finish, survivor)
+        deadline = time.monotonic() + 5
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertTrue(ready.exists())
+        signal_group = os.killpg
+        def send(group, sig):
+            self.assertEqual(group, leader.pid)
+            signal_group(group, sig)
+            if sig == signal.SIGKILL:
+                self.assertEqual(survivor.wait(timeout=1), -signal.SIGKILL)
+        with patch.object(verify.os, 'killpg', side_effect=send):
+            self.assertTrue(verify.stop_source_group(leader))
+        self.assertEqual(leader.returncode, -signal.SIGTERM)
+        self.assertEqual(survivor.returncode, -signal.SIGKILL)
+        self.assertFalse(verify.group_alive(leader.pid))
 
     def test_real_timeout_cannot_erase_partial_output_or_claim_cleanup(self):
         output = self.temp / 'timeout'

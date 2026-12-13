@@ -15,7 +15,21 @@ on:
     inputs:
       base_sha:
         type: string
-        default: ''
+        required: true
+      plan_sha256:
+        type: string
+        required: true
+      plan_run_id:
+        type: string
+        required: true
+      plan_run_attempt:
+        type: string
+        required: true
+    outputs:
+      plan_validated:
+        value: ${{ jobs.architecture.outputs.plan_validated }}
+      plan_sha256:
+        value: ${{ jobs.architecture.outputs.plan_sha256 }}
   push:
     branches: [codex/rieke-native-e2e, codex/0.1.8-stable-ports]
 concurrency:
@@ -33,25 +47,60 @@ jobs:
       javascript_required: ${{ steps.plan.outputs.javascript_required }}
       python_required: ${{ steps.plan.outputs.python_required }}
       desktop_required: ${{ steps.plan.outputs.desktop_required }}
+      plan_validated: ${{ steps.plan.outputs.plan_validated }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - id: context
+        env:
+          BASE_REF: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          PLAN_SHA256: ${{ inputs.plan_sha256 }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          PLAN_RUN_ATTEMPT: ${{ inputs.plan_run_attempt }}
+        run: |
+          python3 -B tools/integration_scope.py --consumer workspace-ci.yml --base "$BASE_REF" \
+            --plan-sha256 "$PLAN_SHA256" --plan-run-id "$PLAN_RUN_ID" --plan-run-attempt "$PLAN_RUN_ATTEMPT" \
+            --github-output "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        if: steps.context.outputs.plan_required == 'true'
+        with:
+          name: ${{ steps.context.outputs.plan_artifact }}
+          path: ${{ runner.temp }}/shared-verification-plan
       - name: Validate references and select affected contracts
         id: plan
         env:
-          BASE_REF: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
+          BASE_REF: ${{ steps.context.outputs.base || inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
           FULL_CHECKS: ${{ inputs.full_checks }}
+          EVENT_NAME: ${{ github.event_name }}
+          PLAN_REQUIRED: ${{ steps.context.outputs.plan_required }}
+          PLAN_SHA256: ${{ steps.context.outputs.plan_sha256 }}
         run: |
-          if [ "${{ github.event_name }}" = workflow_dispatch ] && [[ ! "$BASE_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            printf '%s\n' 'Manual regression requires a full ancestor SHA.' >&2
+          python3 -B tools/architecture_guard.py check --language metadata
+          if [ "$PLAN_REQUIRED" = true ]; then
+            python3 -B tools/architecture_guard.py plan --base "$BASE_REF" --output "$RUNNER_TEMP/architecture-plan.json"
+            python3 -B tools/verify.py validate-plan --base "$BASE_REF" --plan "$RUNNER_TEMP/shared-verification-plan/plan.json" \
+              --sha256 "$PLAN_SHA256" --github-output "$GITHUB_OUTPUT" > "$RUNNER_TEMP/source-plan-validation.json"
+          elif [ "$PLAN_REQUIRED" = false ]; then
+            if [ "$EVENT_NAME" = workflow_dispatch ] && [[ ! "$BASE_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+              printf '%s\n' 'Manual regression requires a full ancestor SHA.' >&2
+              exit 1
+            fi
+            args=(--all)
+            if [ -n "$BASE_REF" ] && [ "$BASE_REF" != 0000000000000000000000000000000000000000 ]; then args=(--base "$BASE_REF"); fi
+            if [ "$FULL_CHECKS" = true ]; then args=(--all); fi
+            python3 -B tools/architecture_guard.py plan "${args[@]}" --github-output "$GITHUB_OUTPUT" --output "$RUNNER_TEMP/architecture-plan.json"
+          else
+            printf '%s\n' 'Workflow caller did not establish the plan-consumption mode.' >&2
             exit 1
           fi
-          args=(--all)
-          if [ -n "$BASE_REF" ] && [ "$BASE_REF" != 0000000000000000000000000000000000000000 ]; then args=(--base "$BASE_REF"); fi
-          if [ "$FULL_CHECKS" = true ]; then args=(--all); fi
-          python3 -B tools/architecture_guard.py check --language metadata
-          python3 -B tools/architecture_guard.py plan "${args[@]}" --github-output "$GITHUB_OUTPUT" --output "$RUNNER_TEMP/architecture-plan.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.context.outputs.plan_required == 'true'
+        with:
+          name: source-plan-validation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-plan-validation.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
