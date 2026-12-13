@@ -203,6 +203,48 @@ exact-tree proof controls. These local tests do not establish hosted CI executio
 or independent approval. No repository protection is changed, and no pending PR
 requirement in `verify.py` is cleared by shared-plan validation.
 
+## Bounded CI evidence transport
+
+`desktop_source_ci.py` retains the existing publication/reuse transport owner.
+`api(path)` runs only an explicit GitHub.com GET, with a 30-second deadline,
+4 MiB response limit and 64 KiB error-output limit. It refuses duplicate JSON
+fields and nonfinite numbers without exposing stderr or credentials. Archive
+GETs have a 120-second deadline; the existing 16 MiB archive, 256 MiB exact
+million-diagnostic archive and 8 MiB member bounds remain. A timeout fails and
+reaps the owned `gh` process; unconfirmed cleanup remains a failure. Both pipe
+reads and process exit are bounded, including a process that closes its pipes
+before exiting. This transport does not run candidate code or artifact commands.
+
+`api_pages(path, field)` accepts an unpaged endpoint and `artifacts`, `jobs` or
+`workflow_runs`. It requires the GitHub `total_count`/array shape, reads complete
+100-row pages within one 60-second deadline and at most ten pages, and rejects
+missing/duplicate IDs, changed totals, truncation and oversized collections.
+It cannot turn a partial collection into a successful result.
+
+`artifact_bytes(repository, run, name, member)` is the additive raw-member seam.
+It requires a complete expected run ID/attempt, repository IDs/name and head SHA;
+uses complete artifact pagination; verifies the artifact's originating run,
+repository/head identities and mandatory archive digest; and returns `(bytes,
+artifact_metadata)` without extracting files or decoding the member JSON.
+The returned bytes still need the existing strict saved-plan decoder and source
+comparison. An attempt-suffixed artifact name is required but does not prove the
+producer job's attempt or current PR identity. Those checks belong to the next
+adapter, not this transport. No reviewed code may treat returned bytes as approval.
+
+Existing `artifact(..., with_digest=...)` retains its parsed return shape,
+optional digest compatibility, original member-byte digest and scoped archive
+cache. Existing publication/reuse selection and qualification rules are unchanged;
+they receive bounded GETs but do not implicitly adopt the new exact-run raw seam.
+No new remote verification mode, reviewer authority or repository enforcement is
+introduced by this transport step. Independent-current-head, native, scientific
+and performance requirements remain pending in `verify.py`.
+
+The [source-CI tests](../python/tests/test_desktop_source_ci.py) exercise real
+owned fake-`gh` processes, exact command arguments and API/ZIP shapes, open/closed
+pipe timeouts, transport bounds, pagination faults, artifact provenance and original
+member bytes. Existing publication/reuse regression controls remain separate from
+hosted qualification; these tests make no network requests or release mutations.
+
 ## Desktop build, profile, release and diagnostics
 
 The root names remain stable because workflows and other tools call them directly.
