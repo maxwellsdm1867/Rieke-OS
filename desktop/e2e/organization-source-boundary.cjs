@@ -604,7 +604,9 @@ class SourceBoundary {
         if(url.origin!==new URL(page.url()).origin||!/^\/api\/(explore|protocols|tree-pages|epochs|trace-views)(\/|$)/.test(url.pathname))return;
         diagnostic=this.diagnostics.request(request,{session:a.session,phase:this.phase,frozen:this.frozenWindowActive,
           controller:a.controllerReads.has(url.pathname+url.search),page});
-        if(this.frozenWindowActive&&!a.controllerReads.has(url.pathname+url.search))
+        const display=this.frozenWindowActive&&/^\/api\/epochs\/[^/]+\/annotations$/.test(url.pathname)?
+          this.admitCellDisplay(request,url,page):null;
+        if(this.frozenWindowActive&&!display&&!a.controllerReads.has(url.pathname+url.search))
           requireFrozenRequest({path:url.pathname,method:request.method()},this.pinId);
         assert.ok(!/\/(curation|membership\/remove|masks\/import|draft|accept|merge-all|finish|selected-review|exports)(\/|$)/.test(url.pathname)||request.method()==='GET',
           'Task05 grants no scientific mutation beyond import, saved selection and pin creation');
@@ -617,13 +619,16 @@ class SourceBoundary {
         const row={request_id:++this.sequence,url:url.href,path:url.pathname,method:request.method(),posted,
           diagnostic_id:diagnostic?.request_id??null,response_seen:false,frozen_window:!!this.frozenWindowActive,
           session_id:a.session,page,phase:this.phase,controller_read:a.controllerReads.has(url.pathname+url.search),transport_state:'pending'};
+        if(display){row.cell_display=true;display.read=row;}
         requests.set(request,row);this.requestObservations.push(row);
       }catch(error){if(diagnostic){diagnostic.classification='refused';diagnostic.refusal_sha256=digest(error.message);}
         a.receipt.failures.push({kind:'boundary-request-observation',message:error.message});}
     });
     const terminal=(request,state)=>{
       const row=requests.get(request);if(!row)return;
-      if(row.phase!=='main-entry'){row.transport_state=state;return;}
+      if(row.phase!=='main-entry'&&!row.cell_display){row.transport_state=state;return;}
+      if(row.cell_display&&(state==='failed'||request.redirectedTo()))
+        a.receipt.failures.push({kind:'boundary-request-observation',message:'Cell display failed or redirected'});
       if(row.transport_state!=='pending'){
         a.receipt.failures.push({kind:'boundary-request-observation',message:'Conflicting renderer transport events'});return;
       }
@@ -644,7 +649,7 @@ class SourceBoundary {
       const row=requests.get(response.request());if(!row)return;
       // Record headers arrival before awaiting the body. A failed body or a
       // late response cannot become a response-free transport cancellation.
-      if(row.phase==='main-entry'){
+      if(row.phase==='main-entry'||row.cell_display){
         if(row.response_seen||row.transport_state==='failed'){
           a.receipt.failures.push({kind:'boundary-response-observation',message:'Conflicting renderer response events'});
         }
@@ -659,7 +664,7 @@ class SourceBoundary {
           context_fresh:headers['x-disco-workbench-context']==='fresh-v1',value};
         this.records.push(row.completion);
       }).catch(error=>a.receipt.failures.push({kind:'boundary-response-observation',
-        message:row.phase==='main-entry'?'Main response unavailable or invalid, request '+row.request_id:error.message}));
+        message:row.cell_display?'Cell display response unavailable or invalid':row.phase==='main-entry'?'Main response unavailable or invalid, request '+row.request_id:error.message}));
       this.pending.push(pending);
     });
   }
@@ -734,6 +739,272 @@ class SourceBoundary {
     await a.page.getByRole('button',{name:'Split tree',exact:true}).click();
     await a.waitForHierarchyReady();
   }
+  assertMouseScope(action) {
+    const run=this.branchNavigation,a=this.a;
+    assert.ok(run&&action.run===run&&run.label==='frozen-first'&&run.method==='click'&&
+      this.frozenWindowActive&&this.phase==='frozen-browse'&&a.page===run.page&&a.session===run.session&&
+      this.context===run.context&&this.contextRecord===run.contextRecord&&this.pinId===run.protocol&&
+      this.binding===run.context.expected_binding_version&&this.second.oracle.cells.includes(action.cell),
+      'Cell display requires the current frozen mouse visit');
+    assert.deepEqual(a.receipt.failures,[]);
+  }
+  admitCellDisplay(request,url,page) {
+    const action=this.mouseAction;
+    assert.ok(action&&!action.read,'Unarmed or duplicate cell annotation request');
+    this.assertMouseScope(action);
+    const {run,cell}=action;
+    assert.ok(page===run.page&&request.frame()===page.mainFrame()&&request.method()==='GET'&&request.url()===new URL(page.url()).origin+
+      '/api/epochs/'+cell.epoch_ids[0]+'/annotations'&&!this.a.controllerReads.has(url.pathname)&&
+      request.postDataBuffer()===null&&!request.redirectedFrom(),'Unexpected cell annotation request');
+    const leaf=this.requestObservations.find(row=>row.request_id>action.after&&row.page===page&&row.session_id===run.session&&
+      row.phase==='frozen-browse'&&row.frozen_window&&!row.controller_read&&row.method==='POST'&&
+      row.path==='/api'+run.context.root+'/tree/page'&&row.posted?.revision===action.revision&&
+      row.posted.candidate_scope_revision===run.context.candidate_scope_revision&&row.posted.offset===0&&
+      isDeepStrictEqual(row.posted.path,action.leafPath));
+    assert.ok(leaf,'Cell display lacks a preceding candidate leaf request');action.leaf=leaf;
+    return action;
+  }
+  cellDisplayProof(action) {
+    this.assertMouseScope(action);
+    const {run,read,leaf,cell}=action,context=run.context;
+    assert.ok(read&&leaf&&action.after<leaf.request_id&&leaf.request_id<read.request_id);
+    for(const row of [leaf,read]){
+      assert.ok(row.page===run.page&&row.session_id===run.session&&row.phase==='frozen-browse'&&row.frozen_window&&!row.controller_read);
+      assert.equal(row.transport_state,'finished');assert.equal(row.completion.status,200);
+      assert.match(row.completion.sha256,/^[0-9a-f]{64}$/);
+    }
+    assert.ok(read.cell_display&&read.response_seen&&read.http_status===200&&read.method==='GET'&&
+      read.url===new URL(run.page.url()).origin+'/api/epochs/'+cell.epoch_ids[0]+'/annotations');
+    assert.ok(frozenRead(leaf.completion,context,run.protocol));
+    const value=leaf.completion.value,count=cell.epoch_ids.length;
+    assert.ok(isDeepStrictEqual(leaf.posted,{candidate_scope_revision:context.candidate_scope_revision,
+      counts_only:true,filters:{},splits:'date,cell,block',path:action.leafPath,offset:0,limit:60,revision:action.revision}),
+      'Unexpected candidate leaf request');
+    assert.equal(value.kind,'epochs');assert.equal(value.offset,0);assert.equal(value.limit,60);
+    assert.equal(value.revision,action.revision);assert.equal(value.expected_binding_version,context.expected_binding_version);
+    assert.deepEqual(value.path,action.leafPath);assert.equal(value.total,count);assert.equal(value.total_epochs,63);
+    assert.deepEqual(value.epochs.map(row=>row.epoch_uuid),cell.epoch_ids.slice(0,60));
+    assert.ok(value.epochs.every(row=>row.cell_uuid===cell.uuid));
+    assert.ok(isDeepStrictEqual(read.completion.value,{epoch_uuid:cell.epoch_ids[0],cell_uuid:cell.uuid,
+      cell_tags:[],epoch_tags:[],effective_tags:[],revisions:{cell:{},epoch:{}},cell_epoch_count:count}),
+      'Unexpected shared annotation display response');
+    return {role:'shared-cell-annotation-display',action:'click',session_id:run.session,page_id:this.diagnostics.page(run.page),
+      protocol_uuid:run.protocol,candidate_revision_uuid:context.candidate_revision_uuid,candidate_scope_revision:context.candidate_scope_revision,
+      binding_version:context.expected_binding_version,tree_revision:value.revision,cell_path:action.leafPath.slice(0,-1),
+      cell_uuid:cell.uuid,epoch_uuid:cell.epoch_ids[0],matching_epochs:value.total,cell_epoch_count:count,
+      leaf_request_id:leaf.request_id,leaf_status:200,leaf_sha256:leaf.completion.sha256,
+      display_request_id:read.request_id,display_status:200,display_sha256:read.completion.sha256};
+  }
+  async clickFrozenCell(run,branch,cell,date,revision,cellPath,remaining) {
+    const a=this.a,summary=run.contextRecord.value.bootstrap.page.cells.find(row=>row.cell_uuid===cell.uuid);
+    assert.equal(summary.date,date);assert.equal(summary.label||summary.cell_label,cell.label);
+    assert.equal(summary.epochs,cell.epoch_ids.length);
+    assert.ok(!this.mouseAction&&run.displays.length<2&&!run.displays.some(item=>item.cell===cell));
+    assert.ok(await branch.isVisible()&&await branch.isEnabled()&&await branch.getAttribute('aria-expanded')==='false');
+    const action={run,cell,revision,after:this.sequence,
+      leafPath:[...cellPath,digest(JSON.stringify({field:'block',present:true,value:cell.block_uuid}))]};
+    this.assertMouseScope(action);
+    this.mouseAction=action;
+    try{
+      await branch.click({timeout:remaining()});
+      await a.poll(async()=>{
+        this.assertMouseScope(action);
+        if(!action.read)return false;
+        for(const row of [action.leaf,action.read]){
+          assert.notEqual(row.transport_state,'failed','Cell observation transport failed');
+          if(row.transport_state!=='finished'||!row.completion)return false;
+        }
+        return true;
+      },{timeout:remaining()});
+      const proof=this.cellDisplayProof(action);
+      const aside=run.browser.locator('aside.inspection-metadata[aria-label="Selection details"]:visible');
+      const tags=aside.locator('section.annotation-tags[aria-label="Shared cell and epoch tags"]:visible');
+      const shown=async locator=>await locator.count()===1&&await locator.isVisible();
+      const exact=async(locator,expected)=>await shown(locator)&&(await locator.textContent({timeout:remaining()})).trim()===expected;
+      await a.poll(async()=>{
+        this.assertMouseScope(action);
+        assert.ok(await run.browser.isVisible()&&await branch.isVisible());
+        assert.equal(await run.browser.locator('[role="alert"]:visible').count(),0);
+        return await branch.getAttribute('aria-expanded')==='true'&&await shown(aside)&&
+          await shown(aside.getByRole('heading',{name:'Cell details',exact:true}))&&
+          await exact(aside.locator('.metadata-panel-header > div > span'),date+' · '+cell.label)&&
+          await exact(aside.locator('.metadata-key-facts dt:text-is("Matching epochs") + dd'),String(summary.epochs))&&
+          await shown(tags)&&await shown(tags.getByRole('combobox',{name:'Tag cell',exact:true}))&&
+          !await tags.locator('[role="status"]:visible').count()&&
+          await exact(tags.locator('.annotation-scope-note'),`Tags apply to ${summary.epochs} epochs in this cell.`)&&
+          await exact(tags.locator('.annotation-group > span'),'Cell tags')&&await exact(tags.locator('.annotation-group > div'),'None');
+      },{timeout:remaining()});
+      action.proof={...proof,cell_details_visible:true,matching_count_visible:true,annotation_count_visible:true,cell_tags_empty:true};
+      await this.save(run.label+'-cell-display-'+(run.displays.length+1),action.proof);
+      run.displays.push(action);
+    }finally{this.mouseAction=null;}
+  }
+  auditCellDisplays(after) {
+    const run=this.branchNavigation;
+    const displayRows=this.requestObservations.filter(row=>row.request_id>after&&row.cell_display);
+    if(!run){assert.equal(displayRows.length,0);return new Set();}
+    assert.ok(!this.mouseAction&&run.page===this.a.page&&run.session===this.a.session&&this.context===run.context);
+    assert.equal(run.method,run.label==='frozen-first'?'click':'ArrowRight');
+    const expected=run.label==='frozen-first'?this.second.oracle.cells:[];
+    assert.ok(run.keys.every(key=>key.key===run.method));
+    if(expected.length)assert.deepEqual(run.keys.filter(key=>key.field==='cell').map(key=>key.value),expected.map(cell=>cell.uuid));
+    assert.equal(displayRows.length,expected.length);assert.equal(run.displays.length,expected.length);
+    if(!expected.length)assert.ok(run.keys.some(key=>key.key==='ArrowRight'),'Keyboard expansion required');
+    const completed=new Set();
+    for(const [index,action] of run.displays.entries()){
+      assert.ok(action.cell===expected[index]&&action.read===displayRows[index]&&action.proof.cell_details_visible);
+      const audited=this.cellDisplayProof(action);
+      for(const key of Object.keys(audited))assert.deepEqual(action.proof[key],audited[key]);
+      completed.add(action.read.completion);
+    }
+    return completed;
+  }
+  async expandPageBranch(oracle,identity) {
+    const a=this.a;
+    if(oracle===a.oracle){assert.ok(!this.frozenWindowActive);return a.expandTo(identity);}
+    const run=this.branchNavigation;
+    assert.ok(oracle===this.second.oracle&&run,'Expected current frozen fixture');
+    const epoch=oracle.epochs.find(item=>item.uuid===identity);assert.ok(epoch);
+    uuid(epoch.cell_uuid);uuid(epoch.block_uuid);
+    const date=/^(\d{2})\/(\d{2})\/(\d{4}) /.exec(epoch.start_time);assert.ok(date);
+    const path=[['date',date[3]+'-'+date[1]+'-'+date[2]],['cell',epoch.cell_uuid],['block',epoch.block_uuid]];
+    assert.ok(['click','ArrowRight'].includes(run.method));
+    assert.ok(this.frozenWindowActive&&this.phase==='frozen-browse');
+    const end=Date.now()+a.budget(30000);
+    const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Frozen branch navigation deadline');return Math.min(left,a.budget(30000));};
+    const ready=async()=>{
+      assert.equal(this.phase,'frozen-browse');assert.equal(this.frozenWindowActive,true);
+      assert.ok(a.page===run.page&&a.session===run.session&&this.context===run.context&&this.pinId===run.protocol);
+      assert.deepEqual(a.receipt.failures,[]);
+      await a.waitForHierarchyReady({timeout:remaining()});
+      assert.equal(await run.browser.count(),1);assert.ok(await run.browser.isVisible());
+      assert.equal(await run.browser.getByRole('button',{name:'Split tree',exact:true}).getAttribute('aria-pressed'),'true');
+      const tree=run.browser.getByRole('tree',{name:'Recording hierarchy',exact:true});
+      assert.equal(await tree.count(),1);assert.ok(await tree.isVisible());return tree;
+    };
+    let tree=await ready(),selector=':scope';const ancestors=[];
+    for(const [field,value] of path){
+      // branchTooltip supplies the source value, unlike the potentially repeated label.
+      const source='Source value: '+JSON.stringify(value);
+      selector+=` > li.ht-branch:has(> button[title^="Field: ${field}"][title*='${source}'])`;
+      ancestors.push(digest(JSON.stringify({field,present:true,value})));
+      const branch=tree.locator(selector+' > button[aria-expanded]');
+      const verify=async()=>{
+        assert.equal(await branch.count(),1);assert.ok(await branch.isVisible()&&await branch.isEnabled());
+        const parts=(await branch.getAttribute('title')).split('\n');
+        assert.equal(parts[0],'Field: '+field);assert.ok(parts.includes(source));
+      };
+      await verify();
+      const expanded=await branch.getAttribute('aria-expanded');
+      if(expanded!=='true'){
+        assert.equal(expanded,'false');assert.ok(run.keys.length<8,'Frozen expansion limit');
+        const record=await a.poll(()=>{
+          assert.deepEqual(a.receipt.failures,[]);
+          const read=this.requestObservations.filter(row=>row.session_id===run.session&&row.page===run.page&&
+            !row.controller_read&&row.frozen_window&&row.method==='POST'&&
+            (row.phase==='frozen-browse'||run.method==='ArrowRight'&&row.phase==='frozen-open')&&
+            row.path==='/api'+run.context.root+'/tree/page'&&row.posted.candidate_scope_revision===run.context.candidate_scope_revision&&
+            row.completion&&[row.completion.value,...(row.completion.value.ancestor_pages||[])].some(parent=>parent.kind==='branches'&&
+              parent.branches.some(node=>node.value===value&&isDeepStrictEqual(node.path,ancestors)))).at(-1);
+          if(!read||read.transport_state==='pending')return false;
+          assert.equal(read.transport_state,'finished');return read.completion;
+        },{timeout:remaining()});
+        assert.ok(frozenRead(record,run.context,run.protocol));
+        assert.equal(record.posted.splits,'date,cell,block');assert.match(record.sha256,/^[a-f0-9]{64}$/);
+        await verify();assert.equal(await branch.getAttribute('aria-expanded'),'false');
+        const parent=[record.value,...(record.value.ancestor_pages||[])].find(item=>item.kind==='branches'&&isDeepStrictEqual(item.path,ancestors.slice(0,-1)));
+        assert.ok(parent);assert.deepEqual(parent.split_order,['date','cell','block']);
+        assert.equal(parent.depth,ancestors.length-1);assert.equal(parent.total_epochs,63);
+        assert.equal(parent.expected_binding_version,this.binding);assert.match(parent.revision,/^[0-9a-f]{64}$/);
+        const cell=oracle.cells.find(item=>item.uuid===epoch.cell_uuid);
+        const node=parent.branches.find(item=>item.key===ancestors.at(-1));
+        assert.deepEqual(node.path,ancestors);assert.equal(node.value,value);assert.equal(node.count,field==='date'?63:cell.epoch_ids.length);
+        if(field==='cell')assert.ok((await branch.locator('.ht-value').textContent()).includes(cell.label));
+        if(field==='date')assert.ok((await branch.locator('.ht-value').textContent()).includes(value));
+        if(run.method==='ArrowRight')await branch.press('ArrowRight',{timeout:remaining()});
+        else if(field==='cell')await this.clickFrozenCell(run,branch,cell,path[0][1],parent.revision,ancestors,remaining);
+        else await branch.click({timeout:remaining()});
+        await a.poll(async()=>await branch.getAttribute('aria-expanded')==='true',{timeout:remaining()});
+        tree=await ready();await verify();assert.equal(await branch.getAttribute('aria-expanded'),'true');
+        run.keys.push({field,value,epoch_uuid:identity,request_id:record.request_id,response_sha256:record.sha256,key:run.method,before:false,after:true});
+      }
+      selector+=' > ul.ht-children';
+    }
+    const leaf=tree.locator(`[data-epoch-uuid="${identity}"]`);
+    const target=oracle.cells.find(item=>item.uuid===epoch.cell_uuid);
+    // Collapse all can retain the previously displayed last page. Only its
+    // exact visible B tail may authorize ordinary backward paging.
+    if(!await leaf.count()&&identity===target.epoch_ids[0]&&target.epoch_ids.length===61){
+      const tail=tree.locator(`[data-epoch-uuid="${target.epoch_ids[60]}"]`);
+      assert.equal(await tail.count(),1);assert.ok(await tail.isVisible()&&await tail.isEnabled());
+      const previous=tail.locator('xpath=../..').getByRole('button',{name:'Previous Epochs page',exact:true});
+      assert.equal(await previous.count(),1);assert.ok(await previous.isVisible()&&await previous.isEnabled());
+      await previous.click({timeout:remaining()});await ready();
+      await a.poll(async()=>await leaf.count()===1&&await leaf.isVisible(),{timeout:remaining()});
+    }
+    assert.equal(await leaf.count(),1);assert.ok(await leaf.isVisible()&&await leaf.isEnabled());remaining();
+  }
+  async browseFrozenList(browser,context,after) {
+    const a=this.a,oracle=this.second.oracle,page=a.page,session=a.session;
+    const active=async()=>{
+      assert.ok(this.phase==='frozen-browse'&&this.frozenWindowActive&&this.context===context);
+      assert.ok(a.page===page&&a.session===session);assert.deepEqual(a.receipt.failures,[]);
+      assert.equal(await browser.count(),1);assert.ok(await browser.isVisible());
+      assert.equal(await browser.getByRole('button',{name:'Epochs',exact:true}).getAttribute('aria-pressed'),'true');
+      assert.equal(await browser.locator('[role="alert"]:visible, .incoming-selection-switch[aria-checked="true"]').count(),0);
+    };
+    await this.listDates(browser);await active();
+    const cells=browser.locator('details.cell-tree-cell');await a.poll(async()=>await cells.count()===2);
+    const position=browser.locator('.epoch-navigation:visible > span:visible');
+    const focused=ordinal=>a.poll(async()=>await position.count()===1&&await position.textContent()===`Epoch ${ordinal} of 63 matching epochs`);
+    // A focused cell summary targets Whole cell tags. Open the other cell
+    // first, then move focus by ordinary row click before opening the first.
+    await focused(61);
+    const receipts=[];
+    const open=async cell=>{
+      await active();
+      const branch=cells.filter({has:page.getByText(cell.label,{exact:true})});
+      assert.equal(await branch.count(),1);
+      const summary=branch.locator(':scope > summary');
+      assert.ok(await summary.isVisible()&&await summary.isEnabled());
+      if(await branch.getAttribute('open')===null)await summary.click();
+      const rows=branch.locator('.cell-tree-epoch');
+      for(let offset=0;offset<cell.epoch_ids.length;offset+=60){
+        const more=branch.getByRole('button',{name:'Load more epochs',exact:true});
+        if(offset&&await more.isVisible())await more.click();
+        const record=await a.poll(()=>{
+          assert.deepEqual(a.receipt.failures,[]);
+          const read=this.requestObservations.filter(row=>row.request_id>after&&row.session_id===session&&row.page===page&&
+            ['frozen-open','frozen-browse'].includes(row.phase)&&row.frozen_window&&!row.controller_read&&row.method==='GET'&&row.path==='/api'+context.root+'/epochs'&&
+            new URL(row.url).searchParams.get('cell_uuid')===cell.uuid&&new URL(row.url).searchParams.get('offset')===String(offset)).at(-1);
+          if(!read||read.transport_state==='pending')return false;
+          assert.equal(read.transport_state,'finished');return read.completion;
+        });
+        assert.ok(frozenRead(record,context,this.pinId));
+        const expected=cell.epoch_ids.slice(offset,offset+60);
+        assert.deepEqual(frozenListWitness(record,context,oracle),expected);
+        assert.equal(record.value.expected_binding_version,context.expected_binding_version);
+        assert.match(record.sha256,/^[a-f0-9]{64}$/);
+        await a.poll(async()=>await rows.count()>=offset+expected.length);
+        receipts.push({cell_uuid:cell.uuid,offset,count:expected.length,request_id:record.request_id,response_sha256:record.sha256});
+      }
+      assert.equal(await rows.count(),cell.epoch_ids.length);
+      assert.equal(await branch.locator('.incoming-selection-switch[aria-checked="false"]').count(),cell.epoch_ids.length);
+      return branch;
+    };
+    const other=await open(oracle.cells[1]);
+    const first=other.locator('.cell-tree-epoch > button[aria-label^="Inspect "]').first();
+    assert.ok(await first.isVisible()&&await first.isEnabled());assert.match(await first.getAttribute('aria-label'),/ epoch 1$/);
+    await first.click();await focused(62);
+    const current=other.locator('.cell-tree-epoch > button[aria-current="true"]');
+    const verifyFocus=async()=>{
+      await active();assert.equal(await current.count(),1);assert.ok(await current.isVisible());
+      assert.match(await current.getAttribute('aria-label'),/ epoch 1$/);
+    };
+    await verifyFocus();await open(oracle.cells[0]);await verifyFocus();await focused(62);
+    assert.equal(await browser.locator('.cell-tree-epoch .incoming-selection-switch[aria-checked="false"]').count(),63);
+    return {session_id:session,focus_epoch_uuid:oracle.cells[1].epoch_ids[0],focus_position:62,unselected_epochs:63,pages:receipts};
+  }
   async treePage(oracle,cellIndex,offset,selected=false) {
     const a=this.a,cell=oracle.cells[cellIndex],expected=cell.epoch_ids.slice(offset,offset+60);
     assert.ok(expected.length);
@@ -741,9 +1012,9 @@ class SourceBoundary {
     if(!await leaf.count()&&offset===0) {
       const tail=tree.locator(`[data-epoch-uuid="${cell.epoch_ids[60]}"]`);
       if(await tail.count())await tail.locator('xpath=../..').getByRole('button',{name:'Previous Epochs page',exact:true}).click();
-      else await a.expandTo(expected[0]);
+      else await this.expandPageBranch(oracle,expected[0]);
     } else if(!await leaf.count()) {
-      await a.expandTo(cell.epoch_ids[0]);tree=await a.waitForHierarchyReady();
+      await this.expandPageBranch(oracle,cell.epoch_ids[0]);tree=await a.waitForHierarchyReady();
       await tree.locator(`[data-epoch-uuid="${cell.epoch_ids[0]}"]`).locator('xpath=../..').getByRole('button',{name:'Next Epochs page',exact:true}).click();
     }
     await a.poll(async()=>{
@@ -925,7 +1196,8 @@ class SourceBoundary {
     this.contextRecord=row;return row;
   }
   auditFrozen(after) {
-    const context=this.context,reads=this.current(after).filter(row=>['frozen-open','frozen-browse'].includes(row.phase));
+    const displays=this.auditCellDisplays(after);
+    const context=this.context,reads=this.current(after).filter(row=>['frozen-open','frozen-browse'].includes(row.phase)&&!displays.has(row));
     for(const row of reads) {
       requireFrozenRequest(row,this.pinId);
       if(row.path==='/api'+context.root+'/context'||row.path===`/api/protocols/${this.pinId}/workbench/prepare`)
@@ -1040,20 +1312,23 @@ class SourceBoundary {
     assert.equal(await browser.getByRole('button',{name:'Select all',exact:true}).count(),0);
     assert.equal(await browser.getByRole('button',{name:'Remove from pin',exact:true}).count(),0);
     await browser.getByRole('button',{name:'Split tree',exact:true}).click();
+    assert.ok(['frozen-first','frozen-return','reopened-frozen'].includes(label));
+    const run=this.branchNavigation={browser,context,contextRecord:this.contextRecord,label,method:label==='frozen-first'?'click':'ArrowRight',
+      session:a.session,page:a.page,protocol:this.pinId,keys:[],displays:[]};
+    await a.waitForHierarchyReady();
+    assert.equal(await browser.count(),1);assert.ok(await browser.isVisible());
+    assert.equal(await browser.getByRole('button',{name:'Split tree',exact:true}).getAttribute('aria-pressed'),'true');
+    if(run.method==='ArrowRight'&&await browser.locator('li.ht-branch > button[aria-expanded="true"]').count()){
+      await browser.getByRole('button',{name:'Collapse all',exact:true}).click();
+      await a.poll(async()=>!await browser.locator('li.ht-branch > button[aria-expanded="true"]').count());
+    }
     const witness=[];
     for(const [cell,offset] of [[0,0],[0,60],[1,0]])witness.push(await this.treePage(this.second.oracle,cell,offset));
     exactMembership(witness.flatMap(rows=>rows.map(row=>row.uuid)),ids(this.second.oracle),'Frozen visible UUIDs');
     const trace=await this.trace(this.second.oracle,this.second.receipt.h5_sha256,context);
     // Exercise epochBrowserSource's frozen list path, in addition to tree reads.
     await browser.getByRole('button',{name:'Epochs',exact:true}).click();
-    await this.listDates(browser);
-    const cells=browser.locator('details.cell-tree-cell');
-    await a.poll(async()=>await cells.count()===2);
-    for(let index=0;index<2;index++) {
-      const cell=cells.nth(index);if(await cell.getAttribute('open')===null)await cell.locator(':scope > summary').click();
-      const more=cell.getByRole('button',{name:'Load more epochs',exact:true});
-      if(await more.isVisible())await more.click();
-    }
+    const listFocus=await this.browseFrozenList(browser,context,openingStart);
     await a.poll(()=>{
       const rows=this.current(openingStart).filter(row=>['frozen-open','frozen-browse'].includes(row.phase));
       const pages=rows.filter(row=>row.path==='/api'+context.root+'/epochs'&&row.method==='GET'&&new URL(row.url).searchParams.has('cell_uuid'));
@@ -1071,7 +1346,8 @@ class SourceBoundary {
       row.value.epochs.forEach(epoch=>{assert.equal(epoch.cell_uuid,cell);all.add(epoch.epoch_uuid);});
     }
     exactMembership([...all],ids(this.second.oracle),'Frozen list coverage');
-    const result={main_entry_ready:mainReady,candidate_revision_uuid:context.candidate_revision_uuid,candidate_scope_revision:context.candidate_scope_revision,
+    const result={main_entry_ready:mainReady,branch_navigation:run.keys,cell_displays:run.displays.map(action=>action.proof),
+      list_focus:listFocus,candidate_revision_uuid:context.candidate_revision_uuid,candidate_scope_revision:context.candidate_scope_revision,
       candidate_recipe_sha256:context.candidate_recipe_sha256,initial_bootstrap:this.bootstrap,
       initial_bootstrap_reused:this.contextRecord.request_id<=openingStart,
       context_request_id:this.contextRecord.request_id,context_session_id:this.contextRecord.session_id,
@@ -1079,7 +1355,8 @@ class SourceBoundary {
         role:frozenNonNavigationRole(row,context,this.pinId),path:row.path,method:row.method})),
       visible_epoch_ids:ids(this.second.oracle),candidate_read_requests:bound.map(row=>({request_id:row.request_id,path:row.path,method:row.method})),trace};
     await this.save(label+'-frozen',result);await a.screenshot(label);
-    this.frozenWindowActive=false;return result;
+    this.auditCellDisplays(openingStart);assert.deepEqual(a.receipt.failures,[]);
+    this.branchNavigation=null;this.frozenWindowActive=false;return result;
   }
   async trace(oracle,source,context=null) {
     const a=this.a,epoch=oracle.epochs[60];await this.treePage(oracle,0,60);

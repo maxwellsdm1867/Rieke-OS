@@ -870,6 +870,44 @@ describe source-defined endpoint contracts; they do not infer React component
 ownership from URLs. Unknown scientific routes fail, including failed or
 unclassified navigation; no broad background-request exception is granted.
 
+The first frozen visit uses ordinary mouse clicks on both B cell branches.
+A cell click expands its branch and targets Whole cell tags using the first
+epoch returned by the candidate tree. The visible browser, date, cell UUID,
+block UUID, branch path, counts, tree revision and renderer authority must
+match B. Each click temporarily admits exactly one project-wide display
+read, a bodyless queryless GET of `/api/epochs/<first-epoch-uuid>/annotations`
+from the same renderer and service session, with no redirect. Only this
+specific read of shared tags and the registered cell count has that role.
+Its request must follow the exact candidate leaf request for the clicked
+cell in that action. Both must finish with HTTP 200 and decode before
+the next gesture. The leaf must carry the exact offset-zero B page,
+binding, scope and revision. For these untouched synthetic cells the
+annotation response must contain only the same epoch and cell UUIDs,
+empty direct, inherited and effective tag arrays, empty epoch and cell
+revision maps and the registered count of 61 or 2.
+
+The visible Cell details panel must independently show the correct dated
+cell, matching count, Tag cell control, exact whole-cell count and empty
+Cell tags. The observer saves both compact display proofs separately and
+rechecks them during the frozen audit. These reads never supply membership,
+navigation, metadata, trace, selection or mutation authority. Unknown,
+unarmed, duplicate, redirected, missing, failed and late reads fail closed.
+The generic global navigation refusal remains in force.
+
+On both subsequent frozen visits, Collapse all closes retained branches
+when needed. ArrowRight must expand closed branches in the active Incoming
+hierarchy without targeting Whole cell tags. No display exception applies
+on these visits. The observer verifies closed-to-open transitions and retains
+the branch request IDs and hashes. A retained tail page may use its ordinary
+Previous Epochs page button. Live Main and baseline retain their click path.
+
+After the B ordinal-60 trace on every frozen visit, the Epochs list opens
+the other cell first. A plain row click moves focus and the temporary
+highlight to epoch 62 of 63. The original cell can then be opened without
+targeting Whole cell tags. The harness verifies finished candidate list
+receipts for all three pages, exact membership and focus, and all 63 explicit
+selection switches off. It never clicks an annotation editor or switch.
+
 Each trace witness binds epoch, stream and source hash as well as all 256 exact
 analytic values and the visible sample-17 cursor. Frozen prepared traces use
 their published display context. The helper independently decodes the existing
