@@ -114,34 +114,80 @@ def advance(seconds):
     global clock
     clock+=seconds
 time.monotonic=lambda:clock; time.sleep=advance
+waits=0; opened=0; closed=0; snapshots=0; isolated_count=0
+def watch(pid,*,filter,flags,fflags):
+    assert (pid,filter,flags,fflags)==(100,-5,17,2147483648)
+    return (pid,filter,flags,fflags)
+class Queue:
+    def __init__(self):
+        global opened
+        assert opened==0 and refreshing and isolated_count and fresh_count>=2
+        opened+=1
+        if mode=='open-error':raise OSError('secret')
+    def control(self,changes,count,timeout):
+        global waits
+        assert changes==[(100,-5,17,2147483648)] and count==1 and 0<timeout<=.1 and waits==0
+        waits+=1
+        if mode=='registration-denied':raise PermissionError('secret')
+        if mode=='registration-gone':raise ProcessLookupError('secret')
+        if mode=='deadline-wait':advance(.251)
+        if mode.startswith('notice-'):
+            advance(.001)
+            notice=types.SimpleNamespace(ident=100,filter=-5,fflags=2147483648,flags=32768|16)
+            if mode=='notice-error':notice.flags|=16384
+            if mode=='notice-unexpected':notice.flags|=8
+            if mode=='notice-wrong-pid':notice.ident=101
+            if mode=='notice-wrong-filter':notice.filter=-2
+            if mode=='notice-wrong-fflags':notice.fflags|=2
+            return [notice,notice] if mode=='notice-extra' else [notice]
+        advance(timeout)
+        return []
+    def close(self):
+        global closed
+        closed+=1
+        if mode=='close-error':raise OSError('secret')
+sys.modules['select']=types.SimpleNamespace(kevent=watch,kqueue=Queue,KQ_FILTER_PROC=-5,KQ_EV_ADD=1,KQ_EV_ONESHOT=16,
+    KQ_EV_CLEAR=32,KQ_EV_EOF=32768,KQ_EV_ERROR=16384,KQ_NOTE_EXIT=2147483648)
 class Proc:
     pid=100
     info={'pid':100,'ppid':50,'create_time':1000,'exe':exe}
     def __init__(self, fresh=False):self.fresh=fresh
     def status(self):
+        if waits and mode=='notice-zombie':return 'zombie'
+        if waits and mode=='status-unavailable':raise Gone('secret')
         if self.fresh and mode=='status-denied':raise Denied('secret')
         if self.fresh and mode=='status-zombie':return 'zombie'
         if self.fresh and mode=='status-dead':return 'dead'
         return 'running'
-    def create_time(self):return 1001 if self.fresh and mode=='pid-reuse' else 1000
+    def create_time(self):return 1001 if self.fresh and (mode=='pid-reuse' or waits and mode=='reuse-after-wait') else 1000
     def ppid(self):return 51 if self.fresh and mode=='parent-changed' else 50
     def uids(self):
         if self.fresh and mode=='identity-denied':raise Denied('secret')
         return types.SimpleNamespace(real=uid+(1 if self.fresh and mode=='uid-changed' else 0))
     def exe(self):return '/foreign' if self.fresh and mode=='exe-changed' else exe
     def environ(self):
+        global isolated_count
+        if self.fresh:isolated_count+=1
+        if mode=='notice-short-budget' and self.fresh and not waits:advance(.1834)
+        if waits and mode=='environment-changed':return {'HOME':'/foreign'}
         if self.fresh and mode=='environment-gone-alive':raise Gone('secret')
         if self.fresh and mode=='environment-denied':
             if clock==0:advance(.2)
             raise Denied('secret')
         return {'HOME':home,'RIEKE_PREFERENCES_DIR':home+'/.rieke-os'}
     def net_connections(self,kind):
+        global snapshots
         if self.fresh:
+            assert waits==closed==1 and isolated_count>=2
+            if kind=='all':snapshots+=1;assert snapshots==1
             if mode in ('socket-gone-alive','socket-gone-absent'):raise Gone('secret')
             if mode=='socket-denied':raise Denied('secret')
             if mode=='late-snapshot':advance(.251)
             sockets=[observed] if mode.startswith('restored') or mode=='persistent' else []
             if mode=='foreign-fresh-socket':sockets.append('/foreign/new.sock')
+            if mode=='snapshot-gone':sockets.append(home+'/fresh.sock')
+            if mode=='restored-extra-unix' and kind=='unix':sockets.append(home+'/observed.sock')
+            if mode=='restored-foreign-unix' and kind=='unix':sockets.append('/foreign/observed.sock')
             if mode=='foreign-fresh-singleton':sockets.append(base+'/scoped_dirOTHER/SingletonSocket')
         else:
             sockets=[observed]
@@ -156,7 +202,10 @@ def process(pid):
     assert pid==100
     if not refreshing:return old
     fresh_count+=1
-    if mode=='fresh-gone' or mode=='socket-gone-absent' and fresh_count>=3:raise Gone('secret')
+    if mode=='fresh-gone' or mode=='socket-gone-absent' and snapshots:raise Gone('secret')
+    if waits and mode in ('notice-gone','timeout-gone','notice-short-budget'):raise Gone('secret')
+    if waits and mode=='notice-denied':raise Denied('secret')
+    if snapshots and mode=='snapshot-gone':raise Gone('secret')
     if mode=='fresh-zombie':raise Zombie('secret')
     if mode=='late-gone':advance(.251);raise Gone('secret')
     return Proc(True)
@@ -193,7 +242,7 @@ if mode=='prior-pid':prior['pid']=101
 observation={'phase':'work' if mode=='work-phase' else 'quitting','session':session,'singletons':[] if mode=='no-prior' else [prior]}
 sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1000','null',profile,json.dumps(observation)]
 `;
-  const program=mock+'\ntry:\n    exec('+JSON.stringify(exported.exports.TestProbe)+')\nexcept Exception:\n    sys.stderr.write("TEST_REFRESH_METRICS="+json.dumps(dict(elapsed=clock,fresh=fresh_count))+"\\n")\n    raise\n';
+  const program=mock+'\ntry:\n    exec('+JSON.stringify(exported.exports.TestProbe)+')\nexcept Exception:\n    sys.stderr.write("TEST_REFRESH_METRICS="+json.dumps(dict(elapsed=clock,fresh=fresh_count,waits=waits,closed=closed,snapshots=snapshots))+"\\n")\n    raise\n';
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode],{encoding:'utf8',timeout:10000});
   assert.ifError(result.error);return result;
 }
@@ -211,13 +260,44 @@ for(const mode of ['removed','historical-owned-socket','restored','fresh-gone','
     else {assert.deepEqual(rows[0].sockets,[]);assert.equal(rows[0].chromium_singleton_sockets,undefined);}
   }
 });
-for(const mode of ['persistent','restored-bad-mode','restored-foreign-target','no-prior','prior-session','prior-birth','prior-profile','prior-pid','work-phase','pid-reuse',
+test('prior isolation time reduces the single notification timeout',()=>{
+  const result=refreshProbe('notice-short-budget');assert.equal(result.status,0,result.stderr);
+  const {rows,singleton_refreshes:[event]}=JSON.parse(result.stdout);
+  assert.deepEqual(rows,[]);assert.deepEqual(event.exit_notification,{result:'exit-notified',timeout_ms:66});
+});
+for(const mode of ['notice-gone','timeout-gone','snapshot-gone','restored-extra-unix'])test('one quit notification preserves observations: '+mode,()=>{
+  const result=refreshProbe(mode);assert.equal(result.status,0,result.stderr);
+  const {rows,singleton_refreshes:[event]}=JSON.parse(result.stdout);
+  assert.deepEqual(event.exit_notification,{result:mode==='notice-gone'?'exit-notified':'timeout',timeout_ms:100});
+  if(mode.endsWith('gone')){assert.deepEqual(rows,[]);assert.equal(event.status,'fresh-root-absent');}
+  if(mode==='snapshot-gone'){
+    assert.deepEqual(event.refresh_endpoints.ports,[4321]);assert.deepEqual(event.refresh_endpoints.sockets,['/owned/home/fresh.sock']);
+  }else if(mode==='restored-extra-unix'){
+    assert.ok(event.refresh_endpoints.sockets.includes('/owned/home/observed.sock'));
+    assert.equal(rows.length,1);
+  }else assert.equal(event.refresh_endpoints,null);
+});
+for(const mode of ['notice-error','notice-unexpected','notice-wrong-pid','notice-wrong-filter','notice-wrong-fflags','notice-extra',
+  'notice-live','notice-zombie','notice-denied','registration-denied','registration-gone','open-error','close-error','deadline-wait',
+  'reuse-after-wait','status-unavailable','environment-changed','restored-foreign-unix','persistent','restored-bad-mode','restored-foreign-target','no-prior','prior-session','prior-birth','prior-profile','prior-pid','work-phase','pid-reuse',
   'parent-changed','uid-changed','exe-changed','identity-denied','fresh-zombie','status-zombie','status-dead','status-denied','environment-gone-alive','environment-denied',
   'socket-gone-alive','socket-denied','late-snapshot','late-gone','foreign-initial-socket','foreign-fresh-socket','foreign-fresh-singleton',
   'permission','other-errno','wrong-error-path','target-missing','directory-missing','readlink-missing'])
   test('singleton refresh fails closed: '+mode,()=>{
     const result=refreshProbe(mode);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
     const metrics=JSON.parse(result.stderr.match(/TEST_REFRESH_METRICS=(.+)/)[1]);
+    assert.ok(metrics.waits<=1&&metrics.snapshots<=1);
+    if(['registration-denied','registration-gone','notice-error','notice-zombie','notice-live','close-error','persistent'].includes(mode)){
+      const detail=JSON.parse(result.stderr.match(/Owned singleton observation unconfirmed: (\{.+\})/)[1]);
+      assert.equal(detail.elapsed_ms,Math.trunc(metrics.elapsed*1000));
+      assert.ok(!JSON.stringify(detail).includes('secret'));
+      if(mode.startsWith('registration-')||mode==='notice-error')assert.equal(detail.stage,'exit-notification-registration');
+      if(mode==='close-error')assert.equal(detail.stage,'exit-notification-close');
+      if(mode==='notice-zombie'||mode==='notice-live')assert.equal(detail.exit_notification.result,'exit-notified');
+    }
+    if(mode==='persistent'){assert.equal(metrics.waits,1);assert.equal(metrics.snapshots,1);assert.match(result.stderr,/"result": "timeout"/);}
+    if(mode.startsWith('notice-')||mode.startsWith('registration-')){assert.equal(metrics.waits,1);assert.equal(metrics.closed,1);assert.equal(metrics.snapshots,0);}
+    if(['work-phase','no-prior','prior-pid','prior-session','prior-profile','prior-birth','foreign-initial-socket','environment-denied'].includes(mode))assert.equal(metrics.waits,0);
     if(mode==='environment-denied')assert.ok(metrics.elapsed>=.25&&metrics.elapsed<=.250001,'Nested environment retry must share the original budget');
     if(['target-missing','directory-missing','readlink-missing','permission','other-errno','wrong-error-path','work-phase','no-prior'].includes(mode))assert.equal(metrics.fresh,0);
   });
@@ -233,7 +313,7 @@ test('Quit phase waits for work capture and retains failure without preventing d
   owner.pending=null;await assert.rejects(owner.assertExited(),/Process observation incomplete/);
 });
 
-function refreshOwnerFixture({fault,remainingSocket=false}={}) {
+function refreshOwnerFixture({fault,remainingSocket=false,gone=false}={}) {
   const moduleObject={exports:{}},realRequire=createRequire(filename),phases=[],socketReads=[],ports=[];
   const home='/owned/home',bundle=home+'/Disco.app',executable=bundle+'/Contents/MacOS/Disco';
   const socket='/var/folders/owned/T/scoped_dirABC123/SingletonSocket',canonical_socket='/private/var/folders/owned/T/scoped_dirABC123/SingletonSocket';
@@ -257,10 +337,17 @@ function refreshOwnerFixture({fault,remainingSocket=false}={}) {
           const prior=observation.singletons[0];assert.ok(prior);
           const event={...prior,prior_singleton:prior,historical_endpoints:{ports:[4320],listeners:[{host:'127.0.0.1',port:4320}],sockets:[socket,home+'/old.sock']},refresh_count:1,status:'socket-removed'};
           delete event.socket;delete event.canonical_socket;
+          event.exit_notification={result:'timeout',timeout_ms:100};
+          event.refresh_endpoints={ports:[4321],listeners:[{host:'127.0.0.1',port:4321}],sockets:[]};
+          if(fault==='foreign-refresh')event.refresh_endpoints.sockets.push('/foreign/other');
+          if(fault==='bad-notice')event.exit_notification.result='unconfirmed';
+          if(fault==='long-wait')event.exit_notification.timeout_ms=101;
+          if(fault==='live-notice')event.exit_notification.result='exit-notified';
           if(fault==='old-session')event.session='00000000-0000-4000-8000-000000000000';
           if(fault==='foreign-history')event.historical_endpoints.sockets.push('/foreign/socket');
           if(fault==='changed-proof')event.prior_singleton={...prior,created:999};
           value={rows:[row({ports:[4321],listeners:[{host:'127.0.0.1',port:4321}],sockets:[]})],singleton_refreshes:[event],maintenance_absences:[]};
+          if(gone){value.rows=[];event.status='fresh-root-absent';event.refresh_endpoints.sockets.push(home+'/fresh.sock');}
         }
       }
       const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from(JSON.stringify(value)));child.emit('close',0);});
@@ -283,8 +370,14 @@ test('fresh snapshot preserves all historical endpoints without granting new ext
   assert.deepEqual(f.ports,[4319,4320,4321]);assert.ok(f.socketReads.includes(f.socket)&&f.socketReads.includes(f.canonical_socket)&&f.socketReads.includes('/owned/home/old.sock'));
   assert.deepEqual(f.phases,['work','quitting','quitting']);
 });
-for(const fault of ['old-session','foreign-history','changed-proof'])test('capture refuses broadened refresh evidence: '+fault,async()=>{
+for(const fault of ['old-session','foreign-history','changed-proof','foreign-refresh','bad-notice','long-wait','live-notice'])test('capture refuses broadened refresh evidence: '+fault,async()=>{
   const {owner}=refreshOwnerFixture({fault});await owner.capture();await owner.beginQuitObservation();await assert.rejects(owner.capture());
+});
+test('fresh absence still verifies every observed socket and listener at exit',async()=>{
+  const f=refreshOwnerFixture({gone:true});await f.owner.capture();await f.owner.beginQuitObservation();
+  assert.equal((await f.owner.capture()).length,0);
+  const receipt=await f.owner.assertExited();assert.equal(receipt.sockets_removed,4);
+  assert.deepEqual(f.ports,[4319,4320,4321]);assert.ok(f.socketReads.includes('/owned/home/fresh.sock'));
 });
 test('snapshot removal does not excuse a surviving previously verified singleton file',async()=>{
   const {owner}=refreshOwnerFixture({remainingSocket:true});await owner.capture();await owner.beginQuitObservation();await owner.capture();

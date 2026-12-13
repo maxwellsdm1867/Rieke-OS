@@ -589,6 +589,22 @@ error, second failure or expired budget fails. Only a fresh identity inspection
 returning NoSuchProcess may report the root absent; a socket/environment syscall
 error alone is insufficient.
 
+After the initial history check and fresh root identity and isolation proof,
+one Darwin kqueue EVFILT_PROC registration observes NOTE_EXIT for that
+anchored PID. The single passive wait requests at most 100 ms of the original
+250 ms budget. There is no sleep, polling loop, signal, reaping or fallback.
+A registration, event or queue error fails. Record the outcome and timeout.
+A delivered exit notification still requires an independent fresh PID lookup
+returning NoSuchProcess. Live, zombie, changed and unavailable identities
+cannot establish exit. A wait timeout leaves the ordinary single fresh
+endpoint check in force, including renewed identity and isolation checks.
+An already absent root needs a fresh lookup and records no wait.
+
+The observer retains and validates the fresh endpoints immediately, before
+a later identity lookup can establish absence. Any additional UNIX socket
+names seen while reproving ownership remain subject to the same final checks.
+The samples cannot establish continuous endpoint coverage between reads.
+
 The fresh row contains only fresh facts. The discarded snapshot's endpoints are
 retained separately in cumulative cleanup sets; an unproved external endpoint in
 either snapshot fails. Refresh never grants an external path admission merely

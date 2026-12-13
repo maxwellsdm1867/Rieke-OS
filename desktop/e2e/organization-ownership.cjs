@@ -150,7 +150,7 @@ class SingletonLinkMissing(Exception):
     def __init__(self, observed):
         self.observed = observed
 
-def chromium_singleton(process, item, executable, observed, deadline=None):
+def chromium_singleton(process, item, executable, observed, deadline=None, retain_unix=None):
     # Chromium uses the OS per-user temporary root rather than TMPDIR on macOS.
     # Prove this one live socket from the owned profile and anchored root; this
     # is never a general admission of external sockets or scoped directories.
@@ -184,6 +184,7 @@ def chromium_singleton(process, item, executable, observed, deadline=None):
     def same_stat(left, right):
         return all(getattr(left, key) == getattr(right, key) for key in ('st_dev', 'st_ino', 'st_mode', 'st_uid', 'st_mtime_ns'))
     actual = [c.laddr for c in process.net_connections(kind='unix') if isinstance(c.laddr, str) and c.laddr]
+    if retain_unix is not None: retain_unix(actual)
     assert any(os.path.realpath(value) == canonical for value in actual), 'Singleton socket no longer belongs to root'
     assert os.readlink(link) == target and same_stat(os.lstat(link), link_stat), 'Singleton profile link changed'
     assert same_stat(os.lstat(directory), directory_stat) and same_stat(os.lstat(target), socket_stat), 'Singleton filesystem identity changed'
@@ -203,8 +204,8 @@ def endpoints(process):
             sockets.append(connection.laddr)
     return dict(ports=sorted(set(ports)), listeners=listeners, sockets=sorted(set(sockets)))
 
-def singleton_proofs(process, item, executable, network, deadline=None):
-    return [chromium_singleton(process, item, executable, socket, deadline)
+def singleton_proofs(process, item, executable, network, deadline=None, retain_unix=None):
+    return [chromium_singleton(process, item, executable, socket, deadline, retain_unix)
         for socket in network['sockets']
         if item['pid'] == root_pid and os.path.basename(socket) == 'SingletonSocket']
 
@@ -212,16 +213,19 @@ def owned_root_endpoints(network, proofs):
     # A discarded first snapshot must not hide an unproved external socket.
     allowed = {value for proof in proofs for value in (proof['socket'], proof['canonical_socket'])}
     for socket in network['sockets']:
-        assert os.path.isabs(socket), 'Root socket path is not absolute'
+        assert os.path.isabs(socket) and os.path.normpath(socket) == socket, 'Root socket path is not normalized'
         assert os.path.commonpath([os.path.dirname(home), socket]) == os.path.dirname(home) or socket in allowed, 'Unproved external root socket'
     assert all(row['host'] in ('127.0.0.1', '::1') for row in network['listeners']), 'Root listener is not loopback'
 
 def refresh_singleton(item, executable, initial_network, missing):
-    deadline = time.monotonic() + .25
+    started = time.monotonic()
+    deadline = started + .25
     class Unconfirmed(RuntimeError): pass
     def fail(stage, error):
         detail = dict(stage=stage, pid=item['pid'], created=item['create_time'],
-            ppid=item['ppid'], error_type=type(error).__name__, refreshes=1)
+            ppid=item['ppid'], error_type=type(error).__name__, refreshes=1,
+            exit_notification=event['exit_notification'],
+            elapsed_ms=min(9999, max(0, int((time.monotonic() - started) * 1000))))
         raise Unconfirmed('Owned singleton observation unconfirmed: ' + json.dumps(detail, sort_keys=True)) from None
     def bounded():
         if time.monotonic() >= deadline:
@@ -238,10 +242,12 @@ def refresh_singleton(item, executable, initial_network, missing):
     assert len(prior) == 1, 'No exact prior singleton ownership proof'
     prior = prior[0]
     owned_root_endpoints(initial_network, [prior])
-    event = dict(**expected, prior_singleton=prior, historical_endpoints=initial_network, refresh_count=1)
+    event = dict(**expected, prior_singleton=prior, historical_endpoints=initial_network, refresh_count=1,
+        exit_notification=dict(result='not-started', timeout_ms=0), refresh_endpoints=None)
     class FreshGone(Exception): pass
     def fresh():
         bounded()
+        process = None
         try:
             process = psutil.Process(root_pid)
             assert process.pid == root_pid, 'Root PID changed'
@@ -249,21 +255,66 @@ def refresh_singleton(item, executable, initial_network, missing):
             stable(process, item, executable)
         except psutil.ZombieProcess as error:
             fail('fresh-identity', error)
-        except psutil.NoSuchProcess:
+        except psutil.NoSuchProcess as error:
+            if process is not None:
+                fail('fresh-identity', error)
             bounded()
             raise FreshGone() from None
         except (psutil.AccessDenied, OSError, AssertionError, ValueError) as error:
             fail('fresh-identity', error)
         bounded()
         return process
+    def observe_exit():
+        # Wait on precisely this root once. Notification is never proof of
+        # absence. No polling, process control, or extension of the deadline.
+        bounded()
+        stage = 'exit-notification-registration'
+        try:
+            import select
+            from contextlib import closing
+            assert sys.platform == 'darwin'
+            watch = select.kevent(root_pid, filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT)
+            with closing(select.kqueue()) as queue:
+                limit = min(100, int((deadline - time.monotonic()) * 1000))
+                assert limit > 0
+                event['exit_notification'] = dict(result='unconfirmed', timeout_ms=limit)
+                notices = queue.control([watch], 1, limit / 1000)
+                if notices: assert not notices[0].flags & select.KQ_EV_ERROR
+                stage = 'exit-notification-event'
+                assert len(notices) <= 1
+                if notices:
+                    notice = notices[0]
+                    assert notice.ident == root_pid and notice.filter == select.KQ_FILTER_PROC
+                    allowed = select.KQ_EV_ADD | select.KQ_EV_ONESHOT | select.KQ_EV_CLEAR | select.KQ_EV_EOF
+                    assert not notice.flags & ~allowed and notice.fflags == select.KQ_NOTE_EXIT
+                event['exit_notification'] = dict(result='exit-notified' if notices else 'timeout', timeout_ms=limit)
+                stage = 'exit-notification-close'
+        except Exception as error:
+            fail(stage, error)
+        bounded()
+    def retain_unix(sockets):
+        # A link reproof checks actual UNIX sockets independently. Retain any
+        # additional names even if the next fresh identity lookup finds no PID.
+        history = event['refresh_endpoints']
+        history['sockets'] = sorted(set(history['sockets']).union(sockets))
+        owned_root_endpoints(history, [prior])
     try:
         process = fresh()
         try:
+            isolated(process, item, executable, deadline)
+            fresh()
+            observe_exit()
+            process = fresh()
+            if event['exit_notification']['result'] == 'exit-notified':
+                fail('live-after-exit-notification', RuntimeError())
             isolation = isolated(process, item, executable, deadline)
-            fresh()
+            process = fresh()
             network = endpoints(process)
+            event['refresh_endpoints'] = dict(network)
+            owned_root_endpoints(network, [prior])
             fresh()
-            proofs = singleton_proofs(process, item, executable, network, deadline)
+            proofs = singleton_proofs(process, item, executable, network, deadline, retain_unix)
             fresh()
             owned_root_endpoints(network, proofs)
             bounded()
@@ -814,11 +865,24 @@ class OwnedProcesses {
       assert.ok(prior&&observation.singletons.some(row=>row===prior),'Refresh requires this invocation\'s prior proof');
       assert.deepEqual(event.prior_singleton,prior);
       for(const key of ['pid','created','ppid','executable','profile_link','session'])assert.equal(event[key],prior[key]);
-      for(const socket of event.historical_endpoints.sockets) {
-        assert.ok(within(path.dirname(this.home),socket)||socket===prior.socket||socket===prior.canonical_socket,
-          'Refresh cannot discard an unproved external socket');
+      const notice=event.exit_notification;
+      assert.deepEqual(Object.keys(notice).sort(),['result','timeout_ms']);
+      assert.ok(['not-started','exit-notified','timeout'].includes(notice.result));
+      assert.ok(Number.isInteger(notice.timeout_ms)&&notice.timeout_ms<=100&&
+        (notice.result==='not-started'?notice.timeout_ms===0:notice.timeout_ms>0));
+      const absent=event.status==='fresh-root-absent';
+      assert.equal(rows.some(row=>row.pid===event.pid),!absent);
+      if(notice.result!=='timeout')assert.ok(absent&&event.refresh_endpoints===null);
+      if(!absent)assert.ok(event.refresh_endpoints);
+      for(const history of [event.historical_endpoints,...(event.refresh_endpoints===null?[]:[event.refresh_endpoints])]){
+        for(const socket of history.sockets) {
+          assert.ok(path.isAbsolute(socket)&&(within(path.dirname(this.home),socket)||socket===prior.socket||socket===prior.canonical_socket),
+            'Refresh cannot discard an unproved external socket');
+        }
+        assert.ok(history.listeners.every(row=>['127.0.0.1','::1'].includes(row.host)&&Number.isInteger(row.port)&&row.port>0&&row.port<=65535));
+        assert.deepEqual(history.ports,[...new Set(history.listeners.map(row=>row.port))].sort((a,b)=>a-b));
+        this.retainEndpoints(history);
       }
-      this.retainEndpoints(event.historical_endpoints);
       this.singletonRefreshes.push(event);
     }
     for (const row of rows) {
