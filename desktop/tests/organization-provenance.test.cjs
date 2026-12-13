@@ -212,3 +212,23 @@ test('v3 enforces v2 runtime parity and additionally binds the independent JSON 
   await fs.writeFile(path.join(f.candidate,'desktop/runtime-store.py'),'changed');
   await assert.rejects(verifySourceBindings(gate,f.harness),/Candidate source must be committed and clean/);
 });
+
+test('v5 seals its scenario helper while retaining exact candidate/runtime parity',async t=>{
+  const f=await fixture(t),helper='desktop/e2e/organization-source-boundary.cjs';
+  const gate={...f.gate,version:5,scenario:'live-complete-selection-frozen-browse-v1',
+    control_authority:['ordinary-ui-pinned-selection-frozen-browse'],second_fixture:{directory:'/owned/fixture-b',
+      namespace:'db649560-152a-5fa9-9975-1046efab2e73',fixture_receipt_sha256:'a'.repeat(64),
+      oracle_sha256:'b'.repeat(64),h5_sha256:'c'.repeat(64)}};
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  await fs.writeFile(path.join(f.harness,helper),'inert scenario helper');git(f.harness,'add',helper);
+  git(f.harness,'commit','--quiet','-m','Scenario helper');
+  gate.harness_commit=git(f.harness,'rev-parse','HEAD');gate.harness_files[helper]=hash('inert scenario helper');
+  await verifySourceBindings(gate,f.harness);
+  gate.harness_files[helper]=hash('changed');await assert.rejects(verifySourceBindings(gate,f.harness),/Harness hash differs/);
+  gate.harness_files[helper]=hash('inert scenario helper');
+  gate.harness_files['tools/organization_mask_readback.py']=hash('unrelated checker');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  delete gate.harness_files['tools/organization_mask_readback.py'];
+  await fs.writeFile(path.join(f.candidate,'desktop/runtime-store.py'),'changed');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Candidate source must be committed and clean/);
+});

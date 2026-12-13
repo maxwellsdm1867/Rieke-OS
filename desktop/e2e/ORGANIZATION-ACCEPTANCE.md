@@ -596,3 +596,87 @@ scenario contains no SQLite or MAT export, supplies no baseline receipt, and
 does not change the scientific coverage adapter. Focused source controls are
 `node --test desktop/tests/organization-mask.test.cjs desktop/tests/organization-provenance.test.cjs`
 and `python -m unittest python.tests.test_organization_mask_readback`.
+
+## Task05 live selection and frozen browsing: gate version 5
+
+`--scenario live-complete-selection-frozen-browse-v1` selects the inert
+`organization-source-boundary.cjs` helper through this same runner and reviewed
+owned staged-generation launcher. It never creates another launcher. The receipt
+is `disco-organization-source-boundary` version 1, with its own 16 named steps;
+it cannot satisfy the organization baseline or mask coverage adapters. Version 4
+is reserved and remains unsupported here. Baseline v1/v2 and mask v3 behavior
+remain unchanged. The ten-minute work and eleven-minute controller caps remain.
+
+This scenario requires the complete version 2 source/runtime gate, with version
+5, exact `scenario: "live-complete-selection-frozen-browse-v1"`, and
+`control_authority: ["ordinary-ui-pinned-selection-frozen-browse"]`. Add only
+`desktop/e2e/organization-source-boundary.cjs` to the reviewed harness-file set.
+Also provide the closed `second_fixture` object:
+
+```json
+{
+  "directory": "/canonical/owned/sealed-second-fixture",
+  "namespace": "db649560-152a-5fa9-9975-1046efab2e73",
+  "fixture_receipt_sha256": "reviewed SHA256",
+  "oracle_sha256": "reviewed SHA256",
+  "h5_sha256": "reviewed SHA256"
+}
+```
+
+The first fixture is the retained namespace
+`7d0b2031-230f-4d74-9ee2-2064df325fdc`. The second namespace is UUIDv5 of the first
+namespace with name `task05-native-second-recording-v1`. Generate it only under a
+separate parent-approved fixture stage using the unchanged donor-free generator
+and strict pinned-parser preflight. This harness only reads existing sealed
+inputs. It requires both receipts to bind the reviewed generator, disjoint
+scientific identities, different H5 hashes, the same recorded Protocol ID and
+the original 63-epoch/2-cell/256-sample/10-kHz/pA oracle. Equal labels, timestamps
+and sample values are intentional; UUIDs and source hashes identify each input.
+
+Ordinary UI imports A, runs an empty-All search and saves that selection through
+Export → Create pinned protocol. It verifies the saved selection's full immutable
+recipe against A before creating the pin. The new Main recipe keeps the All
+predicate; the separate protocol definition retains its acquisition-protocol
+equality query. Scientific pin creation is distinct from its sidebar shortcut.
+Two cross-page selections expose Select all (one selection does not show that
+control). Complete selection requires both real 60/3 page receipts under stable
+query/selection/binding authority. Visible hierarchy UUIDs and selected states
+are collected across cell A's 60/1 pages and cell B's 2 rows. Because hierarchy
+styling also marks the focused row, the documented ArrowDown inspector shortcut
+moves focus without changing targets. The cell list's public current-row marker,
+bound to its renderer page, proves the new focus; the former focus must still be
+selected in the hierarchy. This proves the final
+63-UUID selection, not absence of transient partial publication.
+
+UI import B must leave Main at A63 and produce pending B63. Opening Workbench
+prepares a candidate through its renderer queue fence. The underlying combined
+recipe has A+B126; the visible incoming scope must contain exactly B63. Tree and
+epoch-list reads bind the exact candidate root and scope revision, never live
+Main or a different candidate. This scenario does not select an incoming subset,
+so no selection token or presentation key is admitted as read authority. Live
+membership Select all/Remove controls must not appear in the frozen browser.
+Main/Workbench returns and cold reopen repeat the identity checks.
+
+Each trace witness binds epoch, stream and source hash as well as all 256 exact
+analytic values and the visible sample-17 cursor. Frozen prepared traces use
+their published display context. The helper independently decodes the existing
+DTF1 single-window binary64 framing with strict header, padding, length, identity
+and finite-sample checks; it never falls back to a controller read or JSON after
+a malformed binary response. Request observation requires same-page initiation,
+owned origin and session, distinguishes controller reads, and bounds metadata
+and response bytes. Compact UUID/request/hash witnesses are retained; raw API
+contexts containing local author display names are not written to evidence.
+
+No merge, finish-review, curation, fault injection or signal authority is added.
+No stale/partial-response native fault is induced; negative controls remain
+source evidence. New fixture/package/gate approvals, final integrated source and
+production frontend provenance, runtime audits and native cleanup are required
+before execution. Source implementation does not require that future package to
+already exist. Run the affected native workflow before matched performance or
+final qualification; two distinct owned native repetitions remain required.
+
+Focused source checks are
+`node --test desktop/tests/organization-source-boundary.test.cjs desktop/tests/organization-provenance.test.cjs`.
+They do not launch an app, generate a scientific fixture, or establish native
+qualification. Retain failed native receipts and apply the existing orderly
+shutdown/ownership/evidence/cleanup contract without weakening any assertion.

@@ -1,0 +1,511 @@
+'use strict';
+// Inert Task05 scenario support. Only the existing acceptance runner may launch.
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+const {createHash}=require('node:crypto');
+const {showProjectSidebar}=require('./renderer-target.cjs');
+
+const SCENARIO='live-complete-selection-frozen-browse-v1';
+const AUTHORITY=['ordinary-ui-pinned-selection-frozen-browse'];
+const SOURCE='desktop/e2e/organization-source-boundary.cjs';
+const SECOND_NAMESPACE='db649560-152a-5fa9-9975-1046efab2e73';
+const FIRST_NAMESPACE='7d0b2031-230f-4d74-9ee2-2064df325fdc';
+const PROTOCOL='org.disco.synthetic.OrganizationAcceptance';
+const STEPS=['preflight','clone','launch','project','import','pin-main','live-selection',
+  'second-import','unchanged-main','frozen-browse','main-return','frozen-return','first-quit',
+  'boundary-reopen','final-quit','immutability'];
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+const sorted=values=>[...values].sort();
+const ids=oracle=>oracle.epochs.map(row=>row.uuid);
+const uuid=value=>assert.match(value||'',/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+const text=value=>assert.ok(typeof value==='string'&&value.length>0,'Missing authority string');
+
+function decodeTrace(bytes) {
+  assert.ok(Buffer.isBuffer(bytes)&&bytes.length>=8&&bytes.length<=8+65536+7+256*8,'Bounded fixture trace required');
+  assert.equal(bytes.subarray(0,4).toString('ascii'),'DTF1');
+  const length=bytes.readUInt32LE(4),start=Math.ceil((8+length)/8)*8;
+  assert.ok(length>0&&length<=65536&&start+256*8===bytes.length,'Exact trace framing differs');
+  assert.ok(bytes.subarray(8+length,start).every(value=>value===0),'Trace padding differs');
+  const header=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(8,8+length)));
+  assert.equal(header.start,0);assert.equal(header.count,256);assert.equal(header.total_samples,256);
+  assert.equal(header.values,undefined);assert.equal(header.windows.length,1);
+  const window=header.windows[0];assert.equal(window.start,0);assert.equal(window.count,256);
+  assert.equal(window.byte_offset,0);assert.equal(window.byte_length,2048);assert.equal(window.values,undefined);
+  for(const key of ['epoch_uuid','stream_uuid','source_sha256','sample_rate','units','total_samples','decimated','read_context'])
+    assert.deepEqual(window[key],header[key],'Binary window identity differs');
+  const values=Array.from({length:256},(_,index)=>bytes.readDoubleLE(start+index*8));
+  assert.ok(values.every(Number.isFinite),'Nonfinite trace value');return {...header,values};
+}
+
+function exactMembership(actual,expected,label) {
+  assert.ok(Array.isArray(actual),label+' must be an array');
+  assert.equal(new Set(actual).size,actual.length,label+' contains duplicates');
+  assert.deepEqual(sorted(actual),sorted(expected),label+' membership differs');
+}
+function gateFields(gate) {
+  assert.equal(gate.version,5);assert.equal(gate.scenario,SCENARIO);
+  assert.deepEqual(gate.control_authority,AUTHORITY);
+  const second=gate.second_fixture;
+  assert.deepEqual(Object.keys(second||{}).sort(),['directory','fixture_receipt_sha256','h5_sha256','namespace','oracle_sha256'].sort());
+  assert.ok(path.isAbsolute(second.directory)&&path.resolve(second.directory)===second.directory);
+  assert.equal(second.namespace,SECOND_NAMESPACE);
+  for(const key of ['fixture_receipt_sha256','h5_sha256','oracle_sha256'])assert.match(second[key]||'',/^[0-9a-f]{64}$/);
+}
+function validateFixturePair(first,second) {
+  assert.equal(first.namespace,FIRST_NAMESPACE);assert.equal(second.namespace,SECOND_NAMESPACE);
+  for(const oracle of [first,second]) {
+    assert.equal(oracle.format,'disco-organization-oracle');assert.equal(oracle.version,1);
+    assert.equal(oracle.protocol,PROTOCOL);assert.equal(oracle.epochs.length,63);assert.equal(oracle.cells.length,2);
+    assert.equal(oracle.sample_count,256);assert.equal(oracle.sample_rate,10000);assert.equal(oracle.units,'pA');
+    assert.equal(oracle.formula,'global_epoch_ordinal + sample_index / 256');
+    for(const [ordinal,row] of oracle.epochs.entries()) {
+      assert.equal(row.ordinal,ordinal);
+      for(const key of ['uuid','stream_uuid','cell_uuid','group_uuid','block_uuid'])uuid(row[key]);
+    }
+    exactMembership(ids(oracle),oracle.cells.flatMap(row=>row.epoch_ids),'Oracle cell coverage');
+  }
+  const identities=oracle=>[oracle.experiment_uuid,oracle.animal_uuid,oracle.preparation_uuid,
+    ...oracle.cells.flatMap(row=>[row.uuid,row.group_uuid,row.block_uuid]),
+    ...oracle.epochs.flatMap(row=>[row.uuid,row.stream_uuid])];
+  const left=identities(first),right=identities(second);
+  for(const collection of [left,right]) {
+    collection.forEach(uuid);assert.equal(new Set(collection).size,collection.length,'Fixture identity collision');
+  }
+  assert.ok(!right.some(id=>left.includes(id)),'Fixtures must have disjoint scientific identities');
+}
+function completeSelection(pages,oracle,binding,revision) {
+  assert.equal(pages.length,2,'Both complete-selection pages required');
+  const rows=[...pages].sort((a,b)=>a.value.offset-b.value.offset),membership=[];
+  let selection;
+  for(const [index,row] of rows.entries()) {
+    assert.equal(row.status,200);assert.equal(row.method,'GET');
+    const query=new URL(row.url).searchParams,value=row.value;
+    assert.equal(query.get('selection_receipt'),'true');assert.equal(query.get('limit'),'60');
+    assert.equal(query.get('offset'),String(index*60));assert.equal(query.has('cell_uuid'),false);
+    assert.equal(value.total,63);assert.equal(value.offset,index*60);
+    assert.equal(value.epochs.length,index?3:60);assert.equal(value.expected_binding_version,binding);
+    assert.equal(value.query_revision,revision);text(value.selection_revision);
+    if(selection!==undefined)assert.equal(value.selection_revision,selection);
+    selection=value.selection_revision;membership.push(...value.epochs.map(epoch=>epoch.epoch_uuid));
+  }
+  exactMembership(membership,ids(oracle),'Complete selection');
+  return {epoch_ids:membership,selection_revision:selection,query_revision:revision,binding_version:binding,
+    request_ids:rows.map(row=>row.request_id)};
+}
+function selectedWitness(pages,oracle,defocused) {
+  assert.equal(pages.length,3,'Two cell-A pages and the cell-B page required');
+  const expected=[oracle.cells[0].epoch_ids.slice(0,60),oracle.cells[0].epoch_ids.slice(60),oracle.cells[1].epoch_ids];
+  const observed=[];
+  pages.forEach((rows,index)=>{
+    exactMembership(rows.map(row=>row.uuid),expected[index],'Visible selection page');
+    assert.ok(rows.every(row=>row.selected&&row.aria_selected&&!row.disabled),'Every visible oracle row must be selected and ready');
+    observed.push(...rows.map(row=>row.uuid));
+  });
+  exactMembership(observed,ids(oracle),'Visible selected UUID union');
+  // Hierarchy styling also marks the focused row. It must remain selected
+  // after ordinary navigation moves focus elsewhere without changing targets.
+  assert.equal(defocused?.uuid,oracle.epochs[60].uuid);
+  assert.equal(defocused.focused_epoch_uuid,oracle.epochs[61].uuid);
+  assert.ok(defocused.selected&&defocused.aria_selected&&!defocused.disabled,'Former focus is not bulk-selected');
+  return observed;
+}
+function traceWitness(record,detail,oracle,source,context=null) {
+  const ordinal=60,epoch=oracle.epochs[ordinal],value=record.value,url=new URL(record.url);
+  assert.equal(record.status,200);assert.equal(record.method,'GET');
+  assert.equal(detail.epoch_uuid,epoch.uuid);assert.equal(detail.source_reference.sha256,source);
+  assert.ok(detail.streams.some(row=>row.uuid===epoch.stream_uuid&&row.kind==='responses'),'Observed epoch must own the expected response');
+  assert.equal(value.epoch_uuid,epoch.uuid);assert.equal(value.stream_uuid,epoch.stream_uuid);
+  assert.equal(value.source_sha256,source,'Trace bytes belong to a different recording');
+  assert.equal(url.searchParams.get('stream_uuid'),epoch.stream_uuid);
+  assert.equal(value.sample_rate,10000);assert.equal(value.units,'pA');assert.equal(value.decimated,false);
+  assert.equal(value.start,0);assert.equal(value.count,256);
+  assert.deepEqual(value.values,Array.from({length:256},(_,index)=>ordinal+index/256));
+  if(context?.kind==='prepared_display') {
+    assert.equal(url.pathname,`/api/trace-views/${context.token}/epochs/${epoch.uuid}/trace`);
+    assert.deepEqual(value.read_context,context);
+  } else if(context) {
+    assert.equal(url.pathname,'/api'+context.root+`/epochs/${epoch.uuid}/trace`);
+    assert.equal(url.searchParams.get('candidate_scope_revision'),context.candidate_scope_revision);
+  } else assert.equal(url.pathname,`/api/epochs/${epoch.uuid}/trace`);
+  return {epoch_uuid:epoch.uuid,stream_uuid:epoch.stream_uuid,source_sha256:source,
+    request_id:record.request_id,session_id:record.session_id,response_sha256:record.sha256,samples:256,analytic_exact:true};
+}
+function traceAuthority(offered,context,project,protocol) {
+  if(offered?.kind==='prepared_display') {
+    assert.deepEqual(Object.keys(offered).sort(),['kind','token','project_uuid','publication_revision','view_kind',
+      'protocol_uuid','candidate_revision_uuid','membership_sha256'].sort());
+    assert.equal(offered.project_uuid,project);assert.equal(offered.protocol_uuid,protocol);
+    assert.equal(offered.candidate_revision_uuid,context.candidate_revision_uuid);
+    assert.equal(offered.view_kind,'workbench_pending');uuid(offered.token);uuid(offered.publication_revision);
+    assert.match(offered.membership_sha256||'',/^[0-9a-f]{64}$/);return offered;
+  }
+  assert.equal(offered.root,context.root);assert.equal(offered.candidate_scope_revision,context.candidate_scope_revision);
+  return offered;
+}
+function frozenRead(record,context,protocol) {
+  const url=new URL(record.url),root='/api'+context.root;
+  if(record.path.startsWith(`/api/protocols/${protocol}/workbench/candidates/`)&&/\/(epochs|cells|tree)(\/|$)/.test(record.path))
+    assert.ok(record.path.startsWith(root+'/'),'Frozen navigation changed candidate identity');
+  if(record.path.startsWith(root+'/')&&(/\/(epochs|cells|tree)(\/|$)/.test(record.path.slice(root.length)))) {
+    const authority=record.method==='GET'?url.searchParams.get('candidate_scope_revision'):record.posted?.candidate_scope_revision;
+    assert.equal(authority,context.candidate_scope_revision,'Frozen read authority differs');
+    assert.equal(record.value.candidate_scope_revision,context.candidate_scope_revision);
+    assert.equal(record.value.query_revision,context.candidate_scope_revision);
+    assert.ok(!url.searchParams.has('selection_token')&&!record.posted?.selection_token,'This unselected browse scenario has no selection-token authority');
+    assert.ok(!url.searchParams.has('cohort_key')&&!url.searchParams.has('selection_view_key'),'Presentation keys cannot authorize reads');
+    assert.ok(!record.posted?.cohort_key&&!record.posted?.selection_view_key);
+    return true;
+  }
+  // These exact reads belong to the active Inspector, not unrelated catalog or
+  // background overview reads. Do not prohibit every request on the WebContents.
+  assert.ok(!record.path.startsWith(`/api/protocols/${protocol}/epochs`)&&
+    !(record.path==='/api/tree-pages'&&record.posted?.protocol_uuid===protocol),'Frozen Inspector fell back to Main');
+  return false;
+}
+async function readBound(filename,limit=2*1024*1024) {
+  assert.equal(await fs.realpath(filename),filename,'Fixture path must be canonical');
+  const stat=await fs.lstat(filename);assert.ok(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=limit,'Bounded regular fixture file required');
+  const bytes=await fs.readFile(filename);assert.ok(bytes.length<=limit);return bytes;
+}
+
+class SourceBoundary {
+  constructor(acceptance,{verifyManagedLibrary}) {
+    this.a=acceptance;this.verifyManagedLibrary=verifyManagedLibrary;
+    this.records=[];this.pending=[];this.pages=new WeakSet();this.sequence=0;this.bytes=0;this.phase='setup';
+  }
+  async fixture() {
+    const a=this.a;gateFields(a.gate);
+    const spec=a.gate.second_fixture,directory=await fs.realpath(spec.directory);
+    assert.equal(directory,spec.directory);assert.notEqual(directory,await fs.realpath(a.args['fixture-directory']));
+    const receiptBytes=await readBound(path.join(directory,'fixture-receipt.json'));
+    assert.equal(digest(receiptBytes),spec.fixture_receipt_sha256);
+    const receipt=JSON.parse(receiptBytes),oracleBytes=await readBound(path.join(directory,'oracle.json'));
+    assert.equal(receipt.status,'passed');assert.equal(receipt.parser_preflight.status,'passed');
+    assert.equal(receipt.parser_preflight.parser_sha256,a.fixtureReceipt.parser_preflight.parser_sha256);
+    assert.equal(receipt.generator_sha256,a.gate.harness_files['tools/organization_e2e_fixture.py']);
+    assert.equal(receipt.namespace,spec.namespace);assert.equal(receipt.oracle_sha256,spec.oracle_sha256);
+    assert.equal(receipt.h5_sha256,spec.h5_sha256);assert.notEqual(receipt.h5_sha256,a.fixtureReceipt.h5_sha256);
+    assert.equal(digest(oracleBytes),spec.oracle_sha256);
+    const input=path.join(directory,'synthetic.h5');assert.equal(digest(await readBound(input,16*1024*1024)),spec.h5_sha256);
+    const oracle=JSON.parse(oracleBytes);validateFixturePair(a.oracle,oracle);
+    this.second={directory,receipt,oracle,input,managed:this.second?.managed};
+    return {first_sha256:a.fixtureReceipt.h5_sha256,second_sha256:receipt.h5_sha256,
+      second_oracle_sha256:receipt.oracle_sha256,disjoint_scientific_identities:true};
+  }
+  observePage(page) {
+    if(this.pages.has(page))return;this.pages.add(page);
+    const requests=new WeakMap(),a=this.a;
+    page.on('request',request=>{
+      try {
+        if(page!==a.page||!['fetch','xhr'].includes(request.resourceType()))return;
+        const url=new URL(request.url());
+        if(url.origin!==new URL(page.url()).origin||!/^\/api\/(explore|protocols|tree-pages|epochs|trace-views)(\/|$)/.test(url.pathname))return;
+        assert.ok(!/\/(curation|membership\/remove|masks\/import|draft|accept|merge-all|finish|selected-review|exports)(\/|$)/.test(url.pathname)||request.method()==='GET',
+          'Task05 grants no scientific mutation beyond import, saved selection and pin creation');
+        assert.ok(this.sequence<2048,'Boundary request observation limit');
+        let posted;
+        if(request.method()!=='GET') {
+          const bytes=request.postDataBuffer();assert.ok(bytes&&bytes.length<=65536,'Bounded JSON request required');posted=JSON.parse(bytes);
+        }
+        requests.set(request,{request_id:++this.sequence,url:url.href,path:url.pathname,method:request.method(),posted,
+          session_id:a.session,page,phase:this.phase,controller_read:a.controllerReads.has(url.pathname+url.search)});
+      }catch(error){a.receipt.failures.push({kind:'boundary-request-observation',message:error.message});}
+    });
+    page.on('response',response=>{
+      const row=requests.get(response.request());if(!row)return;
+      const pending=response.body().then(bytes=>{
+        this.bytes+=bytes.length;assert.ok(bytes.length<=2*1024*1024&&this.bytes<=32*1024*1024,'Boundary response observation limit');
+        const headers=response.headers(),type=(headers['content-type']||'').split(';')[0];
+        const value=type==='application/vnd.disco.trace-f64le.v1'?(assert.ok(row.path.endsWith('/trace')),decodeTrace(bytes)):JSON.parse(bytes);
+        this.records.push({...row,status:response.status(),sha256:digest(bytes),content_type:type,
+          context_fresh:headers['x-disco-workbench-context']==='fresh-v1',value});
+      }).catch(error=>a.receipt.failures.push({kind:'boundary-response-observation',message:error.message}));
+      this.pending.push(pending);
+    });
+  }
+  current(after=0) {
+    const a=this.a;assert.deepEqual(a.receipt.failures,[]);
+    return this.records.filter(row=>row.request_id>after&&row.session_id===a.session&&row.page===a.page&&!row.controller_read);
+  }
+  async response(after,predicate) {
+    return this.a.poll(()=>this.current(after).find(predicate));
+  }
+  async save(name,value) {
+    await fs.writeFile(path.join(this.a.args.output,name+'.json'),JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
+  }
+  async pin() {
+    const a=this.a;this.phase='pin';this.starter=a.protocol;
+    await showProjectSidebar(a.page);
+    await a.page.getByRole('button',{name:'Project overview',exact:true}).click();
+    await a.page.locator('button.header-predicate-button:visible').click();
+    const dialog=a.page.locator('dialog.predicate-dialog[open]:visible');await dialog.waitFor();assert.equal(await dialog.count(),1);
+    await dialog.getByRole('combobox',{name:'Root group logic',exact:true}).selectOption('all');
+    const remove=dialog.getByRole('button',{name:'Remove condition',exact:true});
+    for(let count=await remove.count();count>0;count--)await remove.first().click();
+    assert.equal(await dialog.locator('.pb-nested-group').count(),0,'Fresh all search must not retain nested criteria');
+    const after=this.sequence;
+    await dialog.getByRole('button',{name:'View matching epochs',exact:true}).click();
+    const preview=await this.response(after,row=>row.path==='/api/explore/run'&&row.method==='POST');
+    assert.equal(preview.status,200);assert.deepEqual(preview.posted.predicate,{all:[]});
+    assert.equal(preview.value.matched_count,63); // The run summary deliberately omits membership.
+    await dialog.waitFor({state:'hidden'});
+    await a.page.locator('.metadata-explorer:visible').getByRole('button',{name:'Export',exact:true}).click();
+    const exportDialog=a.page.locator('dialog.export-selection-dialog[open]:visible');await exportDialog.waitFor();
+    await exportDialog.getByRole('button',{name:/^Create pinned protocol/}).click();
+    const form=exportDialog.locator('form.new-pinned-protocol');
+    const options=await this.response(after,row=>/\/explore\/revisions\/[^/]+\/protocol-options$/.test(row.path)&&row.status===200);
+    assert.deepEqual(options.value.protocols.map(row=>row.protocol_id),[PROTOCOL]);assert.equal(options.value.epoch_count,63);
+    const savedRevision=options.path.split('/')[4];uuid(savedRevision);
+    const record=await a.api('/api/explore/revisions/'+savedRevision);
+    assert.equal(record.recipe.content_sha256,options.value.expected_recipe_sha256);assert.deepEqual(record.recipe.predicate,{all:[]});
+    exactMembership(record.recipe.epochs.map(row=>row.uuid),ids(a.oracle),'Saved selection before pin');
+    assert.deepEqual(record.recipe.source_revisions,[a.fixtureReceipt.h5_sha256]);
+    this.name='Task05 native main';await form.getByRole('textbox',{name:'Protocol name',exact:true}).fill(this.name);
+    const createdAfter=this.sequence;await form.getByRole('button',{name:'Create pinned protocol',exact:true}).click();
+    const created=await this.response(createdAfter,row=>/\/explore\/revisions\/[^/]+\/create-protocol$/.test(row.path)&&row.method==='POST');
+    assert.equal(created.status,201);assert.equal(created.value.created,true);uuid(created.value.protocol_uuid);
+    assert.notEqual(created.value.protocol_uuid,this.starter);assert.equal(created.posted.name,this.name);
+    assert.deepEqual(created.posted.protocol_ids,[PROTOCOL]);assert.equal(created.posted.expected_recipe_sha256,options.value.expected_recipe_sha256);
+    this.pinId=created.value.protocol_uuid;this.mainRevision=created.value.revision_uuid;a.protocol=this.pinId;
+    assert.equal(this.mainRevision,savedRevision);
+    const snapshot=await this.mainSnapshot();this.binding=snapshot.binding;
+    await exportDialog.waitFor({state:'hidden'});
+    return {protocol_uuid:this.pinId,starter_protocol_uuid:this.starter,revision_uuid:this.mainRevision,
+      recipe_sha256:record.recipe.content_sha256,search_request_id:preview.request_id,creation_request_id:created.request_id,...snapshot};
+  }
+  async mainSnapshot() {
+    const a=this.a,summary=await a.api(`/api/protocols/${this.pinId}`),definition=summary.definition;
+    assert.equal(definition.protocol_uuid,this.pinId);assert.equal(definition.project_uuid,a.project);
+    assert.equal(definition.initial_revision_uuid,this.mainRevision);
+    assert.deepEqual(definition.query,{version:1,all:[{field:'EpochBlock.protocol_name',operator:'eq',value:PROTOCOL}]});
+    assert.equal(summary.binding.revision_uuid,this.mainRevision);assert.equal(summary.counts.epochs,63);
+    if(this.binding!==undefined)assert.equal(summary.binding.version,this.binding);
+    const page=await a.api(`/api/protocols/${this.pinId}/epochs?offset=0&limit=80`);
+    assert.equal(page.total,63);exactMembership(page.epochs.map(row=>row.epoch_uuid),ids(a.oracle),'Main readback');
+    assert.equal(page.expected_binding_version,summary.binding.version);text(page.query_revision);
+    return {binding:summary.binding.version,query_revision:page.query_revision,epoch_ids:ids(a.oracle)};
+  }
+  async openMain() {
+    const a=this.a;this.phase='main';
+    await showProjectSidebar(a.page);
+    const pin=a.page.locator(`[data-protocol-shortcut="${this.pinId}"]:visible button.protocol-nav`);
+    await pin.click();await a.poll(async()=>await pin.getAttribute('aria-current')==='page');
+    await a.page.getByRole('tab',{name:'Inspect',exact:true}).click();
+    await a.page.getByRole('button',{name:'Split tree',exact:true}).click();
+    await a.waitForHierarchyReady();
+  }
+  async treePage(oracle,cellIndex,offset,selected=false) {
+    const a=this.a,cell=oracle.cells[cellIndex],expected=cell.epoch_ids.slice(offset,offset+60);
+    assert.ok(expected.length);
+    let tree=await a.waitForHierarchyReady(),leaf=tree.locator(`[data-epoch-uuid="${expected[0]}"]`);
+    if(!await leaf.count()&&offset===0) {
+      const tail=tree.locator(`[data-epoch-uuid="${cell.epoch_ids[60]}"]`);
+      if(await tail.count())await tail.locator('xpath=../..').getByRole('button',{name:'Previous Epochs page',exact:true}).click();
+      else await a.expandTo(expected[0]);
+    } else if(!await leaf.count()) {
+      await a.expandTo(cell.epoch_ids[0]);tree=await a.waitForHierarchyReady();
+      await tree.locator(`[data-epoch-uuid="${cell.epoch_ids[0]}"]`).locator('xpath=../..').getByRole('button',{name:'Next Epochs page',exact:true}).click();
+    }
+    await a.poll(async()=>{
+      tree=await a.waitForHierarchyReady();leaf=tree.locator(`[data-epoch-uuid="${expected[0]}"]`);
+      return await leaf.count()===1&&await leaf.isVisible()&&await leaf.isEnabled();
+    });
+    const rows=await leaf.locator('xpath=../..').locator('[data-epoch-uuid]').evaluateAll(nodes=>nodes.map(node=>({
+      uuid:node.dataset.epochUuid,selected:node.classList.contains('selected'),
+      aria_selected:node.closest('[role="treeitem"]')?.getAttribute('aria-selected')==='true',disabled:node.disabled})));
+    exactMembership(rows.map(row=>row.uuid),expected,'Visible tree page');
+    if(selected)assert.ok(rows.every(row=>row.selected&&row.aria_selected&&!row.disabled));
+    return rows;
+  }
+  async live(label) {
+    const a=this.a;await this.openMain();
+    const before=await this.mainSnapshot();
+    await this.treePage(a.oracle,0,0);
+    await a.page.locator(`.hierarchy-tree:visible [data-epoch-uuid="${a.oracle.epochs[59].uuid}"]`).click();
+    await this.treePage(a.oracle,0,60);
+    await a.page.locator(`.hierarchy-tree:visible [data-epoch-uuid="${a.oracle.epochs[60].uuid}"]`).click({modifiers:['Shift']});
+    const bar=a.page.getByRole('status',{name:'Current selection',exact:true});await bar.waitFor();
+    const after=this.sequence;await bar.getByRole('button',{name:'Select all',exact:true}).click();
+    await bar.getByLabel('63 epochs selected',{exact:true}).waitFor();await bar.getByLabel('2 selected cells',{exact:true}).waitFor();
+    const pages=await a.poll(()=>{
+      const matches=this.current(after).filter(row=>row.path===`/api/protocols/${this.pinId}/epochs`&&new URL(row.url).searchParams.get('selection_receipt')==='true');
+      return matches.length>=2?matches:false;
+    });
+    const complete=completeSelection(pages,a.oracle,before.binding,before.query_revision),witness=[];
+    for(const [cell,offset] of [[0,0],[0,60],[1,0]])witness.push(await this.treePage(a.oracle,cell,offset,true));
+    const focusProof=await this.moveSelectionFocus();
+    const next=a.oracle.epochs[61];
+    await a.page.getByRole('button',{name:'Split tree',exact:true}).click();
+    const priorFocus=(await this.treePage(a.oracle,0,60,true))[0];
+    const defocused={...priorFocus,focused_epoch_uuid:next.uuid};
+    await bar.getByLabel('63 epochs selected',{exact:true}).waitFor();
+    const selected=selectedWitness(witness,a.oracle,defocused);
+    await this.save(label+'-selected-dom',{pages:witness,defocused,focus_proof:focusProof,selected_epoch_uuids:selected,...complete});
+    await bar.getByRole('button',{name:'Deselect all',exact:true}).click();await bar.waitFor({state:'hidden'});
+    const trace=await this.trace(a.oracle,a.fixtureReceipt.h5_sha256);
+    await a.screenshot(label);return {complete_selection:complete,visible_selected_epoch_ids:selected,trace};
+  }
+  async listDates(browser) {
+    const dates=browser.locator('details.cell-tree-date');
+    await this.a.poll(async()=>await dates.count()===1);
+    if(await dates.getAttribute('open')===null)await dates.locator(':scope > summary').click();
+  }
+  async moveSelectionFocus() {
+    const a=this.a,cell=a.oracle.cells[1],before=this.sequence;
+    // SelectionOverview intentionally hides the trace/navigation buttons.
+    // Open the OTHER cell while focus is still in cell A; its disclosure is
+    // browse-only. Then the documented inspector key moves focus without
+    // clearing targets. A current-row DOM marker proves the focus moved.
+    const inspector=a.page.locator('.epoch-inspector-mode:visible');assert.equal(await inspector.count(),1);
+    await inspector.getByRole('button',{name:'Epochs',exact:true}).click();await this.listDates(inspector);
+    const branch=inspector.locator('details.cell-tree-cell').filter({has:a.page.getByText(cell.label,{exact:true})});
+    assert.equal(await branch.count(),1);
+    if(await branch.getAttribute('open')===null)await branch.locator(':scope > summary').click();
+    const receipt=await this.response(before,row=>row.path===`/api/protocols/${this.pinId}/epochs`&&row.method==='GET'&&
+      new URL(row.url).searchParams.get('cell_uuid')===cell.uuid&&row.value.offset===0);
+    assert.equal(receipt.status,200);assert.equal(receipt.value.total,2);
+    assert.equal(receipt.value.expected_binding_version,this.binding);
+    assert.deepEqual(receipt.value.epochs.map(row=>row.epoch_uuid),cell.epoch_ids);
+    assert.ok(receipt.value.epochs.every(row=>row.cell_uuid===cell.uuid));
+    await inspector.press('ArrowDown');
+    const current=branch.locator('.cell-tree-epoch > button[aria-current="true"]');
+    await a.poll(async()=>await current.count()===1&&await current.locator('strong').textContent()==='1');
+    assert.match(await current.getAttribute('aria-label'),/ epoch 1$/);
+    return {focused_epoch_uuid:cell.epoch_ids[0],cell_uuid:cell.uuid,visible_cell_row:1,
+      renderer_page_request_id:receipt.request_id,keyboard_action:'ArrowDown'};
+  }
+  async importSecond() {
+    const a=this.a;this.phase='second-import';await this.fixture();
+    await showProjectSidebar(a.page);
+    const oldJobs=(await a.api('/api/jobs')).jobs;assert.equal(oldJobs.length,1);
+    await a.page.getByRole('button',{name:'Data stores',exact:true}).click();
+    await a.page.getByRole('button',{name:'Import H5s',exact:true}).click();
+    const chooser=a.page.waitForEvent('filechooser');await a.page.getByRole('button',{name:'Browse H5 files',exact:true}).click();
+    a.assertActive();await (await chooser).setFiles(this.second.input);
+    const job=await a.poll(async()=>{
+      const jobs=(await a.api('/api/jobs')).jobs;assert.ok(jobs.length<=2);
+      const added=jobs.filter(row=>!oldJobs.some(old=>old.job_uuid===row.job_uuid));assert.ok(added.length<=1);
+      const row=added[0];if(!row)return false;
+      assert.ok(!['failed','interrupted','duplicate','complete_with_warnings'].includes(row.status),'Second import failed');
+      return row.status==='complete'?row:false;
+    },{timeout:120000});
+    assert.equal(job.source_sha256,this.second.receipt.h5_sha256);assert.deepEqual(job.warnings||[],[]);assert.equal(job.requires_reconciliation||false,false);
+    this.second.managed=await this.verifyManagedLibrary({projectsRoot:a.projects,projectPath:a.projectPath,projectUuid:a.project,
+      sourceSha256:job.source_sha256,storage:job.recording_storage});
+    const overview=await a.api('/api/overview');assert.equal(overview.counts.epochs,126);assert.equal(overview.counts.cells,4);
+    exactMembership(overview.sources.map(row=>row.source_sha256),[a.fixtureReceipt.h5_sha256,job.source_sha256],'Imported sources');
+    const detail=await a.api('/api/data-stores/'+job.source_sha256);
+    assert.deepEqual(detail.parser.warnings,[{code:'experiment_identity_restored',parser_uuid:this.second.oracle.animal_uuid,source_uuid:this.second.oracle.experiment_uuid}]);
+    const review=a.page.locator('dialog.import-review-dialog[open]:visible');await review.waitFor();assert.equal(await review.count(),1);
+    await review.getByRole('button',{name:'Done reviewing',exact:true}).click();await review.waitFor({state:'hidden'});
+    return {source_sha256:job.source_sha256,catalog_epochs:126,catalog_cells:4,main:await this.mainSnapshot()};
+  }
+  async contextAfter(after) {
+    const a=this.a,root=`/api/protocols/${this.pinId}/workbench`;
+    const row=await this.response(after,record=>(record.path===root+'/prepare'&&record.method==='POST'&&record.context_fresh)||
+      (record.path.startsWith(root+'/candidates/')&&record.path.endsWith('/context')&&record.method==='GET'));
+    assert.ok(row.method==='POST'?[200,201].includes(row.status):row.status===200);
+    const value=row.value,context=value.context||value;
+    if(row.method==='POST') {
+      assert.equal(row.posted.expected_queue_revision,value.queue_revision);
+      const queue=this.current().filter(record=>record.request_id<row.request_id&&record.path===root&&record.method==='GET'&&record.status===200).at(-1);
+      assert.ok(queue,'Preparation requires the renderer queue receipt');
+      assert.equal(queue.value.queue_revision,value.queue_revision);assert.equal(queue.value.pending_epoch_count,63);
+    }
+    uuid(context.candidate_revision_uuid);text(context.candidate_scope_revision);
+    assert.equal(context.expected_binding_version,this.binding);assert.equal(context.publication_blocked,false);
+    assert.equal(context.counts.pending_epochs,63);assert.equal(context.counts.pending_cells,2);
+    assert.equal(context.protocol.counts.epochs,63);assert.equal(context.protocol.review_scope,'incoming_candidate');
+    this.context={...context,root:`/protocols/${this.pinId}/workbench/candidates/${context.candidate_revision_uuid}`};
+    if(value.root)assert.equal(value.root,this.context.root);
+    const recipe=(await a.api('/api/explore/revisions/'+context.candidate_revision_uuid)).recipe;
+    exactMembership(recipe.epochs.map(epoch=>epoch.uuid),[...ids(a.oracle),...ids(this.second.oracle)],'Combined candidate recipe');
+    exactMembership(recipe.source_revisions,[a.fixtureReceipt.h5_sha256,this.second.receipt.h5_sha256],'Candidate sources');
+    this.contextRecord=row;return row;
+  }
+  async frozen(label) {
+    const a=this.a;this.phase='frozen-open';const after=this.sequence;
+    await showProjectSidebar(a.page);
+    const pin=a.page.locator(`[data-protocol-shortcut="${this.pinId}"]:visible button.protocol-nav`);
+    await pin.click();await a.poll(async()=>await pin.getAttribute('aria-current')==='page');
+    await a.page.getByRole('tab',{name:'Workbench',exact:true}).click();
+    const browser=a.page.getByLabel('Incoming epoch browser',{exact:true});await browser.waitFor();
+    // A retained Workbench may reuse its observed, unchanged context in this
+    // session. A cold process must provide its own preparation/context receipt.
+    if(!this.contextRecord||this.contextRecord.session_id!==a.session)await this.contextAfter(after);
+    await Promise.all(this.pending);
+    const fresh=this.current(after).find(row=>row.path===`/api/protocols/${this.pinId}/workbench/prepare`&&row.context_fresh||
+      row.path.startsWith(`/api/protocols/${this.pinId}/workbench/candidates/`)&&row.path.endsWith('/context'));
+    if(fresh)await this.contextAfter(after);
+    const context=this.context;this.phase='frozen-browse';const navigationStart=this.sequence;
+    assert.equal(await browser.getByRole('button',{name:'Select all',exact:true}).count(),0);
+    assert.equal(await browser.getByRole('button',{name:'Remove from pin',exact:true}).count(),0);
+    await browser.getByRole('button',{name:'Split tree',exact:true}).click();
+    const witness=[];
+    for(const [cell,offset] of [[0,0],[0,60],[1,0]])witness.push(await this.treePage(this.second.oracle,cell,offset));
+    exactMembership(witness.flatMap(rows=>rows.map(row=>row.uuid)),ids(this.second.oracle),'Frozen visible UUIDs');
+    const trace=await this.trace(this.second.oracle,this.second.receipt.h5_sha256,context);
+    // Exercise epochBrowserSource's frozen list path, in addition to tree reads.
+    await browser.getByRole('button',{name:'Epochs',exact:true}).click();
+    await this.listDates(browser);
+    const cells=browser.locator('details.cell-tree-cell');
+    await a.poll(async()=>await cells.count()===2);
+    for(let index=0;index<2;index++) {
+      const cell=cells.nth(index);if(await cell.getAttribute('open')===null)await cell.locator(':scope > summary').click();
+      const more=cell.getByRole('button',{name:'Load more epochs',exact:true});
+      if(await more.isVisible())await more.click();
+    }
+    const reads=await a.poll(()=>{
+      const rows=this.current(navigationStart).filter(row=>row.phase==='frozen-browse');
+      const pages=rows.filter(row=>row.path==='/api'+context.root+'/epochs'&&row.method==='GET'&&new URL(row.url).searchParams.has('cell_uuid'));
+      const seen=pages.flatMap(row=>row.value.epochs||[]).map(row=>row.epoch_uuid);
+      return new Set(seen).size===63?rows:false;
+    });
+    const bound=reads.filter(row=>frozenRead(row,context,this.pinId));
+    const pages=bound.filter(row=>row.path==='/api'+context.root+'/epochs'&&new URL(row.url).searchParams.has('cell_uuid'));
+    const all=new Set();for(const row of pages) {
+      assert.equal(row.status,200);const cell=new URL(row.url).searchParams.get('cell_uuid');
+      const expected=this.second.oracle.cells.find(value=>value.uuid===cell);assert.ok(expected);
+      assert.equal(row.value.total,expected.epoch_ids.length);
+      exactMembership(row.value.epochs.map(epoch=>epoch.epoch_uuid),expected.epoch_ids.slice(row.value.offset,row.value.offset+60),'Frozen list page');
+      row.value.epochs.forEach(epoch=>{assert.equal(epoch.cell_uuid,cell);all.add(epoch.epoch_uuid);});
+    }
+    exactMembership([...all],ids(this.second.oracle),'Frozen list coverage');
+    const result={candidate_revision_uuid:context.candidate_revision_uuid,candidate_scope_revision:context.candidate_scope_revision,
+      context_request_id:this.contextRecord.request_id,context_session_id:this.contextRecord.session_id,
+      visible_epoch_ids:ids(this.second.oracle),candidate_read_requests:bound.map(row=>({request_id:row.request_id,path:row.path,method:row.method})),trace};
+    await this.save(label+'-frozen',result);await a.screenshot(label);return result;
+  }
+  async trace(oracle,source,context=null) {
+    const a=this.a,epoch=oracle.epochs[60];await this.treePage(oracle,0,60);
+    const after=this.sequence;await a.page.locator(`.hierarchy-tree:visible [data-epoch-uuid="${epoch.uuid}"]`).click();
+    await a.page.getByRole('region',{name:'Recorded response viewer',exact:true}).waitFor();
+    await a.page.waitForFunction(()=>{const canvas=document.querySelector('.tv-base');return canvas?.width>0&&!document.querySelector('.tv-loading')&&!document.querySelector('.tv-error');});
+    const detailPath=context?'/api'+context.root+`/epochs/${epoch.uuid}`:`/api/epochs/${epoch.uuid}`;
+    const detail=await a.api(detailPath+(context?'?candidate_scope_revision='+encodeURIComponent(context.candidate_scope_revision):''));
+    // A prior focus in the same current authority may reuse its real observed
+    // response. Never accept another session, source, or protocol's trace.
+    const record=await a.poll(()=>this.current().filter(row=>row.path.endsWith(`/epochs/${epoch.uuid}/trace`)&&row.status===200).at(-1));
+    const offered=context?(this.current().filter(row=>row.value?.trace_read_context&&row.value.candidate_scope_revision===context.candidate_scope_revision).at(-1)?.value.trace_read_context||context.trace_read_context||context):null;
+    const proof=traceWitness(record,detail,oracle,source,context?traceAuthority(offered,context,a.project,this.pinId):null);
+    await a.page.getByRole('spinbutton',{name:'Exact sample index for cursor',exact:true}).fill('17');
+    await a.poll(async()=>await a.page.getByLabel('Recorded sample index',{exact:true}).textContent()==='17'&&
+      await a.page.getByLabel('Time from stream start in seconds',{exact:true}).textContent()==='0.0017 s'&&
+      await a.page.getByLabel('Recorded response and scientific units',{exact:true}).textContent()==='60.06640625 pA');
+    return {...proof,reused_observed_request:record.request_id<=after,cursor_sample:17,cursor_value:60.06640625};
+  }
+  async reopen() {
+    await this.a.reopenProject();
+    return {main:await this.live('reopened-main'),frozen:await this.frozen('reopened-frozen')};
+  }
+  async immutability() {
+    await this.fixture();assert.ok(this.second.managed);
+    assert.equal(digest(await readBound(this.second.managed.path,16*1024*1024)),this.second.receipt.h5_sha256);
+    await Promise.all(this.pending);assert.deepEqual(this.a.receipt.failures,[]);
+    return {second_fixture_and_managed_source_unchanged:true};
+  }
+}
+
+module.exports={SCENARIO,AUTHORITY,SOURCE,STEPS,gateFields,validateFixturePair,completeSelection,
+  selectedWitness,traceWitness,traceAuthority,frozenRead,decodeTrace,SourceBoundary};

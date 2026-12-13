@@ -1,0 +1,211 @@
+'use strict';
+// Source-only controls against inert payloads, DOM witnesses and request events.
+// No scientific fixture generation, application launch or native database.
+const assert=require('node:assert/strict');
+const {test}=require('node:test');
+const {EventEmitter}=require('node:events');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {compileFunction}=require('node:vm');
+const {createRequire}=require('node:module');
+const {createHash}=require('node:crypto');
+const {SCENARIO,AUTHORITY,STEPS,gateFields,validateFixturePair,completeSelection,selectedWitness,
+  traceWitness,traceAuthority,frozenRead,decodeTrace,SourceBoundary}=require('../e2e/organization-source-boundary.cjs');
+const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs');
+const {Acceptance,argumentsFrom,gateVersion}=compileFunction(fs.readFileSync(filename,'utf8')+
+  '\nreturn {Acceptance,argumentsFrom,gateVersion};',['require','module','__dirname'])(
+  createRequire(filename),{exports:{}},path.dirname(filename));
+const protocol='00000000-0000-4000-8000-000000000001';
+const candidate='00000000-0000-4000-8000-000000000002';
+const origin='http://127.0.0.1:4199';
+const context={root:`/protocols/${protocol}/workbench/candidates/${candidate}`,candidate_scope_revision:'scope'};
+const cli=['--gate','/gate','--output','/out','--candidate-bundle','/candidate','--fixture-directory','/fixture'];
+const uid=n=>'10000000-0000-4000-8000-'+n.toString(16).padStart(12,'0');
+function oracle(second=false) {
+  let n=second?1000:0;const next=()=>uid(++n);
+  const value={format:'disco-organization-oracle',version:1,
+    namespace:second?'db649560-152a-5fa9-9975-1046efab2e73':'7d0b2031-230f-4d74-9ee2-2064df325fdc',
+    protocol:'org.disco.synthetic.OrganizationAcceptance',sample_count:256,sample_rate:10000,units:'pA',
+    formula:'global_epoch_ordinal + sample_index / 256',experiment_uuid:next(),animal_uuid:next(),preparation_uuid:next(),cells:[],epochs:[]};
+  for(const count of [61,2]) {
+    const cell={uuid:next(),group_uuid:next(),block_uuid:next(),epoch_ids:[]};value.cells.push(cell);
+    for(let i=0;i<count;i++) {
+      const row={uuid:next(),stream_uuid:next(),cell_uuid:cell.uuid,group_uuid:cell.group_uuid,block_uuid:cell.block_uuid,ordinal:value.epochs.length};
+      cell.epoch_ids.push(row.uuid);value.epochs.push(row);
+    }
+  }
+  return value;
+}
+function gate() {return {format:'disco-organization-execution-gate',version:5,scenario:SCENARIO,control_authority:AUTHORITY,
+  second_fixture:{directory:'/owned/fixture-b',namespace:'db649560-152a-5fa9-9975-1046efab2e73',
+    fixture_receipt_sha256:'a'.repeat(64),h5_sha256:'b'.repeat(64),oracle_sha256:'c'.repeat(64)}};}
+function selection(oracle) {return [0,60].map((offset,index)=>({method:'GET',status:200,request_id:index+1,
+  url:`${origin}/api/protocols/${protocol}/epochs?selection_receipt=true&limit=60&offset=${offset}`,
+  value:{total:63,offset,query_revision:'query',selection_revision:'selection',expected_binding_version:1,
+    epochs:oracle.epochs.slice(offset,offset+60).map(row=>({epoch_uuid:row.uuid}))}}));}
+function dom(oracle) {return [oracle.cells[0].epoch_ids.slice(0,60),oracle.cells[0].epoch_ids.slice(60),oracle.cells[1].epoch_ids]
+  .map(ids=>ids.map(uuid=>({uuid,selected:true,aria_selected:true,disabled:false})));}
+function trace(oracle) {
+  const row=oracle.epochs[60],source='a'.repeat(64);
+  const detail={epoch_uuid:row.uuid,source_reference:{sha256:source},streams:[{uuid:row.stream_uuid,kind:'responses'}]};
+  const record={status:200,method:'GET',request_id:1,session_id:'s',url:`${origin}/api/epochs/${row.uuid}/trace?stream_uuid=${row.stream_uuid}&start=0&count=256`,
+    value:{epoch_uuid:row.uuid,stream_uuid:row.stream_uuid,source_sha256:source,sample_rate:10000,units:'pA',decimated:false,
+      start:0,count:256,total_samples:256,values:Array.from({length:256},(_,i)=>60+i/256)}};
+  return {row,source,detail,record};
+}
+function binary(value,change=()=>{}) {
+  const {values,...meta}=value,header={...meta,windows:[{...meta,byte_offset:0,byte_length:2048}]};change(header);
+  const raw=Buffer.from(JSON.stringify(header)),start=Math.ceil((8+raw.length)/8)*8,bytes=Buffer.alloc(start+2048);
+  bytes.write('DTF1');bytes.writeUInt32LE(raw.length,4);raw.copy(bytes,8);values.forEach((value,index)=>bytes.writeDoubleLE(value,start+index*8));return bytes;
+}
+function observed() {
+  const page=new EventEmitter();page.url=()=>origin+'/';
+  const a={page,session:'s',controllerReads:new Set(),receipt:{failures:[]}};
+  const scenario=new SourceBoundary(a,{verifyManagedLibrary:()=>{throw Error('Native sentinel');}});scenario.observePage(page);
+  return {a,page,scenario};
+}
+function request(url=origin+`/api/protocols/${protocol}/epochs`,method='GET',posted) {
+  return {url:()=>url,method:()=>method,resourceType:()=>'fetch',postDataBuffer:()=>Buffer.from(JSON.stringify(posted))};
+}
+function respond(page,req,value={},headers={'content-type':'application/json'},status=200) {
+  page.emit('response',{request:()=>req,headers:()=>headers,status:()=>status,
+    body:async()=>Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value))});
+}
+
+test('v5 has a closed distinct receipt and leaves baseline/mask steps intact',()=>{
+  const baseline=new Acceptance(argumentsFrom(cli)).receipt,mask=new Acceptance(argumentsFrom([...cli,'--scenario','mask-json-roundtrip-v1'])).receipt;
+  assert.equal(baseline.format,'disco-organization-acceptance');assert.equal(mask.format,'disco-organization-mask-roundtrip');
+  assert.equal(baseline.checks.length,16);assert.equal(mask.checks.length,16);
+  assert.deepEqual(baseline.checks.slice(9).map(row=>row.name),['export','readback','first-quit','reopen','reopened-readback','final-quit','immutability']);
+  const boundary=new Acceptance(argumentsFrom([...cli,'--scenario',SCENARIO])).receipt;
+  assert.equal(boundary.format,'disco-organization-source-boundary');assert.deepEqual(boundary.checks.map(row=>row.name),STEPS);
+  for(const suffix of [['--scenario','unknown'],['--scenario',SCENARIO,'--scenario',SCENARIO]])assert.throws(()=>argumentsFrom([...cli,...suffix]));
+  assert.throws(()=>gateVersion({...gate(),version:4}),/Unsupported/);
+});
+test('gate refuses omitted, extra or broadened second-fixture authority',()=>{
+  gateFields(gate());
+  for(const mutate of [g=>delete g.second_fixture,g=>g.second_fixture.extra=true,g=>g.second_fixture.directory='relative',
+    g=>g.second_fixture.namespace=uid(80),g=>g.second_fixture.h5_sha256='bad',g=>g.control_authority=['fault'],g=>g.scenario='mask-json-roundtrip-v1']) {
+    const value=structuredClone(gate());mutate(value);assert.throws(()=>gateFields(value));
+  }
+});
+test('old gate/new selector and v5/mask mismatch refuse before launcher preflight',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'boundary-gate-')),file=path.join(directory,'gate.json');
+  t.after(()=>{fs.unlinkSync(file);fs.rmdirSync(directory);});
+  for(const [version,scenario] of [[1,SCENARIO],[2,SCENARIO],[3,SCENARIO],[5,undefined],[5,'mask-json-roundtrip-v1']]) {
+    const value=gate();value.version=version;if(version===3){value.scenario='mask-json-roundtrip-v1';value.control_authority=['ordinary-ui-mask-roundtrip'];}
+    fs.writeFileSync(file,JSON.stringify(value));const a=new Acceptance({gate:file,scenario});let invoked=false;
+    a.verifyLauncherDependencies=async()=>{invoked=true;};await assert.rejects(a.preflight());assert.equal(invoked,false);
+  }
+});
+test('two oracles require disjoint source identities despite equal values and protocol',()=>{
+  const first=oracle(),second=oracle(true);validateFixturePair(first,second);
+  for(const mutate of [o=>o.namespace=first.namespace,o=>o.experiment_uuid=first.experiment_uuid,o=>o.epochs[3].stream_uuid=first.epochs[3].stream_uuid,
+    o=>o.cells[0].group_uuid=o.cells[1].group_uuid,o=>o.epochs.pop(),o=>o.sample_rate=20000,o=>o.protocol='other',o=>o.epochs[5].ordinal=8]) {
+    const changed=structuredClone(second);mutate(changed);assert.throws(()=>validateFixturePair(first,changed));
+  }
+});
+test('second fixture byte and regular-file seals are rechecked without execution',async t=>{
+  const directory=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'boundary-seals-'))),other=path.join(directory,'a');
+  fs.mkdirSync(other);const second=path.join(directory,'b');fs.mkdirSync(second);
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const hash=value=>createHash('sha256').update(value).digest('hex');
+  const value=oracle(true),bytes=Buffer.from('inert source-control bytes, not an H5 recording');
+  const oracleBytes=Buffer.from(JSON.stringify(value));
+  const receipt={status:'passed',namespace:value.namespace,h5_sha256:hash(bytes),oracle_sha256:hash(oracleBytes),
+    generator_sha256:'d'.repeat(64),parser_preflight:{status:'passed',parser_sha256:'e'.repeat(64)}};
+  const receiptBytes=Buffer.from(JSON.stringify(receipt));
+  for(const [name,content] of [['synthetic.h5',bytes],['oracle.json',oracleBytes],['fixture-receipt.json',receiptBytes]])fs.writeFileSync(path.join(second,name),content);
+  const g=gate();g.harness_files={'tools/organization_e2e_fixture.py':receipt.generator_sha256};
+  g.second_fixture={directory:second,namespace:value.namespace,h5_sha256:receipt.h5_sha256,
+    oracle_sha256:receipt.oracle_sha256,fixture_receipt_sha256:hash(receiptBytes)};
+  const a={gate:g,args:{'fixture-directory':other},oracle:oracle(),fixtureReceipt:{h5_sha256:'f'.repeat(64),parser_preflight:receipt.parser_preflight}};
+  const scenario=new SourceBoundary(a,{verifyManagedLibrary:()=>{throw Error('Execution forbidden');}});
+  assert.equal((await scenario.fixture()).disjoint_scientific_identities,true);
+  for(const [name,original] of [['synthetic.h5',bytes],['oracle.json',oracleBytes],['fixture-receipt.json',receiptBytes]]) {
+    fs.appendFileSync(path.join(second,name),'changed');await assert.rejects(scenario.fixture());fs.writeFileSync(path.join(second,name),original);
+  }
+  const filename=path.join(second,'oracle.json');fs.renameSync(filename,filename+'.saved');fs.symlinkSync(filename+'.saved',filename);
+  await assert.rejects(scenario.fixture(),/canonical/);
+});
+test('complete selection requires both exact pages with stable binding and membership',()=>{
+  const truth=oracle(),pages=selection(truth);assert.equal(completeSelection(pages,truth,1,'query').epoch_ids.length,63);
+  for(const mutate of [p=>p.pop(),p=>p.push(p[0]),p=>p[1].value.query_revision='stale',p=>p[1].value.selection_revision='changed',
+    p=>p[1].value.expected_binding_version=2,p=>p[1].value.total=62,p=>p[1].value.offset=0,p=>p[1].status=409,
+    p=>p[1].value.epochs[0].epoch_uuid=uid(9999),p=>p[1].value.epochs[0].epoch_uuid=p[0].value.epochs[0].epoch_uuid,
+    p=>p[0].url+='&cell_uuid='+uid(9000)]) {
+    const changed=structuredClone(pages);mutate(changed);assert.throws(()=>completeSelection(changed,truth,1,'query'));
+  }
+});
+test('visible selected UUIDs, not the 63 count, prove final selection',()=>{
+  const truth=oracle(),pages=dom(truth),defocused={...pages[1][0],focused_epoch_uuid:truth.epochs[61].uuid};
+  assert.equal(selectedWitness(pages,truth,defocused).length,63);
+  for(const mutate of [p=>p[0][10].selected=false,p=>p[1][0].aria_selected=false,p=>p[2][0].disabled=true,
+    p=>p[2][0].uuid=uid(9000),p=>p[2][0].uuid=p[0][0].uuid,p=>p[0].pop()]) {
+    const changed=structuredClone(pages);mutate(changed);assert.throws(()=>selectedWitness(changed,truth,defocused));
+  }
+  assert.throws(()=>selectedWitness(pages,truth,{...defocused,selected:false}));
+  assert.throws(()=>selectedWitness(pages,truth,{...defocused,focused_epoch_uuid:truth.epochs[60].uuid}));
+  assert.throws(()=>selectedWitness(pages,truth));
+});
+test('trace witness rejects equal-valued wrong source, stream, or context',()=>{
+  const truth=oracle(),sample=trace(truth);traceWitness(sample.record,sample.detail,truth,sample.source);
+  for(const mutate of [s=>s.record.value.source_sha256='b'.repeat(64),s=>s.detail.source_reference.sha256='b'.repeat(64),
+    s=>s.record.value.stream_uuid=uid(9000),s=>s.detail.streams[0].uuid=uid(9000),s=>s.record.value.values[17]+=1,
+    s=>s.record.value.count=255,s=>s.record.value.units='mV',s=>s.record.url=s.record.url.replace('/api/epochs/','/api/other/')]) {
+    const changed=structuredClone(sample);mutate(changed);assert.throws(()=>traceWitness(changed.record,changed.detail,truth,sample.source));
+  }
+  const prepared={kind:'prepared_display',token:uid(400),project_uuid:uid(401),protocol_uuid:protocol,candidate_revision_uuid:candidate,
+    publication_revision:uid(402),view_kind:'workbench_pending',membership_sha256:'e'.repeat(64)};
+  sample.record.url=sample.record.url.replace('/api/epochs/',`/api/trace-views/${prepared.token}/epochs/`);
+  sample.record.value.read_context=prepared;traceWitness(sample.record,sample.detail,truth,sample.source,prepared);
+  assert.throws(()=>traceWitness(sample.record,sample.detail,truth,sample.source,{...prepared,token:uid(403)}));
+});
+test('DTF1 exact fixture decoder rejects framing, window and sample corruption',()=>{
+  const sample=trace(oracle());sample.record.value.read_context={kind:'prepared_display',token:uid(400)};
+  const bytes=binary(sample.record.value);assert.deepEqual(decodeTrace(bytes).values,sample.record.value.values);
+  for(const mutate of [b=>b.write('BAD!'),b=>b.writeUInt32LE(0,4),b=>b.writeDoubleLE(NaN,b.length-8)]) {
+    const changed=Buffer.from(bytes);mutate(changed);assert.throws(()=>decodeTrace(changed));
+  }
+  assert.throws(()=>decodeTrace(bytes.subarray(0,bytes.length-1)));
+  for(const mutate of [h=>h.count=255,h=>h.windows[0].byte_offset=8,h=>h.windows.push(h.windows[0]),
+    h=>h.windows[0].source_sha256='f'.repeat(64),h=>h.windows[0].read_context={kind:'prepared_display',token:uid(401)}])
+    assert.throws(()=>decodeTrace(binary(sample.record.value,mutate)));
+  const corrupt=Buffer.from(bytes);corrupt.writeDoubleLE(999,corrupt.length-8);
+  const decoded=decodeTrace(corrupt);assert.throws(()=>traceWitness({...sample.record,value:decoded},sample.detail,oracle(),sample.source));
+});
+test('prepared display tokens retain project, protocol, candidate and pending-view authority',()=>{
+  const c={...context,candidate_revision_uuid:candidate},project=uid(401),offered={kind:'prepared_display',token:uid(400),
+    project_uuid:project,protocol_uuid:protocol,candidate_revision_uuid:candidate,publication_revision:uid(402),
+    view_kind:'workbench_pending',membership_sha256:'e'.repeat(64)};
+  assert.equal(traceAuthority(offered,c,project,protocol),offered);
+  for(const mutate of [x=>x.project_uuid=uid(9000),x=>x.protocol_uuid=uid(9000),x=>x.candidate_revision_uuid=uid(9000),
+    x=>x.view_kind='workbench_selected',x=>x.token='display-string',x=>x.extra='authority',x=>x.membership_sha256='bad']) {
+    const value=structuredClone(offered);mutate(value);assert.throws(()=>traceAuthority(value,c,project,protocol));
+  }
+});
+test('frozen reads cannot borrow live, foreign candidate, presentation or selection authority',()=>{
+  const row={path:'/api'+context.root+'/epochs',url:origin+'/api'+context.root+'/epochs?candidate_scope_revision=scope',method:'GET',value:{candidate_scope_revision:'scope',query_revision:'scope'}};
+  assert.equal(frozenRead(row,context,protocol),true);
+  for(const mutate of [r=>r.url=r.url.replace('=scope','=presentation'),r=>r.value.query_revision='live',
+    r=>r.url+='&cohort_key=presentation',r=>r.url+='&selection_token=unissued',
+    r=>r.path=r.path.replace(candidate,uid(999)),r=>{r.path=`/api/protocols/${protocol}/epochs`;r.url=origin+r.path;},
+    r=>{r.path='/api/tree-pages';r.posted={protocol_uuid:protocol};}]) {
+    const changed=structuredClone(row);mutate(changed);assert.throws(()=>frozenRead(changed,context,protocol));
+  }
+  assert.equal(frozenRead({path:'/api/overview',url:origin+'/api/overview'},context,protocol),false);
+});
+test('request provenance excludes missing initiation, wrong page/origin, controller and old session',async()=>{
+  const {a,page,scenario}=observed(),req=request();respond(page,req);await Promise.all(scenario.pending);assert.equal(scenario.current().length,0);
+  page.emit('request',req);respond(page,req);await Promise.all(scenario.pending);assert.equal(scenario.current().length,1);
+  assert.equal(scenario.current(1).length,0);a.session='next';assert.equal(scenario.current().length,0);
+  const foreign=request('http://127.0.0.1:4200/api/epochs/'+uid(5));page.emit('request',foreign);respond(page,foreign);await Promise.all(scenario.pending);assert.equal(scenario.current().length,0);
+  a.controllerReads.add(new URL(req.url()).pathname);page.emit('request',req);respond(page,req);await Promise.all(scenario.pending);assert.equal(scenario.current().length,0);
+  a.controllerReads.clear();a.page=new EventEmitter();page.emit('request',req);respond(page,req);await Promise.all(scenario.pending);assert.equal(scenario.current().length,0);
+});
+test('observer decodes real bounded binary bytes and refuses scientific writes',async()=>{
+  const {a,page,scenario}=observed(),sample=trace(oracle()),req=request(sample.record.url);
+  page.emit('request',req);respond(page,req,binary(sample.record.value),{'content-type':'application/vnd.disco.trace-f64le.v1'});
+  await Promise.all(scenario.pending);assert.deepEqual(scenario.current()[0].value.values,sample.record.value.values);
+  page.emit('request',request(origin+`/api/protocols/${protocol}/workbench/merge-all`,'POST',{}));
+  assert.equal(a.receipt.failures[0].kind,'boundary-request-observation');assert.throws(()=>scenario.current());
+});

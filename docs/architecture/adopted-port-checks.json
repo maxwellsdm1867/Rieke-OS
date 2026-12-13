@@ -810,7 +810,8 @@
           "desktop/tests/organization-singleton-policy.test.cjs",
           "desktop/tests/organization-transport.test.cjs",
           "desktop/tests/organization-library.test.cjs",
-          "desktop/tests/organization-mask.test.cjs"
+          "desktop/tests/organization-mask.test.cjs",
+          "desktop/tests/organization-source-boundary.test.cjs"
         ]
       }
     },

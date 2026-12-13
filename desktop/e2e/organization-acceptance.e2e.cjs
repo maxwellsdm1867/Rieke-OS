@@ -24,6 +24,8 @@ const STEPS = ['preflight','clone','launch','project','import','pages','tree-sel
   'trace','group-save','export','readback','first-quit','reopen','reopened-readback','final-quit','immutability'];
 const MASK='mask-json-roundtrip-v1';
 const CHECKER='tools/organization_mask_readback.py';
+const BOUNDARY='live-complete-selection-frozen-browse-v1';
+const BOUNDARY_SOURCE='desktop/e2e/organization-source-boundary.cjs';
 const MASK_STEPS=[...STEPS.slice(0,9),'mask-roundtrip','mask-readback','first-quit',
   'mask-reopen','reopened-mask-readback','final-quit','immutability'];
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -32,11 +34,12 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 
 function gateVersion(gate) {
   assert.equal(gate.format,'disco-organization-execution-gate');
-  assert.ok([1,2,3].includes(gate.version),'Unsupported organization execution gate version');
+  assert.ok([1,2,3,5].includes(gate.version),'Unsupported organization execution gate version');
   if(gate.version===3) {
     assert.equal(gate.scenario,MASK,'Explicit mask gate required');
     assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip']);
   }
+  if(gate.version===5)require('./organization-source-boundary.cjs').gateFields(gate);
 }
 async function canonicalDirectory(root,label) {
   assert.ok(typeof root==='string'&&path.isAbsolute(root)&&path.resolve(root)===root,`${label} must be an absolute canonical path`);
@@ -101,6 +104,7 @@ async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   gateVersion(gate);
   const reviewedFiles=gate.version>=2?[...SOURCE_FILES,...RUNTIME_FILES]:SOURCE_FILES;
   if(gate.version===3)reviewedFiles.push(CHECKER);
+  if(gate.version===5)reviewedFiles.push(BOUNDARY_SOURCE);
   if(gate.version===1) {
     const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
     const {stdout:dirty}=await run('git',['status','--porcelain','--untracked-files=all'],{cwd:harnessRoot,timeout});
@@ -157,8 +161,8 @@ function argumentsFrom(argv) {
   for (let i=0;i<argv.length;i+=2) {
     const key=argv[i]?.replace(/^--/,'');
     if(argv[i]==='--scenario') {
-      assert.ok(!values.scenario&&argv[i+1]===MASK,'Only one explicit mask scenario is supported');
-      values.scenario=MASK;continue;
+      assert.ok(!values.scenario&&[MASK,BOUNDARY].includes(argv[i+1]),'One supported explicit scenario is required');
+      values.scenario=argv[i+1];continue;
     }
     assert.ok(argv[i]?.startsWith('--')&&allowed.has(key)&&argv[i+1]&&!values[key], 'Explicit unique path arguments required');
     assert.ok(path.isAbsolute(argv[i+1]),'Use absolute paths'); values[key]=argv[i+1];
@@ -208,11 +212,17 @@ class Acceptance {
       failures:[],limits:['Synthetic correctness only; no performance or release qualification.',
       'Only owned native project-folder chooser return is substituted; no HTTP or scientific mocks.',
       'No paused legacy/Ovation/newH5port/nativeexport experiment.']};
-    if(args.scenario!==undefined) {
-      assert.equal(args.scenario,MASK);
+    if(args.scenario===MASK) {
       this.mask=true;this.maskWrites=[];
       Object.assign(this.receipt,{format:'disco-organization-mask-roundtrip',scenario:MASK,
         checks:MASK_STEPS.map(name=>({name,status:'unrun'}))});
+    } else if(args.scenario!==undefined) {
+      assert.equal(args.scenario,BOUNDARY);
+      const {SourceBoundary,STEPS:boundarySteps}=require('./organization-source-boundary.cjs');
+      this.boundary=new SourceBoundary(this,{verifyManagedLibrary});
+      Object.assign(this.receipt,{format:'disco-organization-source-boundary',scenario:BOUNDARY,
+        checks:boundarySteps.map(name=>({name,status:'unrun'}))});
+      this.receipt.limits.push('Positive native browse/complete-selection/frozen reads only; no induced stale or partial-response fault coverage.');
     }
   }
   async write() {
@@ -246,6 +256,7 @@ class Acceptance {
     await this.recheckSources();
     const manifest=JSON.parse(await fs.readFile(path.join(this.gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
     verifyCandidateManifest(this.gate,manifest);
+    if(this.boundary)await this.boundary.fixture();
   }
   async recheckSources() {
     return verifySourceBindings(this.gate,ROOT,{timeout:this.budget(10000)});
@@ -283,6 +294,7 @@ class Acceptance {
     const gate=JSON.parse(await fs.readFile(this.args.gate,'utf8')); this.gate=gate;
     gateVersion(gate);
     assert.equal(gate.version===3,!!this.mask,'Selector and v3 gate must agree');
+    assert.equal(gate.version===5,!!this.boundary,'Selector and v5 gate must agree');
     if(gate.version>=2)await regularFile(this.args.gate);
     await this.verifyLauncherDependencies();
     assert.equal(gate.parent_review,'approved'); assert.equal(gate.status,'passed');
@@ -311,6 +323,7 @@ class Acceptance {
     assert.equal(await fileSha(this.oraclePath),this.fixtureReceipt.oracle_sha256);
     this.oracle=JSON.parse(await fs.readFile(this.oraclePath,'utf8'));
     assert.equal(this.oracle.format,'disco-organization-oracle'); assert.equal(this.oracle.epochs.length,63);
+    if(this.boundary)this.receipt.fixture_pair=await this.boundary.fixture();
     assert.equal(gate.local_author,'select-existing-default');
     assert.deepEqual(gate.extra_environment_keys,[],'No inherited app credentials or custom environment');
     Object.assign(this.receipt,sources); this.receipt.execution_gate_version=gate.version;
@@ -410,6 +423,7 @@ class Acceptance {
   observePage(page) {
     if(this.observedPages.has(page))return;
     this.observedPages.add(page);
+    this.boundary?.observePage(page);
     const requests=new WeakMap();
     page.on('pageerror',error=>this.receipt.failures.push({kind:'pageerror',message:error.message}));
     page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
@@ -417,6 +431,7 @@ class Acceptance {
       const url=new URL(request.url());
       this.observeMask(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
+      if(this.boundary)return; // v5 independently decodes its exact prepared binary trace.
       if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
         requests.set(request,{path:url.pathname,url:request.url(),session_id:this.session,request_id:++this.requestSequence,
           controller_read:this.controllerReads.has(url.pathname+url.search)});
@@ -1188,6 +1203,11 @@ class Acceptance {
     const protectedRoots=[ROOT,this.args['candidate-bundle']];
     if(initialGate?.version>=2&&typeof initialGate.candidate_source_root==='string'&&path.isAbsolute(initialGate.candidate_source_root))
       protectedRoots.push(initialGate.candidate_source_root);
+    if(initialGate?.version===5) {
+      protectedRoots.push(this.args['fixture-directory']);
+      if(typeof initialGate.second_fixture?.directory==='string'&&path.isAbsolute(initialGate.second_fixture.directory))
+        protectedRoots.push(initialGate.second_fixture.directory);
+    }
     for(const root of protectedRoots) {
       const lexical=path.resolve(root);let physical;
       try {physical=await fs.realpath(lexical);}catch {} // Root validity belongs to recorded preflight.
@@ -1209,19 +1229,27 @@ class Acceptance {
     },660000);
     try {
       for(const [name,fn] of [['preflight',()=>this.preflight()],['clone',()=>this.clone()],['launch',()=>this.launch()],
-        ['project',()=>this.createProject()],['import',()=>this.importRecording()],['pages',()=>this.pages()],
+        ['project',()=>this.createProject()],['import',()=>this.importRecording()],
+        ...(this.boundary?[
+          ['pin-main',()=>this.boundary.pin()],['live-selection',()=>this.boundary.live('live-first')],
+          ['second-import',()=>this.boundary.importSecond()],['unchanged-main',()=>this.boundary.mainSnapshot()],
+          ['frozen-browse',()=>this.boundary.frozen('frozen-first')],['main-return',()=>this.boundary.live('main-return')],
+          ['frozen-return',()=>this.boundary.frozen('frozen-return')],['first-quit',()=>this.quit()],
+          ['boundary-reopen',()=>this.boundary.reopen()]
+        ]:[['pages',()=>this.pages()],
         ['tree-selection',()=>this.treeSelection()],['trace',()=>this.trace()],['group-save',()=>this.groupSave()],
         ...(this.mask?[
           ['mask-roundtrip',()=>this.maskRoundtrip()],['mask-readback',()=>this.maskReadback('first')],
           ['first-quit',()=>this.quit()],['mask-reopen',()=>this.maskReopen()],
           ['reopened-mask-readback',()=>this.maskReadback('reopened')]
         ]:[['export',()=>this.exports()],['readback',()=>this.readback('readback')],['first-quit',()=>this.quit()],
-        ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')]]),['final-quit',()=>this.quit()],
+        ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')]])]),['final-quit',()=>this.quit()],
         ['immutability',async()=>{await this.recheckBindings();assert.equal((await inventory(this.bundle)).sha256,this.initial.sha256);
           assert.equal((await inventory(this.frontDoor)).sha256,this.initial.sha256);
           assert.equal((await inventory(this.gate.candidate_bundle)).sha256,this.initial.sha256);
           assert.equal(await fileSha(this.input),this.fixtureReceipt.h5_sha256);assert.equal(await fileSha(this.managedSource),this.fixtureReceipt.h5_sha256);
-          assert.deepEqual(this.receipt.failures,[]);return {bundle_and_sources_unchanged:true};}]])await this.step(name,fn);
+          const extra=this.boundary?await this.boundary.immutability():{};
+          assert.deepEqual(this.receipt.failures,[]);return {bundle_and_sources_unchanged:true,...extra};}]])await this.step(name,fn);
       this.receipt.status='passed';await this.write();
     }catch(error){await this.finishFailure(error);process.exitCode=1;}
     finally {clearTimeout(watchdog);
