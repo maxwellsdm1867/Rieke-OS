@@ -894,6 +894,14 @@ navigation, metadata, trace, selection or mutation authority. Unknown,
 unarmed, duplicate, redirected, missing, failed and late reads fail closed.
 The generic global navigation refusal remains in force.
 
+The observer starts at the unique visible Recording hierarchy inside the
+Incoming browser. At each level it matches exactly one direct branch button
+by the source field and value in its title, then checks those title lines,
+visibility and enabled state. It descends only through that button's parent
+and its one visible direct child group. The expected epoch or retained tail
+must belong to that exact group. Candidate request and membership checks
+remain independent of the DOM selector.
+
 On both subsequent frozen visits, Collapse all closes retained branches
 when needed. ArrowRight must expand closed branches in the active Incoming
 hierarchy without targeting Whole cell tags. No display exception applies
@@ -943,6 +951,12 @@ and cross-session/page observations cannot qualify a match. Local page IDs and
 initiator stacks are observations, not proof of a React component's ownership.
 Synchronous markers surround existing pin and Workbench actions, incoming-browser
 visibility and context validation; they add no UI wait or asynchronous DOM probe.
+
+When a frozen visit fails, the diagnostic ledger includes a closed stage
+name and up to four available line/column coordinates from the two local
+harness files. This diagnostic record omits raw stacks, error text, arguments,
+URLs and absolute paths. Missing frames confer no authority. The original
+workflow rejection still propagates.
 
 On failure, `task05-refusal-ledger.json` is exclusively written and hash-bound
 within the existing shared five-second diagnostic deadline, before sanitized DOM

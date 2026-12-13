@@ -180,3 +180,25 @@ test('response arrival prevents cancellation even with delayed body and conflict
   p.emit('requestfinished',req);assert.equal(a.receipt.failures.length,1);
   release(Buffer.from('{}'));await Promise.all(s.pending);assert.equal(s.requestObservations[0].transport_state,'failed');
 });
+test('frozen failure diagnostics retain closed stages and bounded local coordinates without stack contents',()=>{
+  const d=new BoundaryDiagnostics(),file=path.resolve(__dirname,'../e2e/organization-source-boundary.cjs');
+  const stack=['Error: secret arguments https://example.invalid/?auth=secret',
+    '    at other (/private/foreign/organization-source-boundary.cjs:33:44)',
+    '    at renderer (https://example.invalid/organization-source-boundary.cjs:55:66)',
+    '    at hidden (file://'+file+':55:66)',
+    ...Array.from({length:8},()=>`    at async SourceBoundary.expandPageBranch (${file}:901:12)`)].join('\n');
+  d.frozenFailure('cell-button',{stack});
+  const result=d.snapshot().frozen_failure;
+  assert.equal(result.stage,'cell-button');assert.equal(result.frames.length,4);
+  for(const frame of result.frames)assert.deepEqual(frame,{file:'organization-source-boundary.cjs',line:901,column:12});
+  assert.ok(!JSON.stringify(result).includes('secret'));
+  d.frozenFailure('unknown/secret',{get stack(){throw Error('secret');}});
+  assert.deepEqual(d.snapshot().frozen_failure,{stage:'unknown',frames:[]});
+});
+test('a workflow failure records its precise stage and preserves the original rejection',async()=>{
+  const s=new SourceBoundary({},{});let original;
+  s.frozenVisit=async()=>{s.frozenStage='cell-display';original=Error('secret');throw original;};
+  await assert.rejects(s.frozen('frozen-first'),error=>error===original);
+  const result=s.diagnostics.snapshot().frozen_failure;
+  assert.equal(result.stage,'cell-display');assert.ok(result.frames.length);assert.ok(!JSON.stringify(result).includes('secret'));
+});

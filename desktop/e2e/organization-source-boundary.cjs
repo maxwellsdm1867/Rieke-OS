@@ -318,11 +318,29 @@ class BoundaryDiagnostics {
       method:event.request.method,url_sha256:digest(raw),body_sha256:typeof body==='string'?digest(body):null,
       body_available:!event.request.hasPostData||typeof body==='string',type:event.initiator?.type,frames});
   }
+  frozenFailure(stage,error){
+    // Emit only a closed stage and bounded local source coordinates. Stack
+    // strings may contain arbitrary request content or caller arguments.
+    const allowed=/^(?:main-entry|workbench|context|split-tree|tree-page|hierarchy-owner|(?:date|cell|block)-(?:button|receipt|action|expanded|children)|cell-display|target-leaf|trace|epoch-list|audit|save)$/;
+    const frames=[];
+    try{
+      const stack=error?.stack;
+      if(typeof stack==='string')for(const line of stack.slice(0,16384).split('\n').slice(1,41)){
+        if(frames.length===4)break;
+        const match=/^ +at (?:async )?(?:[\w.$<>]+ \()?(.+):([1-9]\d{0,5}):([1-9]\d{0,5})\)?$/.exec(line);
+        if(!match)continue;
+        for(const name of ['organization-source-boundary.cjs','organization-acceptance.e2e.cjs']){
+          if(match[1]===path.join(__dirname,name))frames.push({file:name,line:Number(match[2]),column:Number(match[3])});
+        }
+      }
+    }catch{/* Missing stack evidence never replaces the original failure. */}
+    this.failure={stage:typeof stage==='string'&&allowed.test(stage)?stage:'unknown',frames};
+  }
   snapshot(){
     const matches=(row,other)=>row.session_id===other.session_id&&row.page_id===other.page_id&&row.method===other.method&&
       row.url_sha256===other.url_sha256&&row.body_sha256===other.body_sha256&&other.body_available;
     return {format:'disco-task05-refusal-diagnostics',version:1,authority:'diagnostic-only',truncated:this.truncated,
-      markers:this.markers,attachments:this.attachments,initiators:this.initiators,transports:this.transports,requests:this.requests.map(row=>{
+      ...(this.failure?{frozen_failure:this.failure}:{}),markers:this.markers,attachments:this.attachments,initiators:this.initiators,transports:this.transports,requests:this.requests.map(row=>{
         const candidates=this.initiators.filter(other=>matches(row,other));
         const unique=candidates.length===1&&this.requests.filter(other=>matches(other,candidates[0])).length===1;
         return {...row,initiator_correlation:unique?{status:'unique',ordinal:candidates[0].ordinal}:
@@ -816,6 +834,7 @@ class SourceBoundary {
         }
         return true;
       },{timeout:remaining()});
+      this.frozenStage='cell-display';
       const proof=this.cellDisplayProof(action);
       const aside=run.browser.locator('aside.inspection-metadata[aria-label="Selection details"]:visible');
       const tags=aside.locator('section.annotation-tags[aria-label="Shared cell and epoch tags"]:visible');
@@ -882,15 +901,19 @@ class SourceBoundary {
       const tree=run.browser.getByRole('tree',{name:'Recording hierarchy',exact:true});
       assert.equal(await tree.count(),1);assert.ok(await tree.isVisible());return tree;
     };
-    let tree=await ready(),selector=':scope';const ancestors=[];
+    this.frozenStage='hierarchy-owner';
+    let level=await ready();const ancestors=[];
     for(const [field,value] of path){
       // branchTooltip supplies the source value, unlike the potentially repeated label.
       const source='Source value: '+JSON.stringify(value);
-      selector+=` > li.ht-branch:has(> button[title^="Field: ${field}"][title*='${source}'])`;
+      this.frozenStage=field+'-button';
       ancestors.push(digest(JSON.stringify({field,present:true,value})));
-      const branch=tree.locator(selector+' > button[aria-expanded]');
+      // Playwright's nested relative :has did not preserve the branch
+      // match. Descend only through this exact button's own child group.
+      const branch=level.locator(`:scope > li.ht-branch > button[aria-expanded][title^="Field: ${field}"][title*='${source}']`);
       const verify=async()=>{
-        assert.equal(await branch.count(),1);assert.ok(await branch.isVisible()&&await branch.isEnabled());
+        assert.equal(await branch.count(),1,'Expected one frozen '+field+' branch button');
+        assert.ok(await branch.isVisible()&&await branch.isEnabled(),'Frozen '+field+' branch is not actionable');
         const parts=(await branch.getAttribute('title')).split('\n');
         assert.equal(parts[0],'Field: '+field);assert.ok(parts.includes(source));
       };
@@ -898,6 +921,7 @@ class SourceBoundary {
       const expanded=await branch.getAttribute('aria-expanded');
       if(expanded!=='true'){
         assert.equal(expanded,'false');assert.ok(run.keys.length<8,'Frozen expansion limit');
+        this.frozenStage=field+'-receipt';
         const record=await a.poll(()=>{
           assert.deepEqual(a.receipt.failures,[]);
           const read=this.requestObservations.filter(row=>row.session_id===run.session&&row.page===run.page&&
@@ -921,21 +945,27 @@ class SourceBoundary {
         assert.deepEqual(node.path,ancestors);assert.equal(node.value,value);assert.equal(node.count,field==='date'?63:cell.epoch_ids.length);
         if(field==='cell')assert.ok((await branch.locator('.ht-value').textContent()).includes(cell.label));
         if(field==='date')assert.ok((await branch.locator('.ht-value').textContent()).includes(value));
+        this.frozenStage=field+'-action';
         if(run.method==='ArrowRight')await branch.press('ArrowRight',{timeout:remaining()});
         else if(field==='cell')await this.clickFrozenCell(run,branch,cell,path[0][1],parent.revision,ancestors,remaining);
         else await branch.click({timeout:remaining()});
         await a.poll(async()=>await branch.getAttribute('aria-expanded')==='true',{timeout:remaining()});
-        tree=await ready();await verify();assert.equal(await branch.getAttribute('aria-expanded'),'true');
+        this.frozenStage=field+'-expanded';
+        await ready();await verify();assert.equal(await branch.getAttribute('aria-expanded'),'true');
         run.keys.push({field,value,epoch_uuid:identity,request_id:record.request_id,response_sha256:record.sha256,key:run.method,before:false,after:true});
       }
-      selector+=' > ul.ht-children';
+      this.frozenStage=field+'-children';
+      level=branch.locator('xpath=..').locator(':scope > ul.ht-children[role="group"]');
+      assert.equal(await level.count(),1,'Expected one frozen '+field+' child group');
+      assert.ok(await level.isVisible(),'Frozen '+field+' child group is hidden');
     }
-    const leaf=tree.locator(`[data-epoch-uuid="${identity}"]`);
+    this.frozenStage='target-leaf';
+    const leaf=level.locator(`:scope > li.ht-leaf > button[data-epoch-uuid="${identity}"]`);
     const target=oracle.cells.find(item=>item.uuid===epoch.cell_uuid);
     // Collapse all can retain the previously displayed last page. Only its
     // exact visible B tail may authorize ordinary backward paging.
     if(!await leaf.count()&&identity===target.epoch_ids[0]&&target.epoch_ids.length===61){
-      const tail=tree.locator(`[data-epoch-uuid="${target.epoch_ids[60]}"]`);
+      const tail=level.locator(`:scope > li.ht-leaf > button[data-epoch-uuid="${target.epoch_ids[60]}"]`);
       assert.equal(await tail.count(),1);assert.ok(await tail.isVisible()&&await tail.isEnabled());
       const previous=tail.locator('xpath=../..').getByRole('button',{name:'Previous Epochs page',exact:true});
       assert.equal(await previous.count(),1);assert.ok(await previous.isVisible()&&await previous.isEnabled());
@@ -1006,6 +1036,7 @@ class SourceBoundary {
     return {session_id:session,focus_epoch_uuid:oracle.cells[1].epoch_ids[0],focus_position:62,unselected_epochs:63,pages:receipts};
   }
   async treePage(oracle,cellIndex,offset,selected=false) {
+    if(this.frozenWindowActive)this.frozenStage='tree-page';
     const a=this.a,cell=oracle.cells[cellIndex],expected=cell.epoch_ids.slice(offset,offset+60);
     assert.ok(expected.length);
     let tree=await a.waitForHierarchyReady(),leaf=tree.locator(`[data-epoch-uuid="${expected[0]}"]`);
@@ -1285,6 +1316,11 @@ class SourceBoundary {
     return {...witness,artifact:{path:label+'-main-ready.json',sha256:digest(JSON.stringify(witness,null,2)+'\n')}};
   }
   async frozen(label) {
+    this.frozenStage='main-entry';
+    try{return await this.frozenVisit(label);}
+    catch(error){this.diagnostics.frozenFailure(this.frozenStage,error);throw error;}
+  }
+  async frozenVisit(label) {
     const a=this.a;this.phase='main-entry';const entryStart=this.sequence;
     await showProjectSidebar(a.page);
     const pin=a.page.locator(`[data-protocol-shortcut="${this.pinId}"]:visible button.protocol-nav`);
@@ -1294,12 +1330,14 @@ class SourceBoundary {
     this.diagnostics.marker('pin-aria-current-observed',a.session,this.phase);
     const mainReady=await this.mainReady(label,entryStart);this.phase='frozen-open';
     const openingStart=this.sequence;
+    this.frozenStage='workbench';
     this.frozenWindowActive=true;
     this.diagnostics.marker('workbench-click-start',a.session,this.phase);
     await a.page.getByRole('tab',{name:'Workbench',exact:true}).click();
     this.diagnostics.marker('workbench-click-returned',a.session,this.phase);
     const browser=a.page.getByLabel('Incoming epoch browser',{exact:true});await browser.waitFor();
     this.diagnostics.marker('incoming-browser-visible',a.session,this.phase);
+    this.frozenStage='context';
     // A retained Workbench may reuse its observed, unchanged context in this
     // session. A cold process must provide its own preparation/context receipt.
     if(!this.contextRecord||this.contextRecord.session_id!==a.session)await this.contextAfter(openingStart);
@@ -1311,6 +1349,7 @@ class SourceBoundary {
     const context=this.context;this.phase='frozen-browse';this.diagnostics.marker('browse-start',a.session,this.phase);
     assert.equal(await browser.getByRole('button',{name:'Select all',exact:true}).count(),0);
     assert.equal(await browser.getByRole('button',{name:'Remove from pin',exact:true}).count(),0);
+    this.frozenStage='split-tree';
     await browser.getByRole('button',{name:'Split tree',exact:true}).click();
     assert.ok(['frozen-first','frozen-return','reopened-frozen'].includes(label));
     const run=this.branchNavigation={browser,context,contextRecord:this.contextRecord,label,method:label==='frozen-first'?'click':'ArrowRight',
@@ -1325,7 +1364,9 @@ class SourceBoundary {
     const witness=[];
     for(const [cell,offset] of [[0,0],[0,60],[1,0]])witness.push(await this.treePage(this.second.oracle,cell,offset));
     exactMembership(witness.flatMap(rows=>rows.map(row=>row.uuid)),ids(this.second.oracle),'Frozen visible UUIDs');
+    this.frozenStage='trace';
     const trace=await this.trace(this.second.oracle,this.second.receipt.h5_sha256,context);
+    this.frozenStage='epoch-list';
     // Exercise epochBrowserSource's frozen list path, in addition to tree reads.
     await browser.getByRole('button',{name:'Epochs',exact:true}).click();
     const listFocus=await this.browseFrozenList(browser,context,openingStart);
@@ -1336,6 +1377,7 @@ class SourceBoundary {
       return new Set(seen).size===63?rows:false;
     });
     await Promise.all(this.pending);
+    this.frozenStage='audit';
     const {reads,bound}=this.auditFrozen(openingStart);
     const pages=bound.filter(row=>row.path==='/api'+context.root+'/epochs'&&new URL(row.url).searchParams.has('cell_uuid'));
     const all=new Set();for(const row of pages) {
@@ -1354,6 +1396,7 @@ class SourceBoundary {
       non_navigation_requests:reads.filter(row=>!bound.includes(row)).map(row=>({request_id:row.request_id,
         role:frozenNonNavigationRole(row,context,this.pinId),path:row.path,method:row.method})),
       visible_epoch_ids:ids(this.second.oracle),candidate_read_requests:bound.map(row=>({request_id:row.request_id,path:row.path,method:row.method})),trace};
+    this.frozenStage='save';
     await this.save(label+'-frozen',result);await a.screenshot(label);
     this.auditCellDisplays(openingStart);assert.deepEqual(a.receipt.failures,[]);
     this.branchNavigation=null;this.frozenWindowActive=false;return result;

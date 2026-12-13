@@ -84,16 +84,20 @@ function fixture(fault='',method='click'){
     };
     return {...node(),getAttribute:async name=>name==='aria-expanded'?String(open):
       'Field: '+field+'\nSource value: '+JSON.stringify(fault==='wrong-branch'?'other':value),
-      isEnabled:async()=>fault!=='disabled',locator:()=>node(field==='date'?date:cell.label),
+      isEnabled:async()=>fault!=='disabled',locator:q=>q==='xpath=..'?{locator:child=>{
+        assert.equal(child,':scope > ul.ht-children[role="group"]');
+        return {...tree,count:async()=>fault==='duplicate-group'?2:1,isVisible:async()=>fault!=='hidden-group'};
+      }}:node(field==='date'?date:cell.label),
       click:async()=>gesture('click'),press:async key=>gesture(key)};
   }
   let tail=fault==='retained-tail';
   const tree={...node(),locator:selector=>{
-    if(selector.startsWith('[data-epoch')){
+    if(selector.startsWith(':scope > li.ht-leaf > button[data-epoch')){
       if(selector.includes(epochs[60].uuid))return {...node(),locator:()=>({getByRole:(_,{name})=>({...node(),click:async()=>{tail=false;calls.push(name);}})})};
       return {...node(),count:async()=>tail?0:1};
     }
-    const fields=[...selector.matchAll(/Field: (date|cell|block)/g)];
+    assert.ok(selector.startsWith(':scope > li.ht-branch > button[aria-expanded]'));
+    const fields=[...selector.matchAll(/Field: (date|cell|block)/g)];assert.equal(fields.length,1);
     return branch(fields.at(-1)[1]);
   }};
   const tags={...node(),getByRole:(_,{name})=>node('',name==='Tag cell'&&fault!=='no-composer'?1:0),
@@ -123,7 +127,7 @@ for(const mode of ['normal','delayed-leaf','delayed-display'])test('two mouse ce
   assert.equal(f.s.mouseAction,null);
   f.annotation(f.cells[1]);assert.ok(f.a.receipt.failures.length);
 });
-for(const fault of ['iframe','wrong-epoch','wrong-count','wrong-target','revision','tags','extra','missing-field','query','method','body',
+for(const fault of ['duplicate-group','hidden-group','iframe','wrong-epoch','wrong-count','wrong-target','revision','tags','extra','missing-field','query','method','body',
   'redirect','redirect-to','controller','phase','session','wrong-context','duplicate','transport','pending','http',
   'missing-leaf','wrong-leaf','stale-leaf','no-display','hidden','no-composer','loading','placeholder','not-empty','stale-ui',
   'wrong-metric','alert','wrong-branch','wrong-branch-count','disabled','wrong-mode','not-expanded'])
