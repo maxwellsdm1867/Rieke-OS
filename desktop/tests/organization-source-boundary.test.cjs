@@ -118,9 +118,15 @@ test('second fixture byte and regular-file seals are rechecked without execution
   const g=gate();g.harness_files={'tools/organization_e2e_fixture.py':receipt.generator_sha256};
   g.second_fixture={directory:second,namespace:value.namespace,h5_sha256:receipt.h5_sha256,
     oracle_sha256:receipt.oracle_sha256,fixture_receipt_sha256:hash(receiptBytes)};
-  const a={gate:g,args:{'fixture-directory':other},oracle:oracle(),fixtureReceipt:{h5_sha256:'f'.repeat(64),parser_preflight:receipt.parser_preflight}};
+  const a={root:directory,receipt:{failures:[]},gate:g,args:{'fixture-directory':other},oracle:oracle(),fixtureReceipt:{h5_sha256:'f'.repeat(64),parser_preflight:receipt.parser_preflight}};
   const scenario=new SourceBoundary(a,{verifyManagedLibrary:()=>{throw Error('Execution forbidden');}});
   assert.equal((await scenario.fixture()).disjoint_scientific_identities,true);
+  const staged=await scenario.stageSecond();scenario.second.managed={path:path.join(second,'synthetic.h5')};
+  const witness=scenario.second.staged;await scenario.fixture();assert.equal(scenario.second.staged,witness);
+  assert.equal(await scenario.stagedInput(),staged);
+  assert.equal((await scenario.immutability()).staged_second_input_unchanged,true);
+  fs.chmodSync(staged,0o600);fs.writeFileSync(staged,'drift');fs.chmodSync(staged,0o400);
+  await assert.rejects(scenario.immutability(),/sealed B/);
   for(const [name,original] of [['synthetic.h5',bytes],['oracle.json',oracleBytes],['fixture-receipt.json',receiptBytes]]) {
     fs.appendFileSync(path.join(second,name),'changed');await assert.rejects(scenario.fixture());fs.writeFileSync(path.join(second,name),original);
   }

@@ -725,11 +725,21 @@ scientific identities, different H5 hashes, the same recorded Protocol ID and
 the original 63-epoch/2-cell/256-sample/10-kHz/pA oracle. Equal labels, timestamps
 and sample values are intentional; UUIDs and source hashes identify each input.
 
+Before the second chooser, Task05 copies sealed B exclusively (no link or rename)
+to the fresh owned run root's `task05-input/synthetic-task05-b.h5`, using
+`COPYFILE_EXCL` and mode `0400`. Existing staging is refused. The canonical,
+regular, single-link file must hash to sealed B before the chooser and at final
+immutability; fixture refresh preserves its witness. Sealed A/B remain unchanged.
+This fixed basename avoids the product's intentional experiment-name collision
+refusal when both original fixtures are named `synthetic.h5`.
+
 After B completes, the managed-library verifier requires exactly the sealed A
 and B hashes in the registry. It independently checks both canonical source
 paths, file hashes, library ownership and sole owned-project consumer; a third
 or foreign entry fails. The B job's storage receipt must identify B. This bounded
-companion-source option is used only by the v5 second-import step; default
+companion-source option requires B at `recordings/<B-sha>/synthetic-task05-b.h5`
+and A at `recordings/<A-sha>/synthetic.h5`, with no arbitrary basename option.
+It is used only by the v5 second-import step; default
 baseline and first-import verification still require exactly one source.
 
 Ordinary UI imports A, runs an empty-All search and saves that selection through

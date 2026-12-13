@@ -68,7 +68,7 @@ async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,source
   await canonicalDirectory(projectPath,'Owned project');
   assert.equal(path.dirname(projectPath),projectsRoot,'Project must be an immediate owned child');
   const library=path.join(projectsRoot,'recordings'),directory=path.join(library,sourceSha256);
-  const source=path.join(directory,'synthetic.h5');
+  const source=path.join(directory,companionSourceSha256===undefined?'synthetic.h5':'synthetic-task05-b.h5');
   assert.equal(storage?.kind,'managed_library');assert.equal(storage.verified,true);
   assert.equal(storage.path,source,'Managed source must be the exact synthetic library file');
   assert.equal(storage.library_path,library);assert.equal(storage.sha256,sourceSha256);
@@ -89,8 +89,9 @@ async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,source
   assert.equal(registry.format,'disco-managed-recordings');assert.equal(registry.version,2);
   assert.deepEqual(Object.keys(registry.recordings||{}).sort(),expectedHashes.sort(),'Only the exact sealed recording set may be registered');
   for(const hash of expectedHashes) {
-    const entry=registry.recordings[hash],retained=path.join(library,hash,'synthetic.h5');
-    assert.equal(entry.path,`recordings/${hash}/synthetic.h5`);
+    const basename=companionSourceSha256!==undefined&&hash===sourceSha256?'synthetic-task05-b.h5':'synthetic.h5';
+    const entry=registry.recordings[hash],retained=path.join(library,hash,basename);
+    assert.equal(entry.path,`recordings/${hash}/${basename}`);
     assert.equal(entry.owner_kind,'library');assert.equal(entry.owner_library_uuid,marker.library_uuid);
     assert.deepEqual(entry.consumers,[{project_uuid:projectUuid,project_directory:path.basename(projectPath)}],
       'Library consumer must identify exactly the owned project');

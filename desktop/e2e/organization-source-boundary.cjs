@@ -260,9 +260,39 @@ class SourceBoundary {
     assert.equal(digest(oracleBytes),spec.oracle_sha256);
     const input=path.join(directory,'synthetic.h5');assert.equal(digest(await readBound(input,16*1024*1024)),spec.h5_sha256);
     const oracle=JSON.parse(oracleBytes);validateFixturePair(a.oracle,oracle);
-    this.second={directory,receipt,oracle,input,managed:this.second?.managed};
+    this.second={directory,receipt,oracle,input,managed:this.second?.managed,staged:this.second?.staged};
     return {first_sha256:a.fixtureReceipt.h5_sha256,second_sha256:receipt.h5_sha256,
       second_oracle_sha256:receipt.oracle_sha256,disjoint_scientific_identities:true};
+  }
+  async stagedInput() {
+    const root=this.a.root;
+    assert.ok(typeof root==='string'&&path.isAbsolute(root)&&path.resolve(root)===root,'Canonical owned run root required');
+    assert.equal(await fs.realpath(root),root,'Owned run root must not traverse links');
+    assert.ok((await fs.lstat(root)).isDirectory(),'Owned run root must be a directory');
+    const directory=path.join(root,'task05-input'),input=path.join(directory,'synthetic-task05-b.h5');
+    assert.equal(this.second.staged?.path,input,'Exact Task05 staged input required');
+    assert.equal(await fs.realpath(directory),directory,'Staging directory must not traverse links');
+    assert.ok((await fs.lstat(directory)).isDirectory(),'Regular staging directory required');
+    const stat=await fs.lstat(input);
+    assert.ok(stat.isFile()&&stat.nlink===1,'Staged input must be a regular single-link file');
+    assert.equal(stat.mode&0o777,0o400,'Staged input must remain read-only');
+    assert.equal(this.second.staged.sha256,this.second.receipt.h5_sha256);
+    assert.equal(digest(await readBound(input,16*1024*1024)),this.second.receipt.h5_sha256,'Staged input differs from sealed B');
+    return input;
+  }
+  async stageSecond() {
+    const root=this.a.root;
+    assert.ok(typeof root==='string'&&path.isAbsolute(root)&&path.resolve(root)===root,'Canonical owned run root required');
+    assert.equal(await fs.realpath(root),root,'Owned run root must not traverse links');
+    assert.ok((await fs.lstat(root)).isDirectory(),'Owned run root must be a directory');
+    assert.equal((await fs.lstat(this.second.input)).nlink,1,'Sealed B must not be hard-linked');
+    assert.equal(digest(await readBound(this.second.input,16*1024*1024)),this.second.receipt.h5_sha256);
+    const directory=path.join(root,'task05-input'),input=path.join(directory,'synthetic-task05-b.h5');
+    await fs.mkdir(directory,{mode:0o700}); // Existing staging, including aliases, is refused.
+    await fs.copyFile(this.second.input,input,fs.constants.COPYFILE_EXCL);
+    await fs.chmod(input,0o400);
+    this.second.staged={path:input,sha256:this.second.receipt.h5_sha256};
+    return this.stagedInput();
   }
   observePage(page) {
     if(this.pages.has(page))return;this.pages.add(page);
@@ -449,13 +479,13 @@ class SourceBoundary {
       renderer_page_request_id:receipt.request_id,keyboard_action:'ArrowDown'};
   }
   async importSecond() {
-    const a=this.a;this.phase='second-import';await this.fixture();
+    const a=this.a;this.phase='second-import';await this.fixture();await this.stageSecond();
     await showProjectSidebar(a.page);
     const oldJobs=(await a.api('/api/jobs')).jobs;assert.equal(oldJobs.length,1);
     await a.page.getByRole('button',{name:'Data stores',exact:true}).click();
     await a.page.getByRole('button',{name:'Import H5s',exact:true}).click();
     const chooser=a.page.waitForEvent('filechooser');await a.page.getByRole('button',{name:'Browse H5 files',exact:true}).click();
-    a.assertActive();await (await chooser).setFiles(this.second.input);
+    a.assertActive();await (await chooser).setFiles(await this.stagedInput());
     const job=await a.poll(async()=>{
       const jobs=(await a.api('/api/jobs')).jobs;assert.ok(jobs.length<=2);
       const added=jobs.filter(row=>!oldJobs.some(old=>old.job_uuid===row.job_uuid));assert.ok(added.length<=1);
@@ -472,7 +502,7 @@ class SourceBoundary {
     assert.deepEqual(detail.parser.warnings,[{code:'experiment_identity_restored',parser_uuid:this.second.oracle.animal_uuid,source_uuid:this.second.oracle.experiment_uuid}]);
     const review=a.page.locator('dialog.import-review-dialog[open]:visible');await review.waitFor();assert.equal(await review.count(),1);
     await review.getByRole('button',{name:'Done reviewing',exact:true}).click();await review.waitFor({state:'hidden'});
-    return {source_sha256:job.source_sha256,catalog_epochs:126,catalog_cells:4,main:await this.mainSnapshot()};
+    return {source_sha256:job.source_sha256,staged_input:{...this.second.staged},catalog_epochs:126,catalog_cells:4,main:await this.mainSnapshot()};
   }
   async contextAfter(after) {
     const a=this.a,root=`/api/protocols/${this.pinId}/workbench`;
@@ -599,10 +629,10 @@ class SourceBoundary {
     return {main:await this.live('reopened-main'),frozen:await this.frozen('reopened-frozen')};
   }
   async immutability() {
-    await this.fixture();assert.ok(this.second.managed);
+    await this.fixture();assert.ok(this.second.managed);await this.stagedInput();
     assert.equal(digest(await readBound(this.second.managed.path,16*1024*1024)),this.second.receipt.h5_sha256);
     await Promise.all(this.pending);assert.deepEqual(this.a.receipt.failures,[]);
-    return {second_fixture_and_managed_source_unchanged:true};
+    return {second_fixture_and_managed_source_unchanged:true,staged_second_input_unchanged:true};
   }
 }
 
