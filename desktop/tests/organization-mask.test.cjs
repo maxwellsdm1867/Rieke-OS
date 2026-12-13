@@ -6,6 +6,7 @@ const {test}=require('node:test');
 const {EventEmitter}=require('node:events');
 const {compileFunction}=require('node:vm');
 const {createRequire}=require('node:module');
+const {createHash}=require('node:crypto');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs');
 const {Acceptance,argumentsFrom,armMaskDownload,canonicalMask,negativeMasks,MASK}=compileFunction(
@@ -96,7 +97,7 @@ test('a write requires one same-page initiation, including on expected failures'
 });
 
 test('focused curation binds the exact UUID, revision chain and sole changed decision',async()=>{
-  for(const fault of ['focus','revision','tag','profile',null]) {
+  for(const fault of ['focus','revision','tag','profile','event-missing','event-nonnull',null]) {
     const a=instance();
     a.oracle={epochs:[{uuid:'target'}]};
     a.state={profile_uuid:'profile',query_revision:'old',epochs:[{included:true,reviewed:false,review_state:'unreviewed',revision:0,tags:[]}]};
@@ -105,11 +106,49 @@ test('focused curation binds the exact UUID, revision chain and sole changed dec
     a.page.locator=()=>({getAttribute:async()=>'open',getByRole:()=>({waitFor:async()=>{},click:async()=>{
       const req=request('/curation',{epoch_uuids:[fault==='focus'?'other':'target'],changes,
         expected_revisions:{target:0},query_revision:'old'});
-      a.page.emit('request',req);respond(a,req,{event_uuid:'event',query_revision:'new',curation_revisions:{target:1}});
+      const result={event_uuid:fault==='event-nonnull'?'event':null,query_revision:'new',curation_revisions:{target:1}};
+      if(fault==='event-missing')delete result.event_uuid;
+      a.page.emit('request',req);respond(a,req,result);
     }})});
     a.maskSnapshot=async()=>({profile_uuid:fault==='profile'?'other':'profile',query_revision:fault==='revision'?'old':'new',
       epochs:[{included:true,reviewed:true,...changes,revision:1,tags:fault==='tag'?['changed']:[]}]});
     if(fault)await assert.rejects(a.curateMask(0,changes));else await a.curateMask(0,changes);
+  }
+});
+
+test('valid mask chooser import requires explicit null event and exact committed receipt',async t=>{
+  const directory=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'mask-import-receipt-')));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const name='mixed-before.json',filename=path.join(directory,name);
+  const mask={format:'recording-selection-mask',version:1,protocol_uuid:protocol,
+    source_revisions:['f'.repeat(64)],epochs:Array.from({length:63},(_,n)=>({epoch_uuid:'epoch-'+n,included:n!==59&&n!==61}))};
+  const bytes=JSON.stringify(mask);fs.writeFileSync(filename,bytes);
+  for(const fault of ['event-missing','event-nonnull','stale','count','included','body','status',null]) {
+    const a=instance();a.downloads=directory;
+    a.hashes={[name]:createHash('sha256').update(bytes).digest('hex')};
+    a.state={query_revision:'before'};
+    let closed=false;
+    const dialog={getByRole:()=>({click:async()=>{}}),locator:()=>({filter:()=>({waitFor:async()=>{}})})};
+    a.maskDialog=async()=>dialog;a.closeMask=async value=>{assert.equal(value,dialog);closed=true;};
+    a.page.waitForEvent=async event=>{
+      assert.equal(event,'filechooser');
+      return {setFiles:async file=>{
+        assert.equal(file,filename);
+        const req=request('/masks/import',{mask,query_revision:fault==='body'?'other':'before'});
+        const result={event_uuid:fault==='event-nonnull'?'event':null,
+          query_revision:fault==='stale'?'before':'after',
+          imported_count:fault==='count'?62:63,included_count:fault==='included'?60:61};
+        if(fault==='event-missing')delete result.event_uuid;
+        a.page.emit('request',req);respond(a,req,result,fault==='status'?201:200);
+      }};
+    };
+    if(fault)await assert.rejects(a.submitMask(name),assert.AssertionError);
+    else {
+      const row=await a.submitMask(name);
+      assert.equal(row.value.event_uuid,null);assert.equal(row.request_id,1);assert.equal(row.session_id,'s');
+      assert.equal(a.maskWrites.length,1);assert.equal(closed,true);
+    }
+    assert.equal(fs.readFileSync(filename,'utf8'),bytes);
   }
 });
 

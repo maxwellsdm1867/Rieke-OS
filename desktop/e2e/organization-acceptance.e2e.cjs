@@ -839,7 +839,8 @@ class Acceptance {
       if(n===0)await review.getByRole('button',{name:'Mark focused epoch reviewed',exact:true}).click();
       else await box.click(); // The state changes only after the server commits.
     });
-    assert.equal(row.status,200);assert.ok(row.value.event_uuid);
+    // Curation persists through its revision receipt, without an audit event.
+    assert.equal(row.status,200);assert.equal(row.value.event_uuid,null);
     assert.deepEqual(row.posted.epoch_uuids,[id]);assert.deepEqual(row.posted.changes,changes);
     assert.deepEqual(row.posted.expected_revisions,{[id]:before.epochs[n].revision});
     assert.equal(row.posted.query_revision,before.query_revision);
@@ -937,7 +938,7 @@ class Acceptance {
       assert.equal(row.status,error?400:200);
       if(error)assert.equal(row.value.error,error);
       else {
-        assert.ok(row.value.event_uuid);assert.equal(row.value.imported_count,63);
+        assert.equal(row.value.event_uuid,null);assert.equal(row.value.imported_count,63);
         assert.equal(row.value.included_count,61);assert.notEqual(row.value.query_revision,this.state.query_revision);
       }
     }
