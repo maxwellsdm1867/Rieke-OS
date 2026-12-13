@@ -648,6 +648,19 @@ test('Quit transport observations qualify only after complete actual shutdown pr
     assert.ok(calls.indexOf(step)<calls.indexOf('final-observation'));
   assert.equal(app.quitDelivered,true);assert.equal(a.app,null);assert.ok(!calls.includes('fallback'));
 });
+for(const mode of ['cancelled','timeout'])test('failed mask success fence still permits exactly one ordinary cleanup Quit: '+mode,async()=>{
+  const {a,calls}=quitFixture({transportError:false});a.mask=true;a.deadline=Date.now()+10000;
+  a.budget=cap=>Math.min(cap,5);
+  a.page=Object.assign(new EventEmitter(),a.page,{setDefaultTimeout:()=>{}});a.observePage(a.page);
+  const req={url:()=> 'http://127.0.0.1:1234/api/epochs/owned/trace',method:()=> 'GET',resourceType:()=> 'fetch',failure:()=>({errorText:'net::ERR_ABORTED'})};
+  a.page.emit('request',req);if(mode==='cancelled')a.page.emit('requestfailed',req);
+  const error=await a.successfulQuit().then(()=>null,error=>error);assert.ok(error);
+  assert.equal(calls.filter(value=>value==='normal-quit').length,0);
+  a.write=async()=>{};a.captureFailureDiagnostics=async()=>({status:'unavailable'});a.owner.stopObservation=async()=>{};
+  await a.finishFailure(error);
+  assert.equal(calls.filter(value=>value==='normal-quit').length,1);assert.equal(a.receipt.status,'failed');
+  assert.equal(a.receipt.failure_cleanup.status,'passed');assert.ok(a.receipt.failures.some(row=>row.kind==='mask-request-observation'));
+});
 test('failure cleanup preserves the first failed disconnect when the next observation closes late',async()=>{
   const {a,app,calls}=quitFixture({fault:'socket-unconfirmed',transportError:false}),writes=[];
   a.captureFailureDiagnostics=async()=>({status:'unavailable'});

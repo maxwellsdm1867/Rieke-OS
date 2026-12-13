@@ -636,3 +636,46 @@ scenario contains no SQLite or MAT export, supplies no baseline receipt, and
 does not change the scientific coverage adapter. Focused source controls are
 `node --test desktop/tests/organization-mask.test.cjs desktop/tests/organization-provenance.test.cjs`
 and `python -m unittest python.tests.test_organization_mask_readback`.
+
+The mask scenario alone records admitted request lifecycles from initiation.
+Successful completion requires both the terminal request-finished event and the
+bounded, parsed response body. A response/body alone, an empty fence or a saved
+download never replaces an action's required fresh renderer witness. The actual
+new desktop-service session is read and validated before mask page observation
+attaches, including on cold reopen; requests never acquire a different session
+after initiation. The canonical regular service record must match the exact
+packaged Python executable/entry and candidate source/version. Fresh ownership
+captures bracket a repeated unchanged record read, bind the backend's PID/birth
+and direct current-Electron ancestry, and prove its exact loopback listener.
+One shared 45-second startup bound permits an otherwise validated backend to
+finish binding its listener; changed or unavailable process identity fails.
+The receipt retains the observed backend/root births and session. Baseline v1/v2 retains its request categories and body-error
+verdicts without these new lifecycle or fence prerequisites.
+
+Before mask focus/page changes, curation/import actions, Overview/cell navigation,
+cell-scope clearing, split-tree transitions and Save JSON mask, the controller
+waits for admitted outstanding requests. It also waits after focus control
+readiness and committed curation/download readback. Each fence has one five-second
+budget capped by the existing work deadline, includes matching requests initiated
+while it waits, and admits at most 2,048 lifecycle records for the run. It uses
+event completion rather than sleeps or browser-wide network idle. The observer
+stays attached after a fence resolves. The fence proves only completion of the
+observed request set, not that no future request can begin.
+
+Cancellation (including ERR_ABORTED), missing bodies, invalid JSON, oversized
+bodies, timeouts, pending reads losing their page/session, and navigation/closure
+while reads remain pending are permanent failures. Old-owner requests cannot be
+silently filtered out of a fence. Late success, body failure or cancellation never
+clears a previous failure. No body refetch, diagnostic request retrigger, action
+retry, interception, held response or product cancellation change is used.
+Failure receipts retain bounded method/path (without host/query), request/session/
+owner identity, resource type, response status, action label and event ordering;
+raw bodies, headers, URLs and error payloads are not copied into these diagnostics.
+Observed main-frame navigation is recorded without asserting that it caused a
+body-read error. Playwright's generic navigation hint is not causal evidence.
+
+Only successful mask first/final Quit steps use the completion fence before the
+existing ordinary Quit path, followed by a final check for late/incomplete reads.
+Failure cleanup calls ordinary Quit directly: a failed or expired fence cannot
+block its delivery or turn a failed run green. Every original scientific readback,
+download, process, socket, admission and native cleanup requirement remains.

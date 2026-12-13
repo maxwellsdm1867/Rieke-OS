@@ -29,7 +29,175 @@ function request(endpoint,posted) {
 }
 function respond(a,req,value={},status=200) {
   a.page.emit('response',{request:()=>req,status:()=>status,body:async()=>Buffer.from(JSON.stringify(value))});
+  a.page.emit('requestfinished',req);
 }
+
+const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
+function response(a,req,body) {
+  a.page.emit('response',{request:()=>req,status:()=>200,body:()=>body});
+}
+test('mask fence starts at initiation and requires both body and terminal request completion',async()=>{
+  const a=instance(),req=request('/masks/export');a.page.emit('request',req);
+  let released=false;const fence=a.awaitObservedReads('before-navigation').then(()=>{released=true;});
+  await Promise.resolve();assert.equal(released,false);
+  response(a,req,Promise.resolve(Buffer.from('{}')));await Promise.all(a.pending);
+  assert.equal(released,false,'Body success alone is not terminal completion');
+  a.page.emit('requestfinished',req);await fence;
+  assert.equal(released,true);assert.deepEqual(a.receipt.mask_observation_fences[0].awaited_request_ids,[1]);
+});
+test('terminal event alone cannot release a delayed body or successful Quit',async()=>{
+  const a=instance(),req=request('/masks/export'),body=deferred();let quits=0;
+  a.quit=async()=>{quits++;return 'quit';};a.page.emit('request',req);response(a,req,body.promise);
+  a.page.emit('requestfinished',req);const done=a.successfulQuit();
+  await Promise.resolve();assert.equal(quits,0);
+  body.resolve(Buffer.from('{}'));assert.equal(await done,'quit');assert.equal(quits,1);
+});
+test('fence incorporates a new request initiated while it waits',async()=>{
+  const a=instance(),first=request('/masks/export'),second=request('/epochs?anchor_uuid=next'),body=deferred();
+  a.page.emit('request',first);response(a,first,body.promise);a.page.emit('requestfinished',first);
+  let released=false;const fence=a.awaitObservedReads('navigation').then(()=>{released=true;});
+  a.page.emit('request',second);body.resolve(Buffer.from('{}'));await Promise.all(a.pending);
+  assert.equal(released,false);respond(a,second);await fence;
+  assert.deepEqual(a.receipt.mask_observation_fences[0].awaited_request_ids,[1,2]);
+});
+test('request cancellation is permanent before response and after a prior completed fence',async()=>{
+  for(const late of [false,true]) {
+    const a=instance(),req=request('/masks/export');req.failure=()=>({errorText:'net::ERR_ABORTED secret'});
+    a.page.emit('request',req);
+    if(late){respond(a,req);await a.awaitObservedReads('completed');}
+    a.page.emit('requestfailed',req);
+    await assert.rejects(a.awaitObservedReads('next'));
+    if(!late){respond(a,req);await Promise.all(a.pending);}
+    await assert.rejects(a.maskResponse(0,'/masks/export'));
+    assert.equal(a.receipt.failures[0].message,'request-cancelled');assert.ok(!JSON.stringify(a.receipt).includes('secret'));
+  }
+});
+test('unread body retains sanitized request provenance and cannot be replaced by later success',async()=>{
+  const a=instance(),req=request('/masks/export?secret=query');
+  // Use the existing generic trace category to exercise the failure branch from attempt 4.
+  req.url=()=>base+'/epochs/owned/trace?secret=query';
+  a.page.emit('request',req);a.page.emit('requestfinished',req);
+  response(a,req,Promise.reject(Error('response.body Network.getResponseBody http://secret-host/?credential=x')));
+  await Promise.all(a.pending);await assert.rejects(a.awaitObservedReads('next'));
+  const failure=a.receipt.failures[0];assert.equal(failure.kind,'observed-response-read');
+  assert.equal(failure.path,new URL(req.url()).pathname);assert.equal(failure.request_id,1);
+  assert.equal(failure.session_id,'s');assert.equal(failure.status,200);assert.equal(failure.resource_type,'fetch');
+  assert.equal(failure.message,'response-body-unavailable');assert.ok(!JSON.stringify(a.receipt).includes('secret'));
+  const later=request('/masks/export');a.page.emit('request',later);respond(a,later);await Promise.all(a.pending);
+  await assert.rejects(a.awaitObservedReads('still-failed'));
+});
+test('a synchronously unavailable body is also permanent evidence',async()=>{
+  const a=instance(),req=request('/masks/export');a.page.emit('request',req);
+  a.page.emit('response',{request:()=>req,status:()=>200,body:()=>{throw Error('Network.getResponseBody');}});
+  a.page.emit('requestfinished',req);await Promise.all(a.pending);
+  await assert.rejects(a.awaitObservedReads('missing-body'));assert.equal(a.receipt.failures[0].message,'response-body-unavailable');
+});
+for(const mode of ['page','session','close','navigation'])test('incomplete request cannot disappear after owner loss: '+mode,async()=>{
+  const a=instance(),page=a.page,req=request('/masks/export');page.emit('request',req);
+  if(mode==='page')a.page=new EventEmitter();
+  if(mode==='session')a.session='different';
+  if(mode==='close')page.emit('close');
+  if(mode==='navigation'){const frame={};page.mainFrame=()=>frame;page.emit('framenavigated',frame);}
+  await assert.rejects(a.awaitObservedReads('owner-check'));
+  assert.ok(a.receipt.failures.length);assert.equal(a.maskRequestStates.size,1);
+  // Late success cannot erase the original failure, including owner changes with no close event.
+  page.emit('response',{request:()=>req,status:()=>200,body:async()=>Buffer.from('{}')});page.emit('requestfinished',req);
+  await Promise.all(a.pending);await assert.rejects(a.awaitObservedReads('late'));
+});
+test('a headerless request times out once, blocks the action, and cannot be revived',async()=>{
+  const a=instance(),req=request('/masks/export');a.page.emit('request',req);
+  await assert.rejects(a.awaitObservedReads('timeout',{timeout:5}),/completion deadline/);
+  let actions=0;await assert.rejects(a.maskWrite('/masks/import',async()=>{actions++;}));assert.equal(actions,0);
+  respond(a,req);await Promise.all(a.pending);await assert.rejects(a.awaitObservedReads('late-complete'));
+});
+test('baseline retains body errors but has no new ledger, cancellation verdict or fence',async()=>{
+  const a=new Acceptance({}),page=new EventEmitter();Object.assign(a,{page,session:'baseline'});a.observePage(page);
+  const req={url:()=>base+'/epochs/owned/trace',method:()=> 'GET'};page.emit('request',req);
+  a.mask=true;page.emit('requestfailed',req);page.emit('close');a.mask=false;
+  assert.equal(a.maskRequestStates.size,0);assert.deepEqual(a.receipt.failures,[]);
+  a.budget=()=>{throw Error('Baseline must not gain a fence');};await a.awaitObservedReads('baseline');
+  a.quit=async()=> 'baseline-quit';assert.equal(await a.successfulQuit(),'baseline-quit');
+  page.emit('response',{request:()=>req,status:()=>200,json:async()=>{throw Error('Network.getResponseBody');}});
+  await Promise.all(a.pending);assert.equal(a.receipt.failures[0].kind,'observed-response-read');
+});
+test('mask lifecycle is captured at initiation and survives later selector changes',async()=>{
+  const a=instance(),req=request('/masks/export');a.page.emit('request',req);a.mask=false;
+  a.page.emit('requestfailed',req);assert.equal(a.receipt.failures[0].stage,'request-failed');
+});
+function serviceBindingFixture(t,fault) {
+  const directory=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'mask-observer-session-')));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
+  const old='11111111-1111-4111-8111-111111111111',current='22222222-2222-4222-8222-222222222222';
+  const file=path.join(directory,'desktop-service.json'),a=new Acceptance({scenario:MASK}),bundle=path.join(directory,'Disco.app');
+  const rootExe=path.join(bundle,'Contents/MacOS/Disco'),python=path.join(bundle,'Contents/Resources/runtime/python/bin/python3.11');
+  const entry=path.join(bundle,'Contents/Resources/runtime/application/python/workspace_desktop.py');
+  for(const filename of [rootExe,python,entry]){fs.mkdirSync(path.dirname(filename),{recursive:true});fs.writeFileSync(filename,'inert source control; never executed');}
+  const source='a'.repeat(40),version='0.2.17';
+  Object.assign(a,{bundle,userData:directory,session:old,firstSession:old,deadline:Date.now()+10000,protocol,
+    gate:{candidate_commit:source,valid_until:new Date(Date.now()+10000).toISOString()},manifest:{source_commit:source,application_version:version},process:{pid:1001}});
+  a.poll=async fn=>{const value=await fn();assert.ok(value,'Owned service did not become ready');return value;};
+  const page=new EventEmitter();page.setDefaultTimeout=()=>{};page.url=()=>base;
+  const req=request('/masks/export');
+  a.app={rootCreated:1000,assertHealthy:()=>{},firstWindow:async()=>page,verifyRendererSecurity:async()=>page.emit('request',req)};
+  const service={pid:1002,executable:python,entry,session_id:current,source_commit:source,application_version:version,port:4000};
+  if(fault==='old-session')service.session_id=old;
+  if(fault==='pid')service.pid=999;
+  if(fault==='source')service.source_commit='b'.repeat(40);
+  if(fault==='version')service.application_version='0.0.0';
+  if(fault==='executable')service.executable=rootExe;
+  if(fault==='entry')service.entry=rootExe;
+  fs.writeFileSync(file,JSON.stringify(service));let captures=0;
+  a.owner={rootPid:1001,rootCreated:1000,errors:[],capture:async()=>{
+    captures++;
+    if(fault==='record-changed'&&captures===1)fs.writeFileSync(file,JSON.stringify({...service,port:4001}));
+    return [{pid:1001,created:fault==='root-birth'?999:1000,ppid:process.pid,executable:rootExe},
+      {pid:1002,created:fault==='birth'&&captures===2?2001:2000,ppid:fault==='parent'?99:1001,executable:python,
+        ports:[4000],listeners:fault==='missing-listener'?[]:[{host:fault==='foreign-listener'?'0.0.0.0':'127.0.0.1',port:4000}]}];
+  }};
+  return {a,page,req,current,captures:()=>captures};
+}
+test('new service session is bound to the fresh owned backend before early restored-page requests',async t=>{
+  const {a,page,req,current,captures}=serviceBindingFixture(t);
+  await a.bindLaunchSession();assert.equal(captures(),2);assert.equal(page.listenerCount('request'),0);
+  await a.bindRenderer();assert.equal(a.maskRequestStates.get(1).row.session_id,current);assert.equal(a.session,current);
+  assert.equal(a.receipt.mask_service_bindings[0].created,2000);assert.equal(a.receipt.mask_service_bindings[0].owned_loopback_listener,true);
+  respond(a,req);await a.awaitObservedReads('bound');
+  const launch=Acceptance.prototype.launch.toString();
+  assert.ok(launch.indexOf('if(this.mask)await this.bindLaunchSession()')<launch.indexOf('await this.bindRenderer()'));
+});
+for(const fault of ['old-session','pid','birth','root-birth','source','version','executable','entry','parent','foreign-listener','missing-listener','record-changed'])
+  test('early service binding refuses '+fault+' before observer attachment',async t=>{
+    const {a,page}=serviceBindingFixture(t,fault);await assert.rejects(a.bindLaunchSession());
+    assert.equal(page.listenerCount('request'),0);assert.equal(a.session,a.firstSession);
+  });
+for(const bytes of [Buffer.from('{bad'),Buffer.alloc(2*1024*1024+1)])test('mask observation refuses malformed or oversized body '+bytes.length,async()=>{
+  const a=instance(),req=request('/masks/export');a.page.emit('request',req);response(a,req,Promise.resolve(bytes));
+  a.page.emit('requestfinished',req);await Promise.all(a.pending);
+  await assert.rejects(a.awaitObservedReads('body-invalid'));assert.equal(a.receipt.failures[0].stage,'body-read');
+});
+test('focus action waits before changing epochs and does not return at checkbox readiness alone',async()=>{
+  const a=instance(),first=request('/masks/export'),prior=deferred(),next=deferred(),calls=[];
+  a.oracle={epochs:Array.from({length:61},(_,index)=>({uuid:'epoch-'+index}))};
+  const trace=request('/epochs/epoch-0/trace');
+  a.waitForHierarchyReady=async()=>({locator:selector=>({isVisible:async()=>false,click:async()=>{
+    calls.push('focus');a.page.emit('request',trace);response(a,trace,next.promise);a.page.emit('requestfinished',trace);
+  }})});
+  a.expandTo=async()=>calls.push('expand');a.selectedOnPage=async()=>['epoch-0'];
+  a.page.getByRole=()=>({isVisible:async()=>true,isEnabled:async()=>true,isChecked:async()=>true});
+  a.poll=async fn=>{const value=await fn();assert.ok(value);return value;};
+  a.page.emit('request',first);response(a,first,prior.promise);a.page.emit('requestfinished',first);
+  let finished=false;const focus=a.focusMaskEpoch(0,true).then(()=>{finished=true;});
+  await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(calls,[]);
+  prior.resolve(Buffer.from('{}'));await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['expand','focus']);assert.equal(finished,false);
+  next.resolve(Buffer.from('{}'));await focus;assert.equal(finished,true);
+});
+test('a read started during ordinary Quit cannot produce a successful mask Quit receipt',async()=>{
+  const a=instance(),req=request('/masks/export');let quits=0;
+  a.quit=async()=>{quits++;a.page.emit('request',req);return {};};
+  await assert.rejects(a.successfulQuit());assert.equal(quits,1);
+  assert.equal(a.receipt.failures[0].stage,'unfinished-at-quit');
+});
 
 test('selector preserves baseline identity and distinct 16-step scenario',()=>{
   const baseline=new Acceptance(argumentsFrom(cli)).receipt;
