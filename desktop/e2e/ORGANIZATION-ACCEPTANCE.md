@@ -400,8 +400,15 @@ work-phase probe captures an exact canonical runtime/python/bin/python3.11
 row immediately when discovered in either the bundle or descendant scan.
 Require stable PID, creation time, parent, real UID and executable, actual
 HOME and effective preferences, all endpoints, applicable socket proofs,
-non-zombie status and final stable identity. The ordinary environment
-observation policy still applies. No second inventory attempt is made.
+non-zombie status and final stable identity. The iterator's cached executable
+and creation time are insufficient. On the pinned Darwin psutil 7.2.2 runtime,
+use independent new Process handles before and after the single inventory
+and at every later sighting. Compare the kernel PID/birth tuple, reported
+creation time, real UID, parent, known live status and exact direct native
+image from _proc.exe(). An empty, denied or unavailable image cannot be
+replaced by an argv guess. The ordinary guarded environment observation
+policy still applies, using the same direct identity checks on fresh
+handles under the original deadline. No second inventory attempt is made.
 A missing process during the snapshot, a zombie, an incomplete observation
 or a contradictory rediscovery fails the probe. The fully verified row
 continues to participate in descendant discovery, ordinary JS validation,

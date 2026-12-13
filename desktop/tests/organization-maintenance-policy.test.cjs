@@ -47,7 +47,8 @@ time.monotonic=lambda:clock; time.sleep=sleep
 class Proc:
     def __init__(self,row):
         self.row=row; self.pid=row['pid']; self.reads=0
-        self._proc=types.SimpleNamespace(create_time=self.kernel_birth)
+        self._ident=(self.pid,row['created'])
+        self._proc=types.SimpleNamespace(create_time=self.kernel_birth,exe=self.exe)
         self.info={'pid':self.pid,'ppid':row['ppid'],'create_time':row['created'],'exe':row['exe']}
     def kernel_birth(self,*,monotonic):
         assert monotonic is True
@@ -55,9 +56,10 @@ class Proc:
     def create_time(self):
         if self.pid in gone:raise Gone()
         if mode=='identity-denied' and self.pid in mutated_pids:raise Denied('secret argv')
-        self.reads+=1
+        # A PID birth change outlives any one psutil handle.
+        self.row['birth_reads']=self.row.get('birth_reads',0)+1
         if mode=='reuse-after-read' and self.pid in mutated_pids:return self.row['created']+1
-        return self.row['created']+(1 if self.row.get('reuse_after_first') and self.reads>1 else 0)
+        return self.row['created']+(1 if self.row.get('reuse_after_first') and self.row['birth_reads']>1 else 0)
     def ppid(self): return self.row['ppid']+(1 if mode=='parent-change' and self.pid in mutated_pids else 0)
     def uids(self): return types.SimpleNamespace(real=os.getuid()+(1 if self.row.get('foreign_uid') or mode=='uid-change' and self.pid in mutated_pids else 0))
     def status(self):
@@ -162,6 +164,8 @@ def process(pid):
     if mode.startswith('refusal-') and pid!=100:forbidden()
     if pid==300 and mode=='no-initial-identity':raise Gone('secret argv')
     if pid not in processes or pid in gone:raise Gone()
+    if spec.get('database') and pid in (150,200) and not spec.get('mysql'):
+        return Proc(processes[pid].row)
     return processes[pid]
 psutil.Process=process; psutil.process_iter=lambda fields:[p for p in processes.values() if p.pid not in gone]
 if mode.startswith('project-'):

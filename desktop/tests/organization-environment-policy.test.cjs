@@ -145,28 +145,52 @@ class Gone(Exception):pass
 class Zombie(Gone):pass
 class Denied(Exception):pass
 events=[]
+fresh_count=0
 class Proc:
-    def __init__(self,pid,ppid,filename):
-        self.pid=pid;self.filename=filename;self.parent=ppid
+    def __init__(self,pid,ppid,filename,number=0):
+        self.pid=pid;self.filename=filename;self.parent=ppid;self.number=number
+        self._ident=(pid,pid+900+(1 if mode=='kernel-reuse' and number==2 else 0))
+        self._proc=types.SimpleNamespace(exe=self.direct_image)
+        self.cached_image=filename
+        self.cached_time=pid+1000
         self.info={'pid':pid,'ppid':ppid,'exe':filename,'create_time':pid+1000}
-        self.finished=False
+        self.finished=number>=2
     def create_time(self):
         if self.pid==200:
             if mode=='initial-gone':raise Gone('secret')
             if mode=='initial-zombie':raise Zombie('secret')
             if mode=='final-zombie' and self.finished:raise Zombie('secret')
             if mode=='reused' and self.finished:return 999
-        return self.pid+1000
-    def ppid(self):return 1 if self.pid==200 and self.finished and mode=='ppid' else self.parent
-    def uids(self):return types.SimpleNamespace(real=os.getuid()+int(self.pid==200 and mode=='uid'))
-    def exe(self):return '/foreign' if self.pid==200 and self.finished and mode=='changed' else self.filename
+            if mode=='rediscovery-reused' and self.number>=3:return 999
+        return self.cached_time
+    def ppid(self):
+        if mode=='rediscovery-parent' and self.number>=3:return 7
+        return 1 if self.pid==200 and self.finished and mode=='ppid' else self.parent
+    def uids(self):return types.SimpleNamespace(real=os.getuid()+int(self.pid==200 and (mode=='uid' or mode=='rediscovery-uid' and self.number>=3)))
+    def exe(self):
+        # A cached public answer can look correct after exec, and public
+        # fallback can return argv[0] when the direct image is unavailable.
+        if self.number:events.append(('public-exe',self.number))
+        return self.cached_image
+    def direct_image(self):
+        events.append(('direct-image',self.number))
+        if mode=='changed' and self.finished:return '/foreign'
+        if mode=='initial-drift' and self.number==1:return '/foreign'
+        if mode=='rediscovery-drift' and self.number>=3:return '/foreign'
+        if mode=='empty-image' or mode=='rediscovery-empty' and self.number>=3:return ''
+        if mode=='denied-image' or mode=='retry-image' and self.number>=2:raise Denied('secret')
+        if mode=='missing-image' and self.number==2:raise Gone('secret')
+        if mode=='alias-image':return self.filename+'/../python3.11'
+        return self.filename
     def status(self):
+        if mode=='rediscovery-zombie' and self.number>=3:return 'zombie'
         if self.pid==200 and mode=='status-zombie':return 'zombie'
         if self.pid==200 and mode=='status-denied':raise Denied('secret')
         return 'running'
     def environ(self):
         events.append(('env',self.pid))
         if self.pid==200:
+            if mode in ('retry-image','retry-success') and self.number==1:raise Denied('secret')
             if mode=='env-zombie':raise Zombie('secret')
             if mode=='env-gone':raise Gone('secret')
             if mode=='late-gone' and iteration>1:raise Gone('secret')
@@ -194,13 +218,29 @@ def processes(fields):
     if iteration==first:
         yield worker
         events.append(('past-worker',iteration))
+    if iteration>first and mode.startswith('rediscovery-'):yield worker
     if iteration>first and mode.startswith('contradictory-'):
         worker.info[mode.split('-')[1]]=1 if mode!='contradictory-exe' else None
         yield worker
     if iteration>=2:yield leaf
 psutil=types.ModuleType('psutil');psutil.NoSuchProcess=Gone;psutil.ZombieProcess=Zombie;psutil.AccessDenied=Denied
 psutil.STATUS_ZOMBIE='zombie';psutil.STATUS_DEAD='dead';psutil.CONN_LISTEN='LISTEN'
-psutil.Process=lambda pid:{100:root,200:worker,300:leaf}[pid]
+def fresh(pid):
+    global fresh_count
+    if pid!=200:return {100:root,300:leaf}[pid]
+    fresh_count+=1
+    events.append(('fresh',fresh_count))
+    if mode=='same-handle':return worker
+    if mode=='initial-lookup' and fresh_count==1:raise Gone('secret')
+    if mode=='final-lookup' and fresh_count==2:raise Zombie('secret')
+    if mode=='rediscovery-denied' and fresh_count>=3:raise Denied('secret')
+    if mode=='rediscovery-missing' and fresh_count>=3:raise Gone('secret')
+    current=Proc(200,100,worker_exe,fresh_count)
+    if mode=='no-adapter':del current._proc.exe
+    return current
+sys.platform='darwin'
+psutil.__version__='7.2.2' if mode!='wrong-adapter' else '0'
+psutil.Process=fresh
 psutil.process_iter=processes;sys.modules['psutil']=psutil
 observation={'phase':'quitting' if mode=='quit' else 'work','singletons':[],'session':'00000000-0000-4000-8000-000000000001'}
 if mode!='unreviewed':
@@ -222,13 +262,33 @@ for(const mode of ['first-scan','second-scan','late-gone','unreviewed','quit','o
     assert.deepEqual(worker.sockets,['/owned/home/worker.sock']);
     assert.deepEqual(events.filter(([,pid])=>pid===200),[['env',200],['network',200]]);
     const now=['first-scan','second-scan','late-gone'].includes(mode);
+    assert.deepEqual(events.filter(([name])=>name==='direct-image'||name==='fresh'||name==='public-exe'),
+      now?[['fresh',1],['direct-image',1],['fresh',2],['direct-image',2]]:[]);
     assert.equal(events.findIndex(([name,pid])=>name==='network'&&pid===200)<events.findIndex(([name])=>name==='past-worker'),now);
   });
 for(const mode of ['initial-gone','initial-zombie','env-gone','env-zombie','env-foreign','preferences','network-gone','network-zombie',
   'network-denied','status-zombie','status-denied','final-zombie','changed','uid','ppid','reused','foreign-child',
-  'contradictory-exe','contradictory-ppid','contradictory-create_time'])
+  'contradictory-exe','contradictory-ppid','contradictory-create_time','initial-drift','kernel-reuse','initial-lookup',
+  'final-lookup','empty-image','missing-image','denied-image','alias-image','no-adapter','wrong-adapter','same-handle',
+  'rediscovery-uid','rediscovery-parent','rediscovery-drift','rediscovery-reused','rediscovery-denied','rediscovery-empty',
+  'rediscovery-zombie','rediscovery-missing'])
   test('no partial bundled Python observation or hidden descendant: '+mode,()=>{
     const result=pythonSweep(mode);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
     assert.match(result.stderr,mode==='foreign-child'?/Unexpected descendant executable/:mode==='env-zombie'?
       /Owned environment observation unconfirmed/:/Bundled Python snapshot/);
   });
+test('cached iterator rediscovery uses a new direct identity, never a second environment or network sweep',()=>{
+  const result=pythonSweep('rediscovery-stable');assert.equal(result.status,0,result.stderr);
+  const events=JSON.parse(result.stderr);
+  assert.deepEqual(events.filter(([name])=>name==='direct-image'||name==='public-exe'),
+    [['direct-image',1],['direct-image',2],['direct-image',3],['direct-image',4]]);
+  assert.deepEqual(events.filter(([,pid])=>pid===200),[['env',200],['network',200]]);
+});
+test('guarded permission recovery retains the direct executable proof on every handle',()=>{
+  const result=pythonSweep('retry-success');assert.equal(result.status,0,result.stderr);
+  const events=JSON.parse(result.stderr);
+  assert.deepEqual(events.filter(([name])=>name==='direct-image'||name==='public-exe'),
+    [['direct-image',1],['direct-image',2],['direct-image',3],['direct-image',4]]);
+  assert.deepEqual(events.filter(([,pid])=>pid===200),[['env',200],['env',200],['network',200]]);
+  const denied=pythonSweep('retry-image');assert.notEqual(denied.status,0);assert.equal(denied.stdout,'');
+});

@@ -73,7 +73,7 @@ def stable(process, item, executable):
     assert process.uids().real == os.getuid(), 'Process user changed'
     assert os.path.realpath(process.exe()) == executable, 'Process executable changed'
 
-def observed_environment(process, item, executable, deadline=None):
+def observed_environment(process, item, executable, deadline=None, verify=stable):
     # Darwin can report KERN_PROCARGS2 EINVAL as AccessDenied as a process
     # exits. An error is never proof of exit or of inherited isolation.
     attempts = 0
@@ -86,7 +86,7 @@ def observed_environment(process, item, executable, deadline=None):
         try:
             current = psutil.Process(process.pid)
             assert current.pid == process.pid, 'Process PID changed'
-            stable(current, item, executable)
+            verify(current, item, executable)
             return current
         except psutil.ZombieProcess as error:
             fail(stage, error)
@@ -131,8 +131,8 @@ def observed_environment(process, item, executable, deadline=None):
             fail('environment-deadline', denied)
         time.sleep(min(.01, remaining))
 
-def isolated(process, item, executable, deadline=None):
-    env = observed_environment(process, item, executable, deadline)
+def isolated(process, item, executable, deadline=None, verify=stable):
+    env = observed_environment(process, item, executable, deadline, verify)
     result = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
     assert result['HOME'] == home, 'Owned helper HOME differs'
     effective = result['RIEKE_PREFERENCES_DIR']
@@ -833,6 +833,20 @@ if root_pid:
 python_path = (os.path.join(bundle, 'Contents/Resources/runtime/python/bin/python3.11')
                if database and root_pid > 0 and observation['phase'] == 'work' else None)
 python_snapshots = {}
+def python_verifier(discovery, identity):
+    # psutil 7.2.2 process_iter reuses handles. A fresh constructor obtains
+    # Darwin kernel birth in _ident. The public exe() may guess from argv.
+    def verify(current, item, executable):
+        assert sys.platform == 'darwin' and psutil.__version__ == '7.2.2'
+        assert current is not discovery and current.pid == item['pid']
+        assert type(identity) is tuple and len(identity) == 2 and identity[0] == item['pid']
+        assert type(identity[1]) in (int, float) and 0 < identity[1] < 253402300800
+        assert current._ident == identity and current.create_time() == item['create_time']
+        assert current.ppid() == item['ppid'] and current.uids().real == os.getuid()
+        assert current.status() in ('running', 'sleeping', 'idle', 'stopped')
+        assert current._proc.exe() == executable == python_path
+    return verify
+
 def discovered_row(process, item, exe, operation=None):
     assert item['pid'] not in python_snapshots, 'Bundled Python snapshot duplicated'
     if python_path is not None and exe == python_path == item['exe'] and operation is None:
@@ -843,24 +857,28 @@ def discovered_row(process, item, exe, operation=None):
             assert type(ppid) is int and 0 < ppid < 2**31
             assert type(created) in (int, float) and 0 < created < 253402300800
             assert pid not in python_snapshots
-            stable(process, item, exe)
+            identity = process._ident
+            verify = python_verifier(process, identity)
+            current = psutil.Process(pid)
+            verify(current, item, exe)
             stage = 'isolation'
-            isolation = isolated(process, item, exe)
+            isolation = isolated(current, item, exe, verify=verify)
             stage = 'endpoints'
-            network = endpoints(process)
+            network = endpoints(current)
             stage = 'singleton-proofs'
-            assert not singleton_proofs(process, item, exe, network)
+            assert not singleton_proofs(current, item, exe, network)
             stage = 'final-identity'
-            assert process.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
-            stable(process, item, exe)
+            final = psutil.Process(pid)
+            assert final is not current
+            verify(final, item, exe)
             item = item.copy()
-            python_snapshots[pid] = dict(pid=pid, ppid=ppid, created=created,
-                executable=exe, isolation=isolation, **network)
+            python_snapshots[pid] = (identity, dict(pid=pid, ppid=ppid, created=created,
+                executable=exe, isolation=isolation, **network))
         except psutil.ZombieProcess:
             raise RuntimeError('Bundled Python snapshot zombie: ' + stage) from None
         except psutil.NoSuchProcess:
             raise RuntimeError('Bundled Python snapshot missing: ' + stage) from None
-        except (psutil.AccessDenied, OSError, AssertionError, ValueError):
+        except (psutil.AccessDenied, OSError, AssertionError, ValueError, AttributeError, TypeError, LookupError):
             raise RuntimeError('Bundled Python snapshot unconfirmed: ' + stage) from None
     return (process, item, exe, operation)
 
@@ -892,9 +910,14 @@ while changed:
     for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
         try:
             item = process.info
-            prior = python_snapshots.get(item['pid'])
-            if prior is not None:
-                assert (item['exe'], item['ppid'], item['create_time']) == (prior['executable'], prior['ppid'], prior['created']), 'Bundled Python snapshot changed'
+            if item['pid'] in python_snapshots:
+                try:
+                    identity, prior = python_snapshots[item['pid']]
+                    assert (item['exe'], item['ppid'], item['create_time']) == (prior['executable'], prior['ppid'], prior['created'])
+                    assert process.pid == prior['pid'] and process._ident == identity
+                    python_verifier(process, identity)(psutil.Process(prior['pid']), item, prior['executable'])
+                except Exception:
+                    raise RuntimeError('Bundled Python snapshot rediscovery unconfirmed') from None
             if mysql and item['ppid'] == mysql['project']['pid']:
                 assert not project_absences, 'Child after project absence'
                 project_child_seen = True
@@ -925,7 +948,7 @@ while changed:
 result = []
 for process, item, exe, operation in rows:
     if item['pid'] in python_snapshots:
-        result.append(python_snapshots.pop(item['pid']))
+        result.append(python_snapshots.pop(item['pid'])[1])
         continue
     try:
         stable(process, item, exe)
