@@ -972,6 +972,9 @@
           "desktop/tests/organization-transport.test.cjs",
           "desktop/tests/organization-library.test.cjs",
           "desktop/tests/organization-mask.test.cjs",
+          "desktop/tests/organization-boundary-diagnostics.test.cjs",
+          "desktop/tests/organization-frozen-branch.test.cjs",
+          "desktop/tests/organization-main-readiness.test.cjs",
           "desktop/tests/organization-source-boundary.test.cjs",
           "desktop/tests/organization-source-boundary-integration.test.cjs"
         ]
