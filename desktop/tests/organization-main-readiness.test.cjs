@@ -14,7 +14,7 @@ function fixture(){
     {...common,request_id:2,method:'POST',path:'/api/tree-pages',url:'http://localhost/api/tree-pages',posted:{protocol_uuid:protocol,counts_only:true,filters:{},splits:'date,cell,block',path:[],offset:0,limit:60,anchor_uuid:uuid(60)},completion:{status:200,sha256:'e'.repeat(64),value:{kind:'epochs',offset:60,limit:60,total:61,split_order:['date','cell','block'],revision:'f'.repeat(64),epochs:rows(60,61)}}},
     {...common,request_id:3,method:'GET',path:`/api/protocols/${protocol}/epochs`,url:`http://localhost/api/protocols/${protocol}/epochs?offset=60&limit=60&include_cells=true&cells_limit=200`,completion:{status:200,sha256:'c'.repeat(64),value:{offset:60,limit:60,total:63,query_revision:queryRevision,expected_binding_version:binding,epochs:rows(60,63)}}}
   ];
-  const dom={inspect_selected:true,panel_active:true,panel_visible:true,busy:false,error:false,disabled:false,anchor_visible:true,epoch_ids:[uuid(60)]};
+  const dom={epoch_position:'Epoch 61 of 63 matching epochs',focus_cell:false,inspect_selected:true,panel_active:true,panel_visible:true,busy:false,error:false,disabled:false,anchor_visible:true,epoch_ids:[uuid(60)]};
   return {requests,session,page,protocol,project,revision,binding,queryRevision,oracle,dom,after:0};
 }
 test('exact renderer descriptor, A tree/list and visible Inspect admit a bounded readiness witness',()=>{
@@ -52,6 +52,7 @@ for(const [name,change] of [
   ['Select-all receipt substitution',f=>{f.requests[2].url+='&selection_receipt=true';}],
   ['non-Inspector cells request',f=>{f.requests[2].url=f.requests[2].url.replace('include_cells=true','include_cells=false');}],
   ['wrong cell window',f=>{f.requests[2].url=f.requests[2].url.replace('cells_limit=200','cells_limit=20');}],
+  ['mixed anchor and offset',f=>{f.requests[2].url+='&anchor_uuid='+uuid(60);}],
   ['duplicate query field',f=>{f.requests[2].url+='&offset=60';}],
   ['filtered list',f=>{f.requests[2].url+='&cell_uuid='+uuid(200);}],
   ['wrong tree kind',f=>{f.requests[1].completion.value.kind='branches';}],
@@ -76,13 +77,15 @@ test('observer completion requires transport finish plus parsed response, and gu
 function uiFixture(){
   const f=fixture(),calls=[],leaf={count:async()=>1,isVisible:async()=>true,click:async()=>calls.push('anchor'),locator:()=>({locator:()=>({evaluateAll:async()=>f.dom.epoch_ids})})};
   const inspector={waitFor:async()=>{},getByRole:()=>({click:async()=>calls.push('split-tree')})};
+  const pin={count:async()=>1,isVisible:async()=>true,getAttribute:async()=> 'page'};
   const panel={waitFor:async()=>{},count:async()=>1,isVisible:async()=>true,locator:selector=>selector==='.epoch-inspector-mode:visible'?inspector:
+    selector==='.hierarchy-tree:visible'?{count:async()=>1}:selector.startsWith('.epoch-navigation')?{count:async()=>1,textContent:async()=>f.dom.epoch_position}:
     selector.startsWith('.hierarchy-tree:visible [data-epoch-uuid=')?leaf:{count:async()=>0}};
-  Object.assign(f.page,{getByRole:()=>({click:async()=>calls.push('inspect'),getAttribute:async()=> 'true'}),locator:()=>panel});
-  const a={page:f.page,session:f.session,project:f.project,oracle:f.oracle,receipt:{failures:[]},waitForHierarchyReady:async()=>{},poll:fn=>fn()};
-  const s=new SourceBoundary(a,{});Object.assign(s,{pinId:f.protocol,mainRevision:f.revision,binding:f.binding,requestObservations:f.requests});
+  Object.assign(f.page,{getByRole:()=>({click:async()=>calls.push('inspect'),getAttribute:async()=> 'true'}),locator:selector=>selector.startsWith('[data-protocol-shortcut')?pin:panel});
+  const a={page:f.page,session:f.session,project:f.project,oracle:f.oracle,receipt:{failures:[]},waitForHierarchyReady:async()=>{},waitForReopenedHierarchy:async()=>{},poll:fn=>fn()};
+  const s=new SourceBoundary(a,{});Object.assign(s,{phase:'main-entry',sequence:3,pinId:f.protocol,mainRevision:f.revision,binding:f.binding,requestObservations:f.requests});
   s.treePage=async()=>calls.push('tree-page');s.mainSnapshot=async()=>({binding:f.binding,query_revision:f.queryRevision});
-  s.save=async(name,proof)=>{calls.push('save');s.saved={name,proof};};return {f,s,a,calls};
+  s.save=async(name,proof)=>{calls.push('save');s.saved={name,proof};};return {f,s,a,calls,pin,panel};
 }
 test('actual Main barrier uses ordinary navigation, renderer witness and bounded saved proof before readiness marker',async()=>{
   const {s,calls}=uiFixture();const proof=await s.mainReady('frozen-first',0);
@@ -92,4 +95,93 @@ test('actual Main barrier uses ordinary navigation, renderer witness and bounded
 test('a new Main read while saving witness prevents readiness marker and arming',async()=>{
   const {s,f}=uiFixture();s.save=async()=>f.requests.push({...f.requests[2],request_id:4,transport_state:'pending',completion:undefined});
   await assert.rejects(s.mainReady('frozen-first',0),/began while saving/);assert.equal(s.diagnostics.markers.length,0);assert.equal(s.frozenWindowActive,undefined);
+});
+function auxiliary(f){
+  const cell=f.oracle.cells[1],row=f.requests[2],url=row.url.split('?')[0]+'?cell_uuid='+cell.uuid+'&limit=60&offset=0';
+  return {...row,url,request_id:4,completion:{...row.completion,value:{...row.completion.value,
+    offset:0,total:2,epochs:row.completion.value.epochs.slice(1)}}};
+}
+test('a later cell page is verified separately from the ordinary global A page',()=>{
+  const f=fixture();f.requests.push(auxiliary(f));
+  const proof=mainReadinessWitness(f);assert.equal(proof.renderer_reads[2].request_id,3);
+  assert.equal(proof.auxiliary_cell_reads[0].request_id,4);assert.equal(proof.last_main_request_id,4);
+  f.requests.splice(2,1);assert.equal(mainReadinessWitness(f),false);
+});
+for(const [name,change] of [
+  ['duplicate',r=>r.url+='&offset=0'],['extra field',r=>r.url+='&tag=x'],['selection',r=>r.url+='&selection_receipt=true'],
+  ['unknown cell',r=>r.url=r.url.replace(uuid(201),uuid(777))],['wrong cell',r=>r.completion.value.epochs[0].cell_uuid=uuid(200)],
+  ['B membership',r=>r.completion.value.epochs[0].epoch_uuid=uuid(999)],['wrong query',r=>r.completion.value.query_revision='wrong'],
+  ['wrong binding',r=>r.completion.value.expected_binding_version=9],['wrong total',r=>r.completion.value.total=63],
+  ['failed',r=>r.transport_state='failed'],['non-200',r=>r.completion.status=409],
+  ['focus chip',(_,f)=>f.dom.focus_cell=true],['position',(_,f)=>f.dom.epoch_position='Epoch 1 of 2 matching epochs']
+])test('later auxiliary cell page cannot hide '+name,()=>{
+  const f=fixture(),row=auxiliary(f);change(row,f);f.requests.push(row);assert.throws(()=>mainReadinessWitness(f));
+});
+function recoveryFixture(mode='ok'){
+  const {f,s,a,calls,pin,panel}=uiFixture();
+  const path=require('node:path'),vm=require('node:vm'),{createRequire}=require('node:module');
+  const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs'),moduleObject={exports:{}};
+  new vm.Script(require('node:fs').readFileSync(filename,'utf8')+'\nmodule.exports.TestAcceptance=Acceptance;',{filename}).runInNewContext({
+    require:createRequire(filename),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,Date,setTimeout,clearTimeout});
+  a.waitForReopenedHierarchy=moduleObject.exports.TestAcceptance.prototype.waitForReopenedHierarchy;a.budget=cap=>cap;
+  const msg='Tree metadata or membership changed; reload the root before continuing',old=f.requests[1];
+  old.phase='main-entry';
+  const body={...old.posted};delete body.anchor_uuid;
+  const stale={...old,phase:'main-entry',request_id:4,posted:{...body,revision:'a'.repeat(64)},
+    completion:{status:409,sha256:'b'.repeat(64),value:{code:'stale_tree_revision',error:msg}}};
+  const root={...old,phase:'main-entry',request_id:5,posted:body,completion:{status:200,sha256:'d'.repeat(64),value:{
+    revision:'f'.repeat(64),path:[],kind:'branches',offset:0,limit:60,total_epochs:63,split_order:old.completion.value.split_order}}};
+  const fresh={...old,phase:'main-entry',request_id:6,completion:{...old.completion,value:{...old.completion.value,total_epochs:63}}};
+  f.requests.push(stale);s.sequence=4;
+  let visible=true;
+  const retry={count:async()=>1,isVisible:async()=>true,isEnabled:async()=>mode!=='disabled',click:async opts=>{
+    assert.ok(opts.timeout>0&&!opts.force);calls.push('show-tree');visible=false;
+    if(mode!=='no-fresh')f.requests.push(root,fresh);
+    s.sequence=6;
+  }};
+  const error={isVisible:async()=>visible,count:async()=>1,textContent:async()=>mode==='unknown'?'Other Show tree':msg+' Show tree',
+    getByRole:()=>retry,waitFor:async()=>{if(mode==='repeated')visible=true;}};
+  const owner={count:async()=>1,locator:q=>q==='.ht-error'?error:{count:async()=>0},getByRole:()=>({isVisible:async()=>true})};
+  const pageLocator=f.page.locator,panelLocator=panel.locator;
+  f.page.locator=q=>q==='.hierarchy-tree:visible'?owner:q==='[role="alert"]:visible'?{count:async()=>mode==='other-error'?2:1}:pageLocator(q);
+  panel.locator=q=>q.includes('.ht-error[')?error:q.includes('.ht-preparation')&&mode==='preparing'?{count:async()=>1}:panelLocator(q);
+  if(mode==='wrong-pin')pin.getAttribute=async()=>null;
+  if(mode==='inactive')panel.isVisible=async()=>false;
+  const saved=[];s.save=async(name,value)=>{saved.push({name,value});calls.push(name);};
+  return {s,f,a,stale,root,fresh,saved,calls};
+}
+test('actual Main entry uses one ordinary stale recovery and records a fresh root and exact leaf',async()=>{
+  const {s,saved,calls}=recoveryFixture();const proof=await s.mainReady('frozen-first',0);
+  assert.deepEqual(calls,['inspect','split-tree','frozen-first-main-stale','show-tree','tree-page','anchor','frozen-first-main-ready']);
+  assert.equal(saved[0].value.status,409);assert.equal(saved[0].value.transition,'frozen-first');
+  const r=proof.hierarchy_recovery;assert.equal(r.clicks,1);assert.equal(r.session_id,proof.session_id);
+  assert.deepEqual([r.stale_request_id,r.root_request_id,r.leaf_request_id],[4,5,6]);assert.equal(r.tree_revision,proof.tree_revision);
+  assert.equal(s.frozenWindowActive,undefined);
+});
+for(const mode of ['unknown','preparing','other-error','wrong-pin','inactive','disabled','repeated','no-fresh'])
+  test('Main stale recovery refuses '+mode,async()=>{
+    const {s,calls}=recoveryFixture(mode);await assert.rejects(s.mainReady('frozen-first',0));
+    assert.equal(calls.filter(x=>x==='show-tree').length,['repeated','no-fresh'].includes(mode)?1:0);
+    assert.equal(s.diagnostics.markers.length,0);
+  });
+for(const [name,change] of [
+  ['pending',r=>r.stale.transport_state='pending'],['missing body',r=>delete r.stale.completion],
+  ['status',r=>r.stale.completion.status=400],['code',r=>r.stale.completion.value.code='other'],
+  ['message',r=>r.stale.completion.value.error+='!'],['different page',r=>r.stale.page={}],
+  ['foreign session',r=>r.stale.session_id='old'],['controller',r=>r.stale.controller_read=true],
+  ['different protocol',r=>r.stale.posted.protocol_uuid=uuid(888)],['failed transport',r=>r.stale.transport_state='failed'],
+  ['malformed revision',r=>r.stale.posted.revision='wrong'],['non-root',r=>r.stale.posted.path=['other']],
+  ['preparation',r=>r.stale.path+='/prepare'],['after arming',r=>r.s.frozenWindowActive=true],
+  ['wrong phase',r=>r.s.phase='frozen-open']
+])test('Show tree requires exact current stale authority: '+name,async()=>{
+  const r=recoveryFixture();change(r);await assert.rejects(r.s.mainReady('frozen-first',0));assert.ok(!r.calls.includes('show-tree'));
+});
+for(const [name,change] of [
+  ['wrong offset',r=>r.root.completion.value.offset=60],['pinned leaf mismatch',r=>r.fresh.posted={...r.fresh.posted,revision:'a'.repeat(64)}],
+  ['controller leaf',r=>r.fresh.controller_read=true],['old root',r=>r.root.request_id=2],
+  ['pinned root',r=>r.root.posted={...r.root.posted,revision:'a'.repeat(64)}],['failed root',r=>r.root.completion.status=409],
+  ['foreign leaf',r=>r.fresh.session_id='other'],['wrong total',r=>r.root.completion.value.total_epochs=126],
+  ['changed revision',r=>r.fresh.completion.value.revision='c'.repeat(64)]
+])test('Main rearm requires fresh post-recovery root and A leaf: '+name,async()=>{
+  const r=recoveryFixture();change(r);await assert.rejects(r.s.mainReady('frozen-first',0));assert.equal(r.s.diagnostics.markers.length,0);
 });

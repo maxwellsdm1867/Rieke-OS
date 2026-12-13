@@ -367,9 +367,71 @@ class BoundaryDiagnostics {
   }
 }
 
+const STALE_ROOT='Tree metadata or membership changed; reload the root before continuing';
+function staleRootWitness(requests,{session,page,protocol,after,label}){
+  const reads=requests.filter(row=>row.request_id>after&&row.session_id===session&&row.page===page&&
+    !row.controller_read&&row.path.startsWith('/api/tree-pages'));
+  assert.ok(reads.length,'Stale hierarchy needs current renderer evidence');
+  const stale=reads.at(-1);
+  for(const row of reads){
+    assert.equal(row.phase,'main-entry');assert.equal(row.method,'POST');assert.equal(row.path,'/api/tree-pages');
+    assert.equal(row.posted.protocol_uuid,protocol);
+    assert.equal(row.transport_state,'finished');assert.equal(row.completion.status,row===stale?409:200);
+  }
+  const {revision,splits}=stale.posted;
+  assert.match(revision,/^[0-9a-f]{64}$/);text(splits);
+  assert.deepEqual(stale.posted,{protocol_uuid:protocol,counts_only:true,filters:{},splits,path:[],offset:0,limit:60,revision});
+  assert.deepEqual(stale.completion.value,{code:'stale_tree_revision',error:STALE_ROOT});
+  assert.match(stale.completion.sha256,/^[a-f0-9]{64}$/);
+  return {session_id:session,transition:label,protocol_uuid:protocol,entry_after:after,
+    stale_request_id:stale.request_id,stale_revision:revision,splits,status:409,code:'stale_tree_revision',
+    message:STALE_ROOT,response_sha256:stale.completion.sha256,visible_control:'Show tree'};
+}
+function recoveredRootWitness(requests,{session,page,protocol},stale,tree){
+  const reads=requests.filter(row=>row.request_id>stale.before_click&&row.session_id===session&&
+    row.page===page&&!row.controller_read&&row.path.startsWith('/api/tree-pages'));
+  assert.ok(reads.length>=2&&reads.at(-1)===tree,'Fresh Main root and A leaf required after Show tree');
+  const root=reads[0],revision=root.completion.value.revision;
+  assert.deepEqual(root.posted,{protocol_uuid:protocol,counts_only:true,filters:{},splits:stale.splits,path:[],offset:0,limit:60});
+  assert.equal(root.completion.value.offset,0);assert.equal(root.completion.value.limit,60);
+  assert.equal(root.completion.value.kind,'branches');assert.deepEqual(root.completion.value.path,[]);
+  assert.notEqual(revision,stale.stale_revision,'Refresh must replace stale tree revision');
+  for(const row of reads){
+    assert.equal(row.phase,'main-entry');assert.equal(row.method,'POST');assert.equal(row.path,'/api/tree-pages');
+    assert.equal(row.posted.protocol_uuid,protocol);assert.equal(row.posted.splits,stale.splits);
+    assert.equal(row.posted.counts_only,true);assert.deepEqual(row.posted.filters,{});
+    assert.equal(row.posted.candidate_scope_revision,undefined);
+    assert.equal(row.transport_state,'finished');assert.equal(row.completion.status,200);
+    if(row.posted.revision!==undefined)assert.equal(row.posted.revision,revision);
+    assert.equal(row.completion.value.candidate_scope_revision,undefined);
+    assert.equal(row.completion.value.revision,revision);assert.equal(row.completion.value.total_epochs,63);
+    assert.equal(row.completion.value.split_order.join(','),stale.splits);
+    assert.match(row.completion.sha256,/^[a-f0-9]{64}$/);
+  }
+  return {...stale,clicks:1,root_request_id:root.request_id,root_response_sha256:root.completion.sha256,
+    tree_revision:revision,leaf_request_id:tree.request_id,leaf_response_sha256:tree.completion.sha256};
+}
+
+// InspectionCellTree can issue an independent page after the ordinary Inspector
+// list. Prove that auxiliary page separately. It can never witness global A.
+function auxiliaryCellRead(row,oracle,queryRevision,binding){
+  const query=new URL(row.url).searchParams,cell=oracle.cells.find(item=>item.uuid===query.get('cell_uuid'));
+  assert.ok(cell,'Unknown Main cell');assert.deepEqual([...query.keys()].sort(),['cell_uuid','limit','offset']);
+  assert.equal(query.get('limit'),'60');assert.ok(['0','60'].includes(query.get('offset')));
+  const offset=Number(query.get('offset')),expected=cell.epoch_ids.slice(offset,offset+60);assert.ok(expected.length);
+  assert.equal(row.transport_state,'finished');assert.equal(row.completion.status,200);
+  assert.match(row.completion.sha256,/^[a-f0-9]{64}$/);
+  const page=row.completion.value;
+  assert.equal(page.query_revision,queryRevision);assert.equal(page.expected_binding_version,binding);
+  assert.equal(page.offset,offset);assert.equal(page.limit,60);assert.equal(page.total,cell.epoch_ids.length);
+  exactMembership(page.epochs.map(item=>item.epoch_uuid),expected,'Auxiliary Main cell membership');
+  for(const item of page.epochs)assert.equal(item.cell_uuid,cell.uuid);
+  return {request_id:row.request_id,response_sha256:row.completion.sha256,cell_uuid:cell.uuid,offset};
+}
+
 // Main entry readiness is a renderer completion witness, never controller-read
 // substitution or permission for live navigation after the frozen window starts.
-function mainReadinessWitness({requests,session,page,protocol,project,revision,binding,queryRevision,oracle,dom,after=0}) {
+function mainReadinessWitness({requests,session,page,protocol,project,revision,binding,queryRevision,oracle,dom,after=0,recovery=null}) {
   assert.ok(dom.inspect_selected&&dom.panel_active&&dom.panel_visible,'Main Inspect must be active and visible');
   assert.equal(dom.busy,false,'Main hierarchy is still busy');assert.equal(dom.error,false,'Main hierarchy has an error');
   assert.equal(dom.disabled,false,'Main hierarchy controls remain disabled');
@@ -382,7 +444,10 @@ function mainReadinessWitness({requests,session,page,protocol,project,revision,b
   const latest=predicate=>relevant.filter(predicate).at(-1);
   const descriptor=latest(row=>row.path===base&&new URL(row.url).search==='?projection=browse');
   const tree=latest(row=>row.path==='/api/tree-pages');
-  const list=latest(row=>row.path===base+'/epochs');
+  const lists=relevant.filter(row=>row.path===base+'/epochs');
+  const list=lists.filter(row=>!new URL(row.url).searchParams.has('cell_uuid')).at(-1);
+  const auxiliary=lists.filter(row=>!list||row.request_id>list.request_id).map(row=>auxiliaryCellRead(row,oracle,queryRevision,binding));
+  assert.equal(dom.epoch_position,'Epoch 61 of 63 matching epochs');assert.equal(dom.focus_cell,false);
   if(!descriptor||!tree||!list)return false;
   for(const row of [descriptor,tree,list]) {
     assert.equal(row.transport_state,'finished','Main renderer read did not finish');
@@ -403,7 +468,8 @@ function mainReadinessWitness({requests,session,page,protocol,project,revision,b
   assert.ok(!params.has('include_cells')||params.get('include_cells')==='true','Inspector cells request must be true or absent');
   assert.ok(!params.has('cells_limit')||params.get('include_cells')==='true'&&params.get('cells_limit')==='200','Inspector cell window differs');
   assert.ok([...params.keys()].every(key=>params.getAll(key).length===1),'Duplicate Inspector page query field');
-  assert.ok(params.get('anchor_uuid')===anchor||params.get('offset')==='60','Main list must locate the A anchor page');
+  assert.ok(params.has('anchor_uuid')?!params.has('offset')&&params.get('anchor_uuid')===anchor:params.get('offset')==='60',
+    'Main list must locate the A anchor page');
   assert.deepEqual(tree.posted.filters,{});assert.equal(tree.posted.counts_only,true);assert.equal(tree.posted.limit,60);
   assert.equal(tree.posted.candidate_scope_revision,undefined);assert.equal(t.candidate_scope_revision,undefined);
   assert.equal(t.kind,'epochs');assert.equal(t.offset,60);assert.equal(t.limit,60);assert.equal(t.total,oracle.cells[0].epoch_ids.length);
@@ -412,6 +478,8 @@ function mainReadinessWitness({requests,session,page,protocol,project,revision,b
   for(const row of t.epochs)assert.equal(row.cell_uuid,oracle.cells[0].uuid);
   return {session_id:session,protocol_uuid:protocol,project_uuid:project,main_revision_uuid:revision,
     query_revision:queryRevision,binding_version:binding,anchor_uuid:anchor,tree_epoch_ids:treeIds,list_epoch_ids:listIds,
+    hierarchy_recovery:recovery?recoveredRootWitness(requests,{session,page,protocol},recovery,tree):null,
+    auxiliary_cell_reads:auxiliary,epoch_position:dom.epoch_position,focus_cell:dom.focus_cell,
     last_main_request_id:Math.max(...relevant.map(row=>row.request_id)),renderer_reads:[descriptor,tree,list].map(row=>({request_id:row.request_id,response_sha256:row.completion.sha256,
       reused_same_session:row.request_id<=after})),tree_revision:t.revision,outstanding_main_reads:0,visible_main_ready:true};
 }
@@ -737,6 +805,40 @@ class SourceBoundary {
     await panel.waitFor();
     const inspector=panel.locator('.epoch-inspector-mode:visible');await inspector.waitFor();
     await inspector.getByRole('button',{name:'Split tree',exact:true}).click();
+    const session=a.session,page=a.page,protocol=this.pinId;
+    const checkPin=async()=>{
+      assert.equal(this.phase,'main-entry');assert.ok(!this.frozenWindowActive);assert.deepEqual(a.receipt.failures,[]);
+      assert.equal(a.session,session);assert.equal(a.page,page);assert.equal(this.pinId,protocol);
+      const pin=page.locator(`[data-protocol-shortcut="${protocol}"]:visible button.protocol-nav`);
+      assert.equal(await pin.count(),1);assert.ok(await pin.isVisible());assert.equal(await pin.getAttribute('aria-current'),'page');
+      assert.equal(await page.getByRole('tab',{name:'Inspect',exact:true}).getAttribute('aria-selected'),'true');
+      assert.equal(await panel.count(),1);assert.ok(await panel.isVisible());
+      assert.equal(await panel.locator('.hierarchy-tree:visible').count(),1);
+      assert.equal(await panel.locator('.ht-preparation:visible, .inspection-focus-chip:visible').count(),0);
+    };
+    let recovery=null;
+    await a.waitForReopenedHierarchy({beforeRefresh:async({retry,remaining})=>{
+      assert.equal(recovery,null);assert.ok(['frozen-first','frozen-return','reopened-frozen'].includes(label));
+      const staleUI=async()=>{
+        await checkPin();
+        assert.equal(await page.locator('[role="alert"]:visible').count(),1);
+        const error=panel.locator('.hierarchy-tree:visible .ht-error[role="alert"]:visible');
+        assert.equal(await error.count(),1);
+        assert.equal((await error.textContent({timeout:remaining()})).replace(/\s+/g,' ').trim(),STALE_ROOT+' Show tree');
+        assert.equal(await panel.locator('.ht-scroll[aria-busy="true"], .ht-loading:visible').count(),0);
+        assert.ok(await retry.isVisible()&&await retry.isEnabled());
+      };
+      await staleUI();
+      const observe=()=>staleRootWitness(this.requestObservations,{session,page,protocol,after,label});
+      await a.poll(()=>this.requestObservations.every(row=>row.session_id!==session||row.page!==page||row.controller_read||
+        !row.path.startsWith('/api/tree-pages')||row.transport_state==='failed'||row.transport_state==='finished'&&row.completion),
+        {timeout:remaining()});
+      const stale=observe();
+      await this.save(label+'-main-stale',stale);
+      await staleUI();assert.deepEqual(observe(),stale);
+      recovery={...stale,before_click:this.sequence};
+    }});
+    await checkPin();
     await this.treePage(a.oracle,0,60);
     await panel.locator(`.hierarchy-tree:visible [data-epoch-uuid="${anchor}"]`).click();
     const comparison=await this.mainSnapshot();assert.equal(comparison.binding,this.binding);
@@ -744,7 +846,11 @@ class SourceBoundary {
       assert.deepEqual(a.receipt.failures,[]);
       await a.waitForHierarchyReady();
       const leaf=panel.locator(`.hierarchy-tree:visible [data-epoch-uuid="${anchor}"]`);
-      const dom={inspect_selected:await a.page.getByRole('tab',{name:'Inspect',exact:true}).getAttribute('aria-selected')==='true',
+      await checkPin();
+      const position=panel.locator('.epoch-navigation:visible > span:visible');
+      if(await position.count()!==1||await position.textContent()!=='Epoch 61 of 63 matching epochs')return false;
+      const dom={epoch_position:await position.textContent(),focus_cell:await panel.locator('.inspection-focus-chip:visible').count()>0,
+        inspect_selected:await a.page.getByRole('tab',{name:'Inspect',exact:true}).getAttribute('aria-selected')==='true',
         panel_active:await panel.count()===1,panel_visible:await panel.isVisible(),
         busy:await panel.locator('.ht-scroll[aria-busy="true"], .ht-loading:visible').count()>0,
         error:await panel.locator('.ht-error:visible, .ht-preparation:visible, [role="alert"]:visible').count()>0,
@@ -752,13 +858,17 @@ class SourceBoundary {
         anchor_visible:await leaf.count()===1&&await leaf.isVisible(),
         epoch_ids:await leaf.locator('xpath=../..').locator('[data-epoch-uuid]').evaluateAll(nodes=>nodes.map(node=>node.dataset.epochUuid))};
       return mainReadinessWitness({requests:this.requestObservations,session:a.session,page:a.page,protocol:this.pinId,
-        project:a.project,revision:this.mainRevision,binding:this.binding,queryRevision:comparison.query_revision,oracle:a.oracle,dom,after});
+        project:a.project,revision:this.mainRevision,binding:this.binding,queryRevision:comparison.query_revision,oracle:a.oracle,dom,after,recovery});
     });
+    assert.ok(witness,'Main renderer proof missing');
     await this.save(label+'-main-ready',witness);
+    await checkPin();
+    assert.equal(await panel.locator('.ht-error:visible, [role="alert"]:visible, .ht-scroll[aria-busy="true"], .ht-loading:visible').count(),0);
     // Saving evidence is not a settling delay: any new pending Main read blocks
     // arming, and every live request after arming still fails the frozen guard.
     const latestIds=this.requestObservations.filter(row=>row.session_id===a.session&&row.page===a.page&&!row.controller_read&&
-      (row.path===`/api/protocols/${this.pinId}/epochs`||row.path===`/api/protocols/${this.pinId}`||row.path==='/api/tree-pages'&&row.posted?.protocol_uuid===this.pinId));
+      (row.path===`/api/protocols/${this.pinId}/epochs`||row.path===`/api/protocols/${this.pinId}`||row.path==='/api/tree-pages'&&row.posted?.protocol_uuid===this.pinId||
+       row.request_id>after&&row.path.startsWith('/api/tree-pages/')));
     assert.equal(Math.max(...latestIds.map(row=>row.request_id)),witness.last_main_request_id,'Main read began while saving readiness');
     assert.ok(latestIds.every(row=>row.transport_state!=='pending'&&(row.completion||row.transport_state==='failed')),'Main read began while saving readiness');
     this.diagnostics.marker('main-ready',a.session,this.phase);

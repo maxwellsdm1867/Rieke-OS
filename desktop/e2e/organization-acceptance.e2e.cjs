@@ -794,7 +794,7 @@ class Acceptance {
     }
     await this.openInspection();return {actual_pages:['Project overview','Data stores','Logs','protocol inspection']};
   }
-  async waitForReopenedHierarchy() {
+  async waitForReopenedHierarchy({beforeRefresh}={}) {
     const end=Date.now()+this.budget(30000);
     const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Reopened tree observation deadline');return Math.min(left,this.budget(30000));};
     const owner=this.page.locator('.hierarchy-tree:visible'),error=owner.locator('.ht-error');
@@ -817,6 +817,7 @@ class Acceptance {
     // Retry once only; never clear saved authority or issue a controller reset.
     const retry=error.getByRole('button',{name:'Show tree',exact:true});
     assert.equal(await retry.count(),1,'One ordinary Show tree control required');
+    if(beforeRefresh)await beforeRefresh({retry,remaining});
     await retry.click({timeout:remaining()});
     await error.waitFor({state:'hidden',timeout:remaining()});
     const refreshed=await this.poll(observe,{timeout:remaining()});remaining();

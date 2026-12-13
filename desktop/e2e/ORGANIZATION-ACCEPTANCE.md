@@ -792,11 +792,31 @@ list responses in the current admitted page and service session. Request-finishe
 and decoded-response completion are both required; outstanding Main reads block
 arming. A controller readback supplies the comparison identity only.
 
+Only during Main entry, after Inspect and Split tree and before navigating the
+A leaf, the same bounded hierarchy helper used by reopened inspection may click
+Show tree once. This requires one enabled control under the exact stale-root
+alert, the active visible Inspect panel and current pin, no other alert, busy
+state or preparation, and a completed same-page renderer POST for that pin's
+unfiltered revision-bound root in this transition. The response must be HTTP
+409 with code `stale_tree_revision` and the exact visible metadata or membership
+message. The transition saves `*-main-stale.json` before the click and rechecks
+the evidence. A fresh unpinned root and the latest A leaf must then succeed
+under one new tree revision. The Main readiness receipt includes the stale,
+root and leaf request identities and response hashes, session, transition and
+click count. A second stale error, a preparation request, changed authority or
+a missing fresh leaf blocks arming. Other navigation and the frozen window
+never acquire this recovery action.
+
 The descriptor binds project, pin, saved revision, query revision and binding;
 the ordinary renderer list must return A's exact last page at offset60, limit60,
 total63 with the same query/binding. Its query permits only the Inspector's
 ordinary offset/anchor and optional include_cells=true/cells_limit=200 fields;
 Select-all selection_receipt, cell-specific and filtered reads cannot substitute.
+The latest non-cell page remains mandatory. A later auxiliary cell page must
+independently match its exact A cell UUID, offset, limit, total, epoch IDs,
+query revision and binding, with completed transport and HTTP 200. Its request
+ID and hash are recorded separately. The visible navigation must show Epoch 61
+of 63 matching epochs with no cell-focus chip.
 The live tree carries its actual tree revision and exact A leaf page; no invented
 live-tree query/binding fields are assumed. Matching same-session receipts may
 be reused only with unchanged current visible identity and no outstanding Main
