@@ -1210,6 +1210,7 @@ class SourceBoundary {
     return rows;
   }
   async live(label,coldStart) {
+    if(label==='reopened-main')await this.captureColdBootstrap(coldStart);
     const a=this.a,coldEntry=await this.openMain(label,coldStart);
     const before=await this.mainSnapshot();
     await this.treePage(a.oracle,0,0);
@@ -1352,6 +1353,245 @@ class SourceBoundary {
     await review.getByRole('button',{name:'Done reviewing',exact:true}).click();await review.waitFor({state:'hidden'});
     return {source_sha256:job.source_sha256,staged_input:{...this.second.staged},catalog_epochs:126,catalog_cells:4,main:await this.mainSnapshot()};
   }
+  async verifyContextRecipe(context) {
+    const a=this.a;
+    const recipe=(await a.api('/api/explore/revisions/'+context.candidate_revision_uuid)).recipe;
+    assert.match(recipe.content_sha256||'',/^[0-9a-f]{64}$/);
+    assert.equal(context.candidate_recipe_sha256,recipe.content_sha256,'Candidate context recipe hash differs from independent saved recipe');
+    exactMembership(recipe.epochs.map(epoch=>epoch.uuid),[...ids(a.oracle),...ids(this.second.oracle)],'Combined candidate recipe');
+    exactMembership(recipe.source_revisions,[a.fixtureReceipt.h5_sha256,this.second.receipt.h5_sha256],'Candidate sources');
+  }
+  // A restored Workbench can issue its HTTP reads before Inspect. These
+  // receipts are separate from navigation inside the later frozen window.
+  coldOwner(run) {
+    const a=this.a;
+    assert.ok(a.page===run.page&&a.session===run.session&&a.session!==a.firstSession&&
+      a.project===run.project&&a.profile===run.profile&&this.pinId===run.protocol&&this.binding===run.binding&&
+      a.oracle===run.main&&this.second.oracle===run.incoming,'Cold Workbench owner changed');
+    assert.deepEqual(a.receipt.failures,[]);
+  }
+  async visibleColdWorkbench(run) {
+    this.coldOwner(run);
+    const page=run.page,tab=page.getByRole('tab',{name:'Workbench',exact:true});
+    const panel=page.locator('[data-retained-panel="workbench"][data-retained-panel-active="true"]:visible');
+    const browser=panel.locator('.incoming-browser[aria-label="Incoming epoch browser"]:visible');
+    const pin=page.locator(`[data-protocol-shortcut="${run.protocol}"]:visible button.protocol-nav`);
+    await browser.waitFor();
+    for(const locator of [tab,panel,browser,pin]){
+      assert.equal(await locator.count(),1);assert.ok(await locator.isVisible());
+    }
+    assert.equal(await tab.getAttribute('aria-selected'),'true');assert.equal(await pin.getAttribute('aria-current'),'page');
+    assert.equal(await panel.locator('[role="alert"]:visible').count(),0);
+    this.coldOwner(run);
+  }
+  coldAuthorityRows(run) {
+    this.coldOwner(run);
+    return this.requestObservations.filter(row=>row.request_id>run.start&&!row.controller_read&&
+      /^\/api\/protocols\/[^/]+\/workbench(?:$|\/prepare$|\/candidates\/[^/]+\/context$)/.test(row.path));
+  }
+  coldSettled(run,rows,phase) {
+    for(const row of rows){
+      assert.ok(row.page===run.page&&row.session_id===run.session&&row.phase===phase&&
+        row.frozen_window===(phase==='frozen-open')&&!row.controller_read,'Foreign cold renderer receipt');
+      if(row.transport_state==='pending')return false;
+      assert.equal(row.transport_state,'finished');
+      if(!row.completion)return false;
+      const record=row.completion;
+      assert.ok(record.page===row.page&&record.session_id===row.session_id&&record.request_id===row.request_id&&
+        record.path===row.path&&record.method===row.method&&record.url===row.url&&record.phase===row.phase&&
+        record.frozen_window===row.frozen_window&&!record.controller_read);
+      assert.equal(new URL(record.url).pathname,row.path);assert.equal(new URL(record.url).origin,new URL(run.page.url()).origin);
+      if(phase==='main-entry'){
+        assert.ok(row.response_seen&&Number.isSafeInteger(row.terminal_order)&&row.terminal_order>0);
+        assert.equal(row.http_status,record.status);
+      }
+      assert.match(record.sha256,/^[a-f0-9]{64}$/);
+      assert.ok(record.status===200||record.status===201&&row.method==='POST'&&row.path===run.queue+'/prepare');
+    }
+    return true;
+  }
+  coldProjection(run,row) {
+    const record=row.completion,value=record.value,bootstrap=value.bootstrap,context=bootstrap?.context;
+    assert.ok(context,'Cold response needs its own bootstrap');
+    assert.equal(new URL(row.url).search,'?include_initial_page=true');
+    assert.equal(context.candidate_revision_uuid,run.candidate);assert.equal(context.actor,run.profile);
+    assert.equal(context.candidate_recipe_sha256,run.recipeHash);assert.equal(context.expected_binding_version,run.binding);
+    assert.equal(context.contract_version,1);assert.equal(context.publication_blocked,false);
+    assert.equal(context.counts.pending_epochs,63);assert.equal(context.counts.pending_cells,2);
+    assert.equal(context.protocol.counts.epochs,63);assert.equal(context.protocol.review_scope,'incoming_candidate');
+    assert.match(context.candidate_scope_revision,/^[a-f0-9]{64}$/);
+    assert.equal(context.query_revision,context.candidate_scope_revision);
+    text(context.expected_query_revision);assert.equal(context.protocol.expected_query_revision,context.expected_query_revision);
+    const generation=context.generation;
+    for(const key of ['metadata','source','annotation','binding','publication'])text(generation[key]);
+    if(generation.typed!==null)text(generation.typed);
+    const bound={...context,root:run.root};
+    const proof=bootstrapWitness(record,bound,run.incoming,run.project,run.protocol);
+    assert.deepEqual(proof.epoch_ids,ids(run.incoming).slice(0,60));
+    const authority=({actor,candidate_revision_uuid,candidate_recipe_sha256,candidate_scope_revision,query_revision,
+      generation,expected_binding_version,expected_query_revision,counts,publication_blocked})=>({actor,candidate_revision_uuid,
+      candidate_recipe_sha256,candidate_scope_revision,query_revision,generation,expected_binding_version,expected_query_revision,
+      counts,publication_blocked});
+    if(row.method==='GET'){
+      assert.equal(row.path,'/api'+run.root+'/context');assert.equal(row.posted,undefined);
+      assert.deepEqual(authority(value),authority(context),'Cold context GET projection differs');
+    }else{
+      assert.equal(row.method,'POST');assert.equal(row.path,run.queue+'/prepare');
+      assert.deepEqual(row.posted,{expected_queue_revision:run.queueRevision});
+      assert.equal(value.queue_revision,run.queueRevision);assert.equal(value.root,run.root);
+      assert.equal(value.protocol_uuid,run.protocol);assert.equal(value.actor,run.profile);
+      assert.equal(value.candidate_revision_uuid,run.candidate);
+      assert.equal(value.kind,'workbench_pending_union');assert.equal(value.contract_version,1);
+      // Replay can return historical value.context and no fresh-v1 header.
+      // Only the new bootstrap projection contributes current authority.
+    }
+    if(run.authority)assert.deepEqual(authority(bound),run.authority,'Cold Workbench authority changed');
+    return {context:bound,bootstrap:proof,authority:authority(bound),record};
+  }
+  coldQueue(run,row) {
+    assert.equal(row.method,'GET');assert.equal(row.path,run.queue);assert.equal(row.posted,undefined);
+    assert.equal(new URL(row.url).search,'?limit=20');
+    const queue=row.completion.value;
+    assert.equal(queue.contract_version,1);assert.equal(queue.pending_epoch_count,63);assert.equal(queue.pending_cell_count,2);
+    assert.equal(queue.capabilities.initial_page,true);assert.match(queue.queue_revision,/^[a-f0-9]{64}$/);
+    if(run.queueRevision)assert.equal(queue.queue_revision,run.queueRevision);
+    return queue.queue_revision;
+  }
+  coldReceipt(row) {
+    return {request_id:row.request_id,response_sha256:row.completion.sha256,status:row.completion.status,
+      transport_state:row.transport_state,...(row.terminal_order?{terminal_order:row.terminal_order}:{})};
+  }
+  async captureColdBootstrap(start) {
+    const a=this.a,prior=this.contextRecord;
+    assert.ok(this.phase==='main-entry'&&!this.frozenWindowActive&&!this.coldBootstrap);
+    assert.ok(prior&&prior.session_id===a.firstSession&&prior.page!==a.page&&this.context.actor===a.profile);
+    const candidate=this.context.candidate_revision_uuid;
+    uuid(candidate);uuid(a.profile);
+    const run={start,candidate,page:a.page,session:a.session,profile:a.profile,project:a.project,
+      protocol:this.pinId,binding:this.binding,main:a.oracle,incoming:this.second.oracle,
+      recipeHash:this.context.candidate_recipe_sha256,queue:'/api/protocols/'+this.pinId+'/workbench',
+      root:'/protocols/'+this.pinId+'/workbench/candidates/'+candidate};
+    await this.visibleColdWorkbench(run);
+    const rows=await a.poll(()=>{
+      const found=this.coldAuthorityRows(run);
+      assert.ok(found.length<=3,'Ambiguous cold bootstrap sequence');
+      return this.coldSettled(run,found,'main-entry')&&found.length===3?found:false;
+    });
+    const [queue,get,prepare]=rows;
+    assert.ok(queue.request_id<get.request_id&&get.request_id<prepare.request_id);
+    assert.ok(queue.terminal_order<prepare.terminal_order);
+    run.queueRevision=this.coldQueue(run,queue);
+    assert.equal(get.method,'GET');assert.equal(prepare.method,'POST');
+    const competing=this.coldProjection(run,get);
+    run.authority=structuredClone(competing.authority);
+    const selected=this.coldProjection(run,prepare);
+    await this.verifyContextRecipe(selected.context);
+    await this.visibleColdWorkbench(run);
+    run.rows=rows;
+    run.proof={session_id:run.session,project_uuid:run.project,protocol_uuid:run.protocol,actor:run.profile,
+      binding_version:run.binding,cold_start:start,visible_before_inspect:true,queue_revision:run.queueRevision,
+      queue:this.coldReceipt(queue),matching_context_get:this.coldReceipt(get),prepare:this.coldReceipt(prepare),
+      generation_sha256:digest(JSON.stringify(run.authority.generation)),bootstrap:selected.bootstrap,
+      combined_recipe_epochs:126,source_sha256:[a.fixtureReceipt.h5_sha256,this.second.receipt.h5_sha256]};
+    this.checkColdRows(run,rows);
+    await this.save('reopened-automatic-bootstrap',run.proof);
+    this.checkColdRows(run,rows);
+    this.coldBootstrap=run;
+  }
+  checkColdRows(run,expected) {
+    const rows=this.coldAuthorityRows(run);
+    assert.ok(rows.length===expected.length&&rows.every((row,index)=>row===expected[index]),'Unexpected cold authority read');
+    assert.ok(this.coldSettled(run,run.rows,'main-entry'));
+    assert.equal(this.coldQueue(run,run.rows[0]),run.queueRevision);
+    this.coldProjection(run,run.rows[1]);this.coldProjection(run,run.rows[2]);
+    const later=rows.slice(run.rows.length);
+    assert.ok(this.coldSettled(run,later,'frozen-open'));
+    for(const row of later){
+      if(row.path===run.queue)this.coldQueue(run,row);
+      else this.coldProjection(run,row);
+    }
+  }
+  coldOpeningReads(run,openingStart) {
+    const rows=this.requestObservations.filter(row=>row.request_id>openingStart&&!row.controller_read&&row.phase==='frozen-open');
+    if(!this.coldSettled(run,rows,'frozen-open'))return false;
+    const expected=new Map([['global:60',null],['0:0',null],['1:0',null],['0:60',null]]);
+    let trace=null;
+    for(const row of rows){
+      const record=row.completion;
+      if(row.path==='/api'+run.root+'/epochs'){
+        assert.equal(row.method,'GET');
+        const query=new URL(row.url).searchParams,cell=query.get('cell_uuid'),offset=record.value.offset;
+        const index=cell?run.incoming.cells.findIndex(item=>item.uuid===cell):'global';
+        const key=index+':'+offset;
+        assert.equal(expected.get(key),null,'Unexpected cold opening page');
+        const context=run.selected.context;
+        assert.ok(frozenRead(record,context,run.protocol));
+        assert.equal(record.value.expected_binding_version,run.binding);
+        assert.deepEqual(record.value.generation,context.generation);
+        assert.equal(query.size,4);assert.deepEqual(Object.fromEntries(query),{
+          candidate_scope_revision:context.candidate_scope_revision,limit:'60',offset:String(offset),
+          ...(cell?{cell_uuid:cell}:{include_cells:'true'})});
+        if(!cell){
+          exactMembership(record.value.cells.map(item=>item.cell_uuid),run.incoming.cells.map(item=>item.uuid),'Cold opening cells');
+          for(const item of record.value.cells)
+            assert.equal(item.epochs,run.incoming.cells.find(candidate=>candidate.uuid===item.cell_uuid).epoch_ids.length);
+        }
+        const idsForPage=cell?run.incoming.cells[index].epoch_ids:ids(run.incoming);
+        assert.deepEqual(frozenListWitness(record,context,run.incoming),idsForPage.slice(offset,offset+60));
+        expected.set(key,this.coldReceipt(row));
+      }else if(row.path.startsWith('/api/trace-views/')){
+        assert.equal(trace,null);
+        assert.equal(frozenNonNavigationRole(record,run.selected.context,run.protocol),'candidate-prepared-trace');
+        const epoch=run.incoming.epochs[61];
+        assert.equal(record.value.epoch_uuid,epoch.uuid);assert.equal(record.value.stream_uuid,epoch.stream_uuid);
+        assert.equal(record.value.source_sha256,this.second.receipt.h5_sha256);
+        trace=this.coldReceipt(row);
+      }else frozenNonNavigationRole(record,run.selected.context,run.protocol);
+    }
+    if(!trace||[...expected.values()].includes(null))return false;
+    return {pages:Object.fromEntries(expected),trace};
+  }
+  async openColdContext(openingStart) {
+    const run=this.coldBootstrap;
+    assert.ok(run&&this.phase==='frozen-open'&&this.frozenWindowActive);
+    await this.visibleColdWorkbench(run);
+    const outcome=await this.a.poll(()=>{
+      const all=this.coldAuthorityRows(run),later=all.slice(run.rows.length);
+      assert.ok(later.every(row=>row.request_id>openingStart),'Intervening cold authority read');
+      if(!this.coldSettled(run,later,'frozen-open'))return false;
+      assert.ok(later.length<=3);
+      const choices=new Map();
+      for(const row of later){
+        const kind=row.path===run.queue?'queue':row.method;
+        assert.ok(!choices.has(kind),'Ambiguous post-click cold refresh');
+        if(kind==='queue'){
+          assert.equal(choices.size,0);this.coldQueue(run,row);
+        }else this.coldProjection(run,row);
+        choices.set(kind,row);
+      }
+      const refreshed=choices.get('POST')||choices.get('GET');
+      if(later.length&&!refreshed)return false;
+      run.selected=this.coldProjection(run,refreshed||run.rows[2]);
+      if(refreshed){
+        const opening=this.requestObservations.filter(row=>row.request_id>openingStart&&!row.controller_read);
+        if(!this.coldSettled(run,opening,'frozen-open'))return false;
+        return {all,refreshed:true};
+      }
+      const reads=this.coldOpeningReads(run,openingStart);
+      return reads?{all,refreshed:false,reads}:false;
+    });
+    assert.ok(outcome,'Missing fresh cold opening evidence');
+    await this.verifyContextRecipe(run.selected.context);
+    await this.visibleColdWorkbench(run);
+    run.all=outcome.all;
+    this.checkColdRows(run,run.all);
+    assert.ok(this.coldSettled(run,this.requestObservations.filter(row=>row.request_id>openingStart&&!row.controller_read),'frozen-open'));
+    if(!outcome.refreshed)assert.deepEqual(this.coldOpeningReads(run,openingStart),outcome.reads);
+    this.context=run.selected.context;this.bootstrap=run.selected.bootstrap;this.contextRecord=run.selected.record;
+    return {authority:outcome.refreshed?'post-click-http-bootstrap':'earlier-cold-session-http-bootstrap',
+      selected_request_id:this.contextRecord.request_id,opening_after:openingStart,automatic:run.proof,
+      refresh:run.all.slice(run.rows.length).map(row=>this.coldReceipt(row)),fresh_opening:outcome.reads||null};
+  }
   async contextAfter(after) {
     const a=this.a,root=`/api/protocols/${this.pinId}/workbench`;
     const row=await this.response(after,record=>(record.path===root+'/prepare'&&record.method==='POST'&&record.value?.bootstrap)||
@@ -1372,11 +1612,7 @@ class SourceBoundary {
     const bound={...context,root:`/protocols/${this.pinId}/workbench/candidates/${context.candidate_revision_uuid}`};
     if(value.root)assert.equal(value.root,bound.root);
     if(row.method==='GET')assert.equal(row.path,'/api'+bound.root+'/context');
-    const recipe=(await a.api('/api/explore/revisions/'+context.candidate_revision_uuid)).recipe;
-    assert.match(recipe.content_sha256||'',/^[0-9a-f]{64}$/);
-    assert.equal(context.candidate_recipe_sha256,recipe.content_sha256,'Candidate context recipe hash differs from independent saved recipe');
-    exactMembership(recipe.epochs.map(epoch=>epoch.uuid),[...ids(a.oracle),...ids(this.second.oracle)],'Combined candidate recipe');
-    exactMembership(recipe.source_revisions,[a.fixtureReceipt.h5_sha256,this.second.receipt.h5_sha256],'Candidate sources');
+    await this.verifyContextRecipe(context);
     this.bootstrap=bootstrapWitness(row,bound,this.second.oracle,a.project,this.pinId);
     this.context=bound;
     this.contextRecord=row;return row;
@@ -1607,13 +1843,17 @@ class SourceBoundary {
     const browser=a.page.getByLabel('Incoming epoch browser',{exact:true});await browser.waitFor();
     this.diagnostics.marker('incoming-browser-visible',a.session,this.phase);
     this.frozenStage='context';
-    // A retained Workbench may reuse its observed, unchanged context in this
-    // session. A cold process must provide its own preparation/context receipt.
-    if(!this.contextRecord||this.contextRecord.session_id!==a.session)await this.contextAfter(openingStart);
-    await Promise.all(this.pending);
-    const fresh=this.current(openingStart).find(row=>row.path===`/api/protocols/${this.pinId}/workbench/prepare`&&row.value?.bootstrap||
-      row.path.startsWith(`/api/protocols/${this.pinId}/workbench/candidates/`)&&row.path.endsWith('/context'));
-    if(fresh)await this.contextAfter(openingStart);
+    let coldProof=null;
+    if(label==='reopened-frozen')coldProof=await this.openColdContext(openingStart);
+    else{
+      // A retained Workbench may reuse its observed, unchanged context in this
+      // session. A cold process must provide its own preparation/context receipt.
+      if(!this.contextRecord||this.contextRecord.session_id!==a.session)await this.contextAfter(openingStart);
+      await Promise.all(this.pending);
+      const fresh=this.current(openingStart).find(row=>row.path===`/api/protocols/${this.pinId}/workbench/prepare`&&row.value?.bootstrap||
+        row.path.startsWith(`/api/protocols/${this.pinId}/workbench/candidates/`)&&row.path.endsWith('/context'));
+      if(fresh)await this.contextAfter(openingStart);
+    }
     this.diagnostics.marker('context-validated',a.session,this.phase);
     const context=this.context;this.phase='frozen-browse';this.diagnostics.marker('browse-start',a.session,this.phase);
     assert.equal(await browser.getByRole('button',{name:'Select all',exact:true}).count(),0);
@@ -1657,7 +1897,8 @@ class SourceBoundary {
       row.value.epochs.forEach(epoch=>{assert.equal(epoch.cell_uuid,cell);all.add(epoch.epoch_uuid);});
     }
     exactMembership([...all],ids(this.second.oracle),'Frozen list coverage');
-    const result={main_entry_ready:mainReady,branch_navigation:run.keys,cell_displays:run.displays.map(action=>action.proof),
+    if(coldProof)this.checkColdRows(this.coldBootstrap,this.coldBootstrap.all);
+    const result={...(coldProof?{cold_http_evidence:coldProof}:{}),main_entry_ready:mainReady,branch_navigation:run.keys,cell_displays:run.displays.map(action=>action.proof),
       list_focus:listFocus,candidate_revision_uuid:context.candidate_revision_uuid,candidate_scope_revision:context.candidate_scope_revision,
       candidate_recipe_sha256:context.candidate_recipe_sha256,initial_bootstrap:this.bootstrap,
       initial_bootstrap_reused:this.contextRecord.request_id<=openingStart,
@@ -1667,6 +1908,7 @@ class SourceBoundary {
       visible_epoch_ids:ids(this.second.oracle),candidate_read_requests:bound.map(row=>({request_id:row.request_id,path:row.path,method:row.method})),trace};
     this.frozenStage='save';
     await this.save(label+'-frozen',result);await a.screenshot(label);
+    if(coldProof)this.checkColdRows(this.coldBootstrap,this.coldBootstrap.all);
     this.auditCellDisplays(openingStart);assert.deepEqual(a.receipt.failures,[]);
     this.branchNavigation=null;this.frozenWindowActive=false;return result;
   }

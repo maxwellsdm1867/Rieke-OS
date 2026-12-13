@@ -534,3 +534,119 @@ for(const fault of ['duplicate','disabled','wrong-branch','no-transition','sessi
     if(fault==='unselected'){assert.equal(evidence.selected,1);assert.equal(evidence.aria_selected,2);}
     assert.ok(!JSON.stringify(evidence).includes('http'));
   });
+
+// Drive real observer event handlers. No Workbench component internals.
+async function coldHTTP(){
+  const f=frozenOpening(),{a,page,scenario:s,initial,queue,row,B,bound}=f;
+  const old={...bound,candidate_scope_revision:'1'.repeat(64)};
+  const scope='2'.repeat(64),generation={metadata:'m',source:'s',annotation:'a',binding:'b',publication:uid(4),typed:null};
+  Object.assign(bound,{contract_version:1,candidate_scope_revision:scope,query_revision:scope,generation});
+  bound.protocol.query_revision=scope;
+  bound.protocol.expected_query_revision=bound.expected_query_revision='expected';
+  Object.assign(initial.page,{candidate_scope_revision:scope,query_revision:scope,generation});
+  const queue_revision='3'.repeat(64);
+  Object.assign(queue.value,{contract_version:1,pending_cell_count:2,queue_revision,capabilities:{initial_page:true}});
+  const prepare={...row.value,context:old,candidate_scope_revision:old.candidate_scope_revision,contract_version:1,
+    kind:'workbench_pending_union',actor:bound.actor,protocol_uuid:protocol,candidate_revision_uuid:candidate,queue_revision};
+  const ui={visible:true,pin:true,active:true,error:false},saved=[];
+  const visible={count:async()=>1,isVisible:async()=>ui.visible,waitFor:async()=>{},
+    getAttribute:async name=>name==='aria-current'?(ui.pin?'page':null):String(ui.active),
+    locator:q=>q.includes('alert')?{count:async()=>Number(ui.error)}:visible};
+  page.locator=()=>visible;page.getByRole=()=>visible;
+  Object.assign(a,{profile:bound.actor,firstSession:'first',poll:async fn=>{
+    for(let i=0;i<4;i++){const value=await fn();if(value)return value;await new Promise(resolve=>setImmediate(resolve));}
+    throw Error('Cold evidence unavailable');
+  }});
+  Object.assign(s,{phase:'main-entry',records:[],context:old,contextRecord:{session_id:a.firstSession,page:{}},
+    save:async(name,proof)=>saved.push({name,proof})});
+  const send=(url,value,body)=>{
+    const req=request(url,body?'POST':'GET',body);page.emit('request',req);respond(page,req,value);page.emit('requestfinished',req);
+    return s.requestObservations.at(-1);
+  };
+  const sendQueue=()=>send(queue.url,queue.value);
+  const sendGet=()=>send(origin+'/api'+bound.root+'/context?include_initial_page=true',{...bound,bootstrap:initial});
+  const sendPrepare=()=>send(row.url,prepare,{expected_queue_revision:queue_revision});
+  const rows=[sendQueue(),sendGet(),sendPrepare()];await Promise.all(s.pending);
+  const capture=()=>s.captureColdBootstrap(0);
+  const begin=()=>{s.frozenWindowActive=true;s.phase='frozen-open';};
+  const open=()=>s.openColdContext(3);
+  const navigation=async()=>{
+    const reads=[],url=origin+'/api'+bound.root+'/epochs?candidate_scope_revision='+scope+'&limit=60';
+    for(const [i,offset] of [[-1,60],[0,0],[1,0],[0,60]]){
+      const members=i<0?B.epochs.map(e=>e.uuid):B.cells[i].epoch_ids;
+      const epochs=members.slice(offset,offset+60).map(epoch_uuid=>({epoch_uuid,cell_uuid:B.epochs.find(e=>e.uuid===epoch_uuid).cell_uuid}));
+      reads.push(send(url+'&offset='+offset+(i<0?'&include_cells=true':'&cell_uuid='+B.cells[i].uuid),{
+        ...initial.page,offset,total:members.length,epochs}));
+    }
+    const epoch=B.epochs[61],token=uid(990);
+    reads.push(send(origin+'/api/trace-views/'+token+'/epochs/'+epoch.uuid+'/trace',{
+      epoch_uuid:epoch.uuid,stream_uuid:epoch.stream_uuid,source_sha256:'b'.repeat(64),
+      read_context:{kind:'prepared_display',token,project_uuid:a.project,protocol_uuid:protocol,candidate_revision_uuid:candidate,
+        view_kind:'workbench_pending',publication_revision:uid(991),membership_sha256:'5'.repeat(64)}}));
+    await Promise.all(s.pending);return reads;
+  };
+  return {...f,s,ui,saved,rows,old,capture,begin,open,sendQueue,sendGet,sendPrepare,navigation};
+}
+test('automatic cold bootstrap is a distinct HTTP witness, requiring renewed post-click evidence',async()=>{
+  const f=await coldHTTP();
+  const {s,saved,old}=f;
+  assert.equal(f.rows[2].completion.context_fresh,false);
+  await f.capture();assert.equal(s.context,old);
+  assert.equal(saved[0].name,'reopened-automatic-bootstrap');
+  assert.equal(saved[0].proof.queue.request_id,1);assert.equal(saved[0].proof.matching_context_get.request_id,2);
+  assert.equal(saved[0].proof.prepare.request_id,3);
+  f.begin();await f.navigation();const proof=await f.open();
+  assert.equal(proof.authority,'earlier-cold-session-http-bootstrap');
+  assert.equal(s.context.candidate_scope_revision,f.bound.candidate_scope_revision);
+  assert.notEqual(s.context.candidate_scope_revision,old.candidate_scope_revision);
+  assert.equal(s.contextRecord.request_id,3);
+  assert.deepEqual(Object.values(proof.fresh_opening.pages).map(row=>row.request_id),[4,5,6,7]);
+  assert.equal(proof.fresh_opening.trace.request_id,8);
+  assert.deepEqual(s.current(3).map(row=>row.request_id),[4,5,6,7,8]);
+  f.sendGet();assert.throws(()=>s.checkColdRows(s.coldBootstrap,s.coldBootstrap.all));
+});
+for(const method of ['sendGet','sendPrepare'])test('post-click '+method+' takes precedence and needs its own valid bootstrap',async()=>{
+  const f=await coldHTTP();await f.capture();f.begin();f[method]();await Promise.all(f.s.pending);
+  const proof=await f.open();assert.equal(proof.authority,'post-click-http-bootstrap');
+  assert.equal(proof.selected_request_id,4);assert.equal(f.s.contextRecord.request_id,4);
+});
+for(const [name,change] of [
+  ['foreign page',f=>f.rows[1].page={}],['old session',f=>f.rows[2].session_id='first'],
+  ['controller queue',f=>f.rows[0].controller_read=true],['changed profile',f=>f.a.profile=uid(999)],
+  ['hidden browser',f=>f.ui.visible=false],['wrong tab',f=>f.ui.active=false],['stale pin',f=>f.ui.pin=false],
+  ['alert',f=>f.ui.error=true],['missing context',f=>f.s.requestObservations.splice(1,1)],
+  ['competing context',f=>f.sendGet()],['duplicate prepare',f=>f.sendPrepare()],
+  ['pending automatic prepare',f=>f.rows[2].transport_state='pending'],['failed context',f=>f.rows[1].transport_state='failed'],
+  ['wrong queue count',f=>f.rows[0].completion.value.pending_epoch_count=62],
+  ['unconfirmed terminal order',f=>delete f.rows[1].terminal_order],
+  ['terminal error',f=>f.rows[2].http_status=409],
+  ['wrong POST queue',f=>f.rows[2].completion.value.queue_revision='wrong'],
+  ['foreign GET',f=>f.rows[1].completion.value.actor=uid(999)],
+  ['missing POST bootstrap',f=>delete f.rows[2].completion.value.bootstrap],
+  ['mismatched generation',f=>f.rows[1].completion.value.bootstrap.page.generation={}],
+  ['wrong recipe',f=>f.recipe.epochs.pop()],['wrong sources',f=>f.recipe.source_revisions.reverse().pop()],
+  ['wrong binding',f=>f.rows[2].completion.value.bootstrap.context.expected_binding_version=9],
+  ['foreign scope',f=>f.rows[1].completion.value.bootstrap.context.candidate_scope_revision='0'.repeat(64)],
+  ['wrong first page',f=>f.rows[2].completion.value.bootstrap.page.epochs.reverse()],
+  ['wrong cell count',f=>f.rows[2].completion.value.bootstrap.page.cells[0].epochs=60]
+])test('cold automatic proof refuses '+name,async()=>{
+  const f=await coldHTTP();change(f);await assert.rejects(f.capture());
+  assert.equal(f.s.coldBootstrap,undefined);assert.equal(f.s.context,f.old);
+});
+for(const [name,change] of [
+  ['missing post-click reads',f=>f.s.requestObservations.splice(3)],
+  ['prior page evidence',(_,reads)=>reads[0].page={}],['pending page',(_,reads)=>reads[0].transport_state='pending'],
+  ['failed page',(_,reads)=>reads[1].transport_state='failed'],['stale binding',(_,reads)=>reads[0].completion.value.expected_binding_version++],
+  ['wrong cell summary',(_,reads)=>reads[0].completion.value.cells.pop()],
+  ['wrong actor',f=>f.a.profile=uid(997)],['changed session',f=>f.a.session='other'],
+  ['changed project',f=>f.a.project=uid(997)],['changed generation',(_,reads)=>reads[1].completion.value.generation={}],
+  ['foreign membership',(_,reads)=>reads[1].completion.value.epochs[0].epoch_uuid=uid(1)],
+  ['foreign trace',(_,reads)=>reads[4].completion.value.epoch_uuid=uid(1)],
+  ['wrong pin',f=>f.ui.pin=false],['hidden',f=>f.ui.visible=false],
+  ['queue without refresh',f=>f.sendQueue()],['ambiguous refresh',f=>{f.sendGet();f.sendGet();}],
+  ['failed refresh',f=>f.sendGet().transport_state='failed'],
+  ['changed refresh',async f=>{const r=f.sendGet();await Promise.all(f.s.pending);r.completion.value.bootstrap.context.actor=uid(997);}]
+])test('cold post-click proof refuses '+name,async()=>{
+  const f=await coldHTTP();await f.capture();f.begin();const reads=await f.navigation();
+  await change(f,reads);await Promise.all(f.s.pending);await assert.rejects(f.open());assert.equal(f.s.context,f.old);
+});

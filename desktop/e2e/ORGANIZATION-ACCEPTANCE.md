@@ -915,9 +915,25 @@ root refresh, traverse the first A page then its tail, even if a saved tail
 was already visible alongside the second cell. Require a new tail receipt
 after the first page and the complete current renderer and DOM proof.
 Cold live entry admits no cancelled reads or selection receipt substitution.
-The later reopened-frozen gate remains separate. Automatic cold Workbench
-context and prepare observations carry linked transport and decoded digest
-diagnostics only. They cannot satisfy the post-click bootstrap requirement.
+The later reopened-frozen gate remains separate. Before the cold Inspect
+visit, wait for the active restored Workbench, visible Incoming browser
+and current pin. Capture the new session's automatic HTTP evidence as
+`reopened-automatic-bootstrap.json`. Require exactly one queue GET
+(limit 20), one candidate context GET and one preparation POST, in that
+order, after the reopen boundary. The context and preparation requests must
+each use include_initial_page=true. Require finished transport and decoded
+success for all three, recording IDs, terminal order and hashes. The exact
+POST body and result must match the queue revision and pending 63/2 counts.
+
+Validate both bootstrap projections against the current project, profile,
+pin, binding and saved candidate. Require agreement on scientific authority,
+including current scope and generation, B's ordered first 60 and both cell
+counts. Independently verify the saved candidate recipe, all 126 A+B UUIDs
+and both source hashes. The new session can have a different scope from the
+old session. Prepare replay may omit fresh-v1 and retain a historical outer
+context. Only the current response's bootstrap.context supplies that read
+authority. Presentation tokens need not coincide. A prior-session response
+can never qualify.
 
 Task05 Main entry accounts for two narrowly defined cancellations before
 arming. Both require the exact Playwright failure code `net::ERR_ABORTED`,
@@ -966,7 +982,7 @@ while saving the compact, hash-bound per-transition `*-main-ready.json` witness
 prevent arming. The `main-ready` marker precedes the unchanged strict window and
 Workbench click. No sleep, network-idle condition or live-route exception is added.
 
-The frozen observation window begins before the Workbench click. Its first
+The frozen observation window begins before the Workbench click. A new
 prepare/context response must carry the closed `workbench_initial_page`
 bootstrap, with the exact project, protocol, candidate root, scope revision,
 binding and original B first-60 membership plus both cell counts. The context's
@@ -975,6 +991,17 @@ The bootstrap is retained as request/session/hash evidence even when Inspector
 consumes it without a second page fetch; a same-session return may reuse that
 already validated witness. Opening and subsequent list responses are both
 checked for exact B membership.
+
+For reopened-frozen, prefer a new validated post-click prepare/context
+response if present. A queue refresh needs a corresponding bootstrap.
+Refuse ambiguous, changed, pending, failed or late authority. Otherwise
+require unchanged same-page and same-session ownership, the active visible
+Incoming browser, a new global B offset-60 page with both cells, all three
+new cell pages and the prepared trace of B epoch 62. Check each page against
+the automatic projection's exact revision, generation, binding and ordered
+membership. Repeat the independent saved-recipe check. The receipt labels
+the earlier HTTP witness explicitly. No claim is made about internal React
+state. No pre-click request supplies post-click navigation coverage.
 
 Actual request initiation in that window rejects global epoch detail/metadata,
 live tree/list and foreign-protocol navigation immediately. Completed requests
