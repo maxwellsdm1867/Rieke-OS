@@ -31,7 +31,7 @@ async function fixture(t) {
 }
 function observe(f,{root=f.rootProcess,parent=f.parent,child=f.child,policy={runtime_store_sha256:runtimeHash},mode='normal',childCount=1}={}) {
   const rows=[root,...(f.service?[f.service]:[]),parent,...Array.from({length:childCount},(_,i)=>({...child,pid:child.pid+i,created:child.created+i}))];
-  const input=JSON.stringify({rows,database:f.database,mysql:f.mysqlQuit,bundle:f.bundle,home:f.home,preferences:f.preferences,policy,mode});
+  const input=JSON.stringify({rows,database:f.database,mysql:f.mysqlQuit,parent_python:f.service?.exe,bundle:f.bundle,home:f.home,preferences:f.preferences,policy,mode});
   const mock=String.raw`
 import json, os, sys, types, time
 spec=json.loads(sys.stdin.read())
@@ -130,7 +130,25 @@ if mode.startswith('refusal-'):
         processes[300].info.update(pid='secret argv',create_time='secret argv')
         processes[200].info.update(create_time='must never be emitted')
 psutil=types.ModuleType('psutil'); psutil.STATUS_ZOMBIE='zombie'; psutil.STATUS_DEAD='dead'; psutil.NoSuchProcess=Gone; psutil.ZombieProcess=Zombie; psutil.AccessDenied=Denied; psutil.CONN_LISTEN='LISTEN'
+project_probes=[]
 def process(pid):
+    if mode.startswith('project-') and pid in (300,200):
+        project_probes.append(pid)
+        assert project_probes in ([300],[300,200])
+        if pid==300:
+            if mode=='project-database-live':return processes[pid]
+            if mode=='project-database-zombie':raise Zombie('secret argv')
+            if mode=='project-database-denied':raise Denied('secret argv')
+            raise Gone('secret argv')
+        if mode=='project-live':return processes[pid]
+        if mode=='project-zombie':raise Zombie('secret argv')
+        if mode=='project-denied':raise Denied('secret argv')
+        if mode=='project-service-gone':gone.add(150)
+        if mode=='project-root-gone':gone.add(100)
+        if mode=='project-service-drift':processes[150].row['args'][6]='secret argv'
+        if mode=='project-service-environment':processes[150].row['env']['HOME']='secret argv'
+        if mode!='project-reappeared':gone.add(200)
+        raise Gone('secret argv')
     if mode.startswith('mysql-') and pid==300:
         if mode=='mysql-live':return processes[pid]
         if mode=='mysql-zombie':raise Zombie('secret argv')
@@ -146,6 +164,15 @@ def process(pid):
     if pid not in processes or pid in gone:raise Gone()
     return processes[pid]
 psutil.Process=process; psutil.process_iter=lambda fields:[p for p in processes.values() if p.pid not in gone]
+if mode.startswith('project-'):
+    def project_scans(fields):
+        if mode=='project-conflict':
+            processes[200].info['exe']=None if project_scans.first else spec['parent_python']
+        project_scans.first=True
+        show_mysql=mode in ('project-simultaneous','project-attached-database')
+        return [p for p in processes.values() if p.pid not in gone and (p.pid!=300 or show_mysql)]
+    project_scans.first=False
+    psutil.process_iter=project_scans
 if mode=='mysql-conflict':
     def scans(fields):
         processes[300].info['exe']=None if scans.first else spec['bundle']+'/Contents/Resources/runtime/mysql/bin/mysqld'
@@ -157,7 +184,7 @@ sys.modules['psutil']=psutil
 if spec.get('database'):
     sys.platform='darwin'
     psutil.__version__='7.2.2'
-sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state'),json.dumps({'database_identity':spec.get('database'),'mysql_quit':spec.get('mysql'),'phase':'quitting' if mode=='database-quit' or mode.startswith('mysql-') and mode!='mysql-work' else 'work','session':'00000000-0000-4000-8000-000000000001','singletons':[]})]
+sys.argv=['probe',spec['bundle'],spec['home'],spec['preferences'],'100','1000',json.dumps(spec['policy']),os.path.join(spec['home'],'state'),json.dumps({'database_identity':spec.get('database'),'mysql_quit':spec.get('mysql'),'phase':'quitting' if mode=='database-quit' or mode.startswith(('mysql-','project-')) and mode not in ('mysql-work','project-work') else 'work','session':'00000000-0000-4000-8000-000000000001','singletons':[]})]
 `;
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+f.probe],{input,encoding:'utf8',timeout:10000});
   assert.ifError(result.error);
@@ -684,6 +711,20 @@ async function mysqlConsumer(t,fault=''){
             if(fault==='lost-parent')value.rows.pop();
             if(fault==='conflicting-child')value.rows=rows;
             value.mysql_absences=fault==='duplicate'?[event,event]:[event];
+            if(fault.startsWith('project-')){
+              const absence={session:obs.session,pid:200,ppid:150,created:1001,parent_created:1000.5,verified_missing:true,
+                database_pid:300,database_created:1002,database_verified_missing:true};
+              value.rows=rows.slice(0,2);
+              value.project_absences=fault==='project-duplicate'?[absence,absence]:[absence];
+              if(fault!=='project-simultaneous')delete value.mysql_absences;
+              if(fault==='project-exe')absence.executable='secret argv';
+              if(fault==='project-session')absence.session='other';
+              if(fault==='project-no-service')value.rows.pop();
+              if(fault==='project-database')value.rows.push(rows[3]);
+              if(fault==='project-stale')absence.created++;
+              if(fault==='project-alive')value.rows.push(rows[2]);
+              if(fault==='project-unproven')absence.database_verified_missing=false;
+            }
           }
         }else exit.push(...JSON.parse(input));
         child.stdout.emit('data',Buffer.from(JSON.stringify(value)));child.emit('close',0);
@@ -741,4 +782,74 @@ for(const fault of ['untrusted-event','foreign-session','wrong-birth','duplicate
     if(fault==='lost-listener')f.owner.listeners.clear();
     if(fault==='changed-parent')f.owner.records.get('200:1001').executable='/other';
     await assert.rejects(f.quit());assert.equal(f.owner.mysqlAbsences.length,0);
+  });
+
+async function projectQuitFixture(t){
+  const f=await mysqlFixture(t);f.parent.exe=null;
+  return f;
+}
+for(const mode of ['project-absent','project-empty'])test('Quit verifies project absence separately after database absence '+mode,async t=>{
+  const f=await projectQuitFixture(t);if(mode==='project-empty')f.parent.exe='';
+  const result=observe(f,{mode});assert.equal(result.status,0,result.stderr);
+  const value=JSON.parse(result.stdout);
+  assert.deepEqual(value.rows.map(r=>r.pid),[100,150]);assert.equal(value.mysql_absences,undefined);
+  assert.deepEqual(value.project_absences,[{session:f.mysqlQuit.session,pid:200,ppid:150,created:1001,parent_created:1000.5,
+    verified_missing:true,database_pid:300,database_created:1002,database_verified_missing:true}]);
+});
+for(const [name,alter] of [
+  ['unknown prior',f=>delete f.mysqlQuit],['wrong candidate',f=>delete f.database],
+  ['stale session',f=>f.mysqlQuit.session='other'],['wrong PID',f=>f.mysqlQuit.project.pid++],
+  ['child changed birth',f=>f.parent.created++],['service changed birth',f=>f.service.created++],
+  ['wrong PPID',f=>f.parent.ppid=100],['malformed birth',f=>f.parent.created=true],
+  ['relative image',f=>f.parent.exe='secret argv'],['service command',f=>f.service.args.push('secret argv')],
+  ['service session',f=>f.service.args[14]='other'],['service zombie',f=>f.service.zombie=true],
+  ['service UID',f=>f.service.foreign_uid=true],['root home',f=>f.rootProcess.env={HOME:'/other'}]
+])test('no project absence credit for '+name,async t=>{
+  const f=await projectQuitFixture(t);alter(f);
+  const result=observe(f,{mode:'project-absent'});assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+});
+for(const mode of ['project-work','project-live','project-zombie','project-denied','project-database-live',
+  'project-database-zombie','project-database-denied','project-simultaneous','project-attached-database',
+  'project-conflict','project-service-gone','project-root-gone','project-service-drift','project-service-environment','project-reappeared'])
+  test('project Quit disappearance refuses '+mode,async t=>{
+    const f=await projectQuitFixture(t);
+    if(mode==='project-attached-database')f.child.exe=path.join(f.bundle,'Contents/Resources/runtime/mysql/bin/mysqld');
+    const result=observe(f,{mode});assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+  });
+test('project disappearance retains both identities, service listeners, native sockets and strict exit',async t=>{
+  const f=await mysqlConsumer(t,'project-absent');await f.seal();
+  const rows=await f.quit();assert.equal(rows.length,2);assert.equal(f.owner.snapshot().length,4);
+  const receipt=await f.owner.assertExited();
+  assert.equal(receipt.project_absences.length,1);assert.equal(receipt.mysql_absences,undefined);
+  assert.deepEqual(f.ports,[4000,4001,4002]);assert.deepEqual(f.sockets,f.aliases);
+  assert.deepEqual(f.exit.find(r=>r.pid===200),{pid:200,created:1001,project_quit:true});
+  assert.deepEqual(f.exit.find(r=>r.pid===300),{pid:300,created:1002,mysql_quit:true});
+  for(const mode of ['gone','zombie','live','reused','denied']){
+    const mock=String.raw`
+import sys,types
+class Gone(Exception):pass
+class Zombie(Gone):pass
+class Process:
+    def __init__(self,pid):
+        if pid!=200 or sys.argv[1]=='gone':raise Gone()
+        if sys.argv[1]=='zombie':raise Zombie()
+        if sys.argv[1]=='denied':raise PermissionError()
+    def create_time(self):return 1002 if sys.argv[1]=='reused' else 1001
+sys.modules['psutil']=types.SimpleNamespace(Process=Process,NoSuchProcess=Gone,ZombieProcess=Zombie)
+`;
+    const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+f.exitProbe,mode],
+      {input:JSON.stringify(f.exit),encoding:'utf8',timeout:10000});
+    assert.ifError(result.error);
+    if(mode==='gone'){assert.equal(result.status,0,result.stderr);assert.deepEqual(JSON.parse(result.stdout),[]);}
+    else assert.notEqual(result.status,0);
+  }
+});
+for(const fault of ['duplicate','simultaneous','exe','session','no-service','database','stale','alive','unproven',
+  'lost-listener','lost-alias','unsealed','repeated'])
+  test('project Quit consumer refuses '+fault,async t=>{
+    const f=await mysqlConsumer(t,'project-'+fault);if(fault!=='unsealed')await f.seal();
+    if(fault==='lost-listener')f.owner.ports.delete(4001);
+    if(fault==='lost-alias')f.owner.sockets.delete(f.aliases[1]);
+    if(fault==='repeated')await f.quit();
+    await assert.rejects(f.quit());assert.equal(f.owner.projectAbsences.length,fault==='repeated'?1:0);
   });

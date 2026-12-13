@@ -426,6 +426,22 @@ and PID/birth facts. It grants no executable claim or new process admission.
 The original process record and all ordinary exit and cleanup proofs remain
 required. Even PID reuse at final exit is refused for this sealed identity.
 
+A separate Quit-only case covers the exact previously inventoried project
+Python under that same sealed proof. Preserve the owned project identity,
+project listener and sockets, native listener and verified socket aliases.
+Require the same observer session, PID, creation time and root-service PPID
+with a missing executable report. Reject any contradictory row or attached
+project child. Before and after the absence checks require live, stable,
+isolated Electron and root Python, including the exact service command,
+port and session. First require one fresh lookup of the sealed mysqld PID
+to raise exactly NoSuchProcess. Then require the same result from one
+immediate lookup of the project PID. A zombie, live or reused PID, access
+failure, parent loss, identity drift, simultaneous MySQL exception or
+repeated event fails. The bounded project_absences record identifies both
+verified missing PIDs. It creates no current process or executable claim.
+Final exit independently requires both PIDs absent and all original endpoint,
+native owner, registry and cleanup checks still pass.
+
 Receipt is private: it includes synthetic project paths, process metadata and
 screenshots. OS display name is not intentionally included in the structured
 author receipt, but UI screenshots may display it. Share only sanitized summaries.

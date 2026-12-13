@@ -687,8 +687,8 @@ def database_identity_snapshot(item, owned):
 
 # This permit describes a previous complete work-phase observation. It can
 # never admit a process or infer the missing executable in the current sweep.
-mysql_absences = []
-def mysql_snapshot(item):
+mysql_absences, project_absences = [], []
+def quit_snapshot(item):
     try:
         assert database and observation['phase'] == 'quitting' and root_pid > 0
         assert set(mysql) == {'session','source_commit','service_session_sha256','root','service','project','child'}
@@ -707,19 +707,25 @@ def mysql_snapshot(item):
         assert len({role['pid'] for role in chain}) == 4 and len({role['port'] for role in chain[1:]}) == 3
         assert root['pid'] == root_pid and root['created'] == root_created
         assert type(item['pid']) is int and type(item['ppid']) is int and type(item['create_time']) in (int,float)
-        assert (item['pid'], item['ppid'], item['create_time']) == (child['pid'], child['ppid'], child['created'])
-        assert not mysql_absences
+        target = project if item['pid'] == project['pid'] else child
+        assert (item['pid'], item['ppid'], item['create_time']) == (target['pid'], target['ppid'], target['created'])
+        assert not project_absences and (not mysql_absences or target is project)
         if item['exe'] is not None and item['exe'] != '':
-            assert item['exe'] == os.path.join(bundle, 'Contents/Resources/runtime/mysql/bin/mysqld')
+            binary = 'python/bin/python3.11' if target is project else 'mysql/bin/mysqld'
+            assert item['exe'] == os.path.join(bundle, 'Contents/Resources/runtime', binary)
             return False
         return True
     except Exception:
         raise RuntimeError('MySQL Quit discovery or prior proof changed') from None
 
-def mysql_disappearance(item, owned):
+def quit_disappearance(item, owned):
     stage = 'conflicting-inventory'
+    project_missing = item['pid'] == mysql['project']['pid']
     try:
-        assert mysql_snapshot(item) and item['pid'] not in owned
+        assert quit_snapshot(item) and item['pid'] not in owned
+        assert not mysql_absences and not project_absences
+        if project_missing:
+            assert mysql['child']['pid'] not in owned and not project_child_seen
         root, service, project = [mysql[key] for key in ('root','service','project')]
         resources = os.path.join(bundle, 'Contents/Resources')
         runtime = os.path.join(resources, 'runtime')
@@ -755,30 +761,44 @@ def mysql_disappearance(item, owned):
             assert hashlib.sha256(session.encode()).hexdigest() == mysql['service_session_sha256']
             assert service_args == [python, '-B', entry, '--host', '127.0.0.1', '--port', str(service['port']),
                 '--resources', resources, '--user-state', backend, '--manifest', manifest, '--session-id', session]
+            if project_missing:
+                return
             args = anchor(project, python, when + '-project')
             fd = args[-1]
             assert re.fullmatch(r'[1-9][0-9]{0,5}', fd) and 3 <= int(fd) <= 65535
             assert args == [python, entry, '--resources', resources, '--manifest', manifest, '--user-state', backend,
                 '--session-id', session, '--port', str(project['port']), '--project-dir', directory, '--ready-fd', fd]
             return fd
+        def require_absent(pid, label):
+            nonlocal stage
+            stage = label + '-lookup'
+            try:
+                psutil.Process(pid)
+            except psutil.ZombieProcess:
+                stage = label + '-zombie'
+                raise
+            except psutil.NoSuchProcess as error:
+                assert type(error) is psutil.NoSuchProcess
+            else:
+                stage = label + '-live-or-reused'
+                raise RuntimeError()
         fd = lineage('before')
-        stage = 'child-lookup'
-        try:
-            psutil.Process(item['pid'])
-        except psutil.ZombieProcess:
-            stage = 'child-zombie'
-            raise
-        except psutil.NoSuchProcess as error:
-            assert type(error) is psutil.NoSuchProcess
-        else:
-            stage = 'child-live-or-reused'
-            raise RuntimeError()
+        if project_missing:
+            require_absent(mysql['child']['pid'], 'database')
+        require_absent(item['pid'], 'project' if project_missing else 'child')
         assert lineage('after') == fd
-        mysql_absences.append(dict(session=observation['session'], pid=item['pid'], ppid=item['ppid'],
-            created=item['create_time'], parent_created=project['created'], verified_missing=True))
+        event = dict(session=observation['session'], pid=item['pid'], ppid=item['ppid'],
+            created=item['create_time'], parent_created=service['created'] if project_missing else project['created'],
+            verified_missing=True)
+        if project_missing:
+            project_absences.append(dict(event, database_pid=mysql['child']['pid'],
+                database_created=mysql['child']['created'], database_verified_missing=True))
+        else:
+            mysql_absences.append(event)
     except Exception:
         # Never let an ancestor failure reach the outer process-iteration catch.
-        raise RuntimeError('MySQL Quit disappearance unconfirmed: ' + stage) from None
+        role = 'Project' if project_missing else 'MySQL'
+        raise RuntimeError(role + ' Quit disappearance unconfirmed: ' + stage) from None
 
 def descendant_refusal(item, executable, parent_row):
     # Diagnostic only. Format the discovery snapshot without inspecting the
@@ -809,13 +829,16 @@ if root_pid:
     except psutil.NoSuchProcess:
         pass
 rows = []
-missing_mysql = None
+missing_quit_row = None
+project_child_seen = False
 for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
     try:
         item = process.info
-        if mysql and item['pid'] == mysql['child']['pid'] and mysql_snapshot(item):
-            assert missing_mysql is None
-            missing_mysql = item.copy()
+        if mysql and item['ppid'] == mysql['project']['pid']:
+            project_child_seen = True
+        if mysql and item['pid'] in (mysql['child']['pid'], mysql['project']['pid']) and quit_snapshot(item):
+            assert missing_quit_row is None
+            missing_quit_row = item.copy()
             continue
         exe = os.path.realpath(item['exe'] or '')
         if item['pid'] != os.getpid() and exe.startswith(bundle + os.sep):
@@ -823,8 +846,8 @@ for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
     except psutil.NoSuchProcess:
         pass
 owned = {item['pid']: (process, item, exe, operation) for process, item, exe, operation in rows}
-if missing_mysql is not None:
-    mysql_disappearance(missing_mysql, owned)
+if missing_quit_row is not None:
+    quit_disappearance(missing_quit_row, owned)
 # Discover children without exporting unrelated process metadata.
 database_rows = []
 changed = True
@@ -833,8 +856,11 @@ while changed:
     for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
         try:
             item = process.info
-            if mysql and item['pid'] == mysql['child']['pid'] and mysql_snapshot(item):
-                mysql_disappearance(item, owned)
+            if mysql and item['ppid'] == mysql['project']['pid']:
+                assert not project_absences, 'Child after project absence'
+                project_child_seen = True
+            if mysql and item['pid'] in (mysql['child']['pid'], mysql['project']['pid']) and quit_snapshot(item):
+                quit_disappearance(item, owned)
                 continue
             if item['pid'] != os.getpid() and item['ppid'] in owned and item['pid'] not in owned:
                 exe = os.path.realpath(item['exe'] or '')
@@ -896,6 +922,8 @@ for process, item, exe, operation in rows:
 output = dict(rows=result + database_rows, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)
 if mysql_absences:
     output['mysql_absences'] = mysql_absences
+if project_absences:
+    output['project_absences'] = project_absences
 print(json.dumps(output))
 `;
 
@@ -924,13 +952,13 @@ alive = []
 for row in records:
     try:
         p = psutil.Process(row['pid'])
-        if row.get('mysql_quit'):
-            raise RuntimeError('Recorded MySQL PID remains or was reused')
+        if row.get('mysql_quit') or row.get('project_quit'):
+            raise RuntimeError('Recorded database or project PID remains or was reused')
         if p.create_time() == row['created']:
             alive.append({'pid': row['pid'], 'created': row['created']})
     except psutil.NoSuchProcess as error:
-        if row.get('mysql_quit') and isinstance(error, psutil.ZombieProcess):
-            raise RuntimeError('Recorded MySQL PID exit unconfirmed') from None
+        if (row.get('mysql_quit') or row.get('project_quit')) and type(error) is not psutil.NoSuchProcess:
+            raise RuntimeError('Recorded database or project PID exit unconfirmed') from None
         if row.get('database_identity') and isinstance(error, psutil.ZombieProcess):
             raise RuntimeError('Database identity helper exit unconfirmed') from None
 print(json.dumps(alive))
@@ -1002,7 +1030,7 @@ class OwnedProcesses {
     }
     this.records = new Map(); this.ports = new Set(); this.listeners=new Map(); this.sockets = new Set();
     this.verifiedExternalSockets = new Set();
-    this.singletonProofs = new Map();this.singletonRefreshes=[];this.maintenanceAbsences=[];this.mysqlAbsences=[];
+    this.singletonProofs = new Map();this.singletonRefreshes=[];this.maintenanceAbsences=[];this.mysqlAbsences=[];this.projectAbsences=[];
     this.observationSession=randomUUID();this.observationPhase='work';
     this.rootPid = 0; this.rootCreated=0; this.errors = []; this.timer = null; this.pending = null;
   }
@@ -1023,25 +1051,35 @@ class OwnedProcesses {
       JSON.stringify(observation)], {env:this.env, timeout:10000, maxBuffer:4*1024*1024});
     const result = JSON.parse(stdout);
     let disappearance=null;
-    if(Object.hasOwn(result,'mysql_absences')){
+    const projectMissing=Object.hasOwn(result,'project_absences');
+    if(projectMissing||Object.hasOwn(result,'mysql_absences')){
+      const key=projectMissing?'project_absences':'mysql_absences';
       const proof=observation.mysql_quit;
-      assert.ok(proof&&this.mysqlAbsences.length===0&&this.mysqlPermit()===proof);
-      const {pid,ppid,created}=proof.child;
-      assert.deepEqual(result.mysql_absences,[{session:observation.session,pid,ppid,created,
-        parent_created:proof.project.created,verified_missing:true}]);
-      assert.ok(!result.rows.some(row=>row.pid===pid)&&!result.maintenance_absences.some(row=>row.pid===pid));
-      for(const prior of [proof.root,proof.service,proof.project]){
+      assert.ok(proof&&this.projectAbsences.length===0&&this.mysqlPermit()===proof);
+      assert.ok(projectMissing?!Object.hasOwn(result,'mysql_absences'):this.mysqlAbsences.length===0);
+      const {pid,ppid,created}=projectMissing?proof.project:proof.child;
+      const absent=new Set([pid,proof.child.pid]);
+      const expected={session:observation.session,pid,ppid,created,verified_missing:true,
+        parent_created:projectMissing?proof.service.created:proof.project.created};
+      if(projectMissing)Object.assign(expected,{database_pid:proof.child.pid,database_created:proof.child.created,database_verified_missing:true});
+      assert.ok(require('node:util').isDeepStrictEqual(result[key],[expected]),'Invalid Quit disappearance evidence');
+      assert.ok(![...result.rows,...result.maintenance_absences].some(row=>absent.has(row.pid)||absent.has(row.ppid)));
+      for(const prior of projectMissing?[proof.root,proof.service]:[proof.root,proof.service,proof.project]){
         const matches=result.rows.filter(row=>row.pid===prior.pid);
         assert.equal(matches.length,1);
         const current=matches[0],old=this.records.get(prior.pid+':'+prior.created);
         assert.ok(current.created===prior.created&&current.ppid===prior.ppid&&current.executable===old.executable);
       }
-      disappearance=result.mysql_absences[0];
-      delete result.mysql_absences;
+      disappearance=result[key][0];
+      delete result[key];
     }
     assert.deepEqual(Object.keys(result).sort(),['maintenance_absences','rows','singleton_refreshes']);
     assert.ok(Array.isArray(result.maintenance_absences)&&result.maintenance_absences.length<=16,'Bounded maintenance absence records required');
     const rows=result.rows;assert.ok(Array.isArray(rows)&&Array.isArray(result.singleton_refreshes));
+    if(this.projectAbsences.length){
+      const event=this.projectAbsences[0],gone=new Set([event.pid,event.database_pid]);
+      assert.ok(![...rows,...result.maintenance_absences].some(row=>gone.has(row.pid)||gone.has(row.ppid)),'Project or database PID reappeared');
+    }
     if(this.mysqlAbsences.length)assert.ok(!rows.some(row=>row.pid===this.mysqlAbsences[0].pid),'MySQL PID reappeared');
     const helperExecutables={'front-door-generation-protocol':'/usr/libexec/PlistBuddy',
       'read-dock-references':'/usr/bin/defaults','read-generation-processes':'/bin/ps'};
@@ -1119,7 +1157,7 @@ class OwnedProcesses {
       this.retainEndpoints(row);
     }
     this.maintenanceAbsences.push(...result.maintenance_absences);
-    if(disappearance)this.mysqlAbsences.push(disappearance);
+    if(disappearance)(projectMissing?this.projectAbsences:this.mysqlAbsences).push(disappearance);
     if(this.databaseIdentity&&observation.phase==='work')this.lastInventory=rows;
     return rows;
   }
@@ -1219,11 +1257,14 @@ class OwnedProcesses {
     assert.ok(same(backend,{version:1,services,database_operations:[]}));
     const proof={session:this.observationSession,source_commit:DATABASE_SOURCE.source_commit,root,service,project:parent,child,
       service_session_sha256:createHash('sha256').update(registry.session_id).digest('hex')};
-    if(this.mysqlInventory)assert.deepEqual(this.mysqlInventory.proof,proof);
-    this.mysqlInventory={proof,sockets};
+    const sealed={proof,sockets,project,projectUuid,projectSockets:[...rows.find(row=>row.pid===parent.pid).sockets]};
+    if(this.mysqlInventory)assert.deepEqual(this.mysqlInventory,sealed);
+    this.mysqlInventory=sealed;
   }
   mysqlPermit(){
-    const {proof,sockets}=this.mysqlInventory;
+    const {proof,sockets,project,projectUuid,projectSockets}=this.mysqlInventory;
+    assert.ok(project===path.join(this.home,'projects/synthetic-project')&&typeof projectUuid==='string'&&projectUuid.length===36);
+    assert.ok(projectSockets.every(socket=>this.sockets.has(socket)));
     assert.ok(this.databaseIdentity===DATABASE_SOURCE&&this.observationPhase==='quitting'&&proof.session===this.observationSession);
     assert.ok(this.rootPid===proof.root.pid&&this.rootCreated===proof.root.created);
     assert.ok(sockets.every(socket=>this.verifiedExternalSockets.has(socket)&&this.sockets.has(socket)));
@@ -1263,7 +1304,8 @@ class OwnedProcesses {
     // Pass PID/creation identities and only the stricter exit flag by stdin.
     const input = JSON.stringify([...this.records.values()].map(({pid,created,database_identity}) =>
       ({pid,created,...(database_identity?{database_identity:true}:{}),
-        ...(this.mysqlInventory?.proof.child.pid===pid?{mysql_quit:true}:{})})));
+        ...(this.mysqlInventory?.proof.child.pid===pid?{mysql_quit:true}:{}),
+        ...(this.mysqlInventory?.proof.project.pid===pid?{project_quit:true}:{})})));
     const {stdout}=await run(this.python,['-I','-B','-c',EXIT_PROBE],{env:this.env,input});
     const alive=JSON.parse(stdout);
     assert.deepEqual(alive, [], 'Recorded owned processes survived normal Quit');
@@ -1287,7 +1329,8 @@ class OwnedProcesses {
     }
     return {recorded_processes:this.records.size, ports:[...this.ports], listeners:[...this.listeners.values()], sockets_removed:this.sockets.size,
       pid_creation_time_verified:true, actual_child_preferences_verified:true,singleton_refreshes:[...this.singletonRefreshes],maintenance_absences:[...this.maintenanceAbsences],
-      ...(this.mysqlAbsences.length?{mysql_absences:[...this.mysqlAbsences]}:{})};
+      ...(this.mysqlAbsences.length?{mysql_absences:[...this.mysqlAbsences]}:{}),
+      ...(this.projectAbsences.length?{project_absences:[...this.projectAbsences]}:{})};
   }
   snapshot() {return [...this.records.values()];}
 }
