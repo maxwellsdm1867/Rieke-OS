@@ -51,6 +51,9 @@ assert observation['phase'] in ('work', 'quitting')
 assert isinstance(observation['session'], str) and re.fullmatch(r'[0-9a-f-]{36}', observation['session'])
 assert isinstance(observation['singletons'], list) and len(observation['singletons']) <= 8
 singleton_refreshes = []
+maintenance_absences = []
+maintenance_budgets = {}
+class MaintenanceChildAbsent(Exception): pass
 if policy is not None:
     assert set(policy) == {'runtime_store_sha256'}
     digest = policy['runtime_store_sha256']
@@ -278,47 +281,161 @@ def refresh_singleton(item, executable, initial_network, missing):
         singleton_refreshes.append(event)
         return None
 
-def maintenance_helper(process, item, executable, owned):
-    # Read exact argv only after PID/UID/executable lineage checks. Never return
-    # argv, the runtime script, or environment values beyond isolation paths.
+def maintenance_helper(item, executable, owned, prior_operation=None, missing_row=False):
+    # Candidate executable/parent roles are closed before any argv retry. Missing
+    # argv is never operation/isolation evidence; only a fresh CHILD absence can
+    # end this candidate without admission. Root/parent disappearance is distinct.
     if policy is None or item['ppid'] not in owned:
         return None
     parent, parent_item, parent_executable, _ = owned[item['ppid']]
-    root = psutil.Process(root_pid)
-    root_item = {'create_time': root_created, 'ppid': root.ppid()}
-    root_executable = os.path.realpath(os.path.join(bundle, 'Contents/MacOS/Disco'))
-    stable(root, root_item, root_executable)
-    stable(parent, parent_item, parent_executable)
-    stable(process, item, executable)
-    parent_is_root = parent.pid == root_pid and parent_item['create_time'] == root_created
     python_executable = os.path.realpath(os.path.join(bundle, 'Contents/Resources/runtime/python/bin/python3.11'))
+    parent_is_root = parent.pid == root_pid and parent_item['create_time'] == root_created
     parent_is_store = parent_executable == python_executable and parent_item['ppid'] == root_pid
-    if not parent_is_root and not parent_is_store:
+    allowed = ((parent_is_root and executable == os.path.realpath('/usr/libexec/PlistBuddy')) or
+               (parent_is_store and executable in (os.path.realpath('/usr/bin/defaults'), os.path.realpath('/bin/ps'))))
+    if not allowed:
         return None
+    assert root_pid in owned, 'Maintenance root identity unavailable'
+    _, root_item, root_executable, _ = owned[root_pid]
+    assert root_item['create_time'] == root_created
+    assert root_executable == os.path.realpath(os.path.join(bundle, 'Contents/MacOS/Disco'))
+    identity = (item['pid'], item['create_time'])
+    remaining, attempts = maintenance_budgets.get(identity, (.25, 0))
+    deadline = time.monotonic() + remaining
+    child_verified = prior_operation is not None
+    prior_allowed = {'/usr/libexec/PlistBuddy':'front-door-generation-protocol',
+        '/usr/bin/defaults':'read-dock-references', '/bin/ps':'read-generation-processes'}
+    if prior_operation is not None:
+        assert any(executable == os.path.realpath(name) and prior_operation == value for name, value in prior_allowed.items())
+    parent_reviewed = parent_is_root or prior_operation is not None
+    def fail(stage, error):
+        detail = dict(stage=stage, pid=item['pid'], created=item['create_time'], ppid=item['ppid'],
+            executable_sha256=hashlib.sha256(executable.encode()).hexdigest(), attempts=attempts,
+            error_type=type(error).__name__)
+        raise RuntimeError('Owned maintenance argv observation unconfirmed: ' + json.dumps(detail, sort_keys=True)) from None
+    def timely(stage):
+        if time.monotonic() >= deadline:
+            fail(stage, TimeoutError())
+    def live(current, expected, path):
+        assert current.pid == expected['pid']
+        assert current.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+        stable(current, expected, path)
+    def child_now(stage):
+        nonlocal child_verified
+        timely('argv-deadline')
+        try:
+            child = psutil.Process(item['pid'])
+            live(child, item, executable)
+            child_verified = True
+            timely('argv-deadline')
+            return child
+        except psutil.ZombieProcess as error:
+            fail(stage, error)
+        except psutil.NoSuchProcess:
+            # A NoSuchProcess from an identity syscall is not fresh PID absence.
+            try:
+                child = psutil.Process(item['pid'])
+            except psutil.ZombieProcess as error:
+                fail(stage, error)
+            except psutil.NoSuchProcess:
+                timely('argv-deadline')
+                if not child_verified:
+                    fail('unverified-child-missing', RuntimeError())
+                if not parent_reviewed:
+                    fail('unreviewed-parent-child-missing', RuntimeError())
+                event = dict(pid=item['pid'], created=item['create_time'], ppid=item['ppid'],
+                    executable_sha256=hashlib.sha256(executable.encode()).hexdigest(), stage=stage,
+                    attempts=attempts, verified_missing=True, session=observation['session'])
+                if not any(row['pid'] == event['pid'] and row['created'] == event['created'] for row in maintenance_absences):
+                    if len(maintenance_absences) >= 16:
+                        raise RuntimeError('Maintenance absence record bound exceeded') from None
+                    maintenance_absences.append(event)
+                raise MaintenanceChildAbsent() from None
+            except (psutil.AccessDenied, OSError, AssertionError, ValueError) as error:
+                fail(stage, error)
+            fail(stage, RuntimeError('Child identity syscall unavailable'))
+        except (psutil.AccessDenied, OSError, AssertionError, ValueError) as error:
+            fail(stage, error)
+    def lineage(stage):
+        # Validate the anchors first, even on the child-absent path.
+        timely('argv-deadline')
+        try:
+            root = psutil.Process(root_pid)
+            live(root, root_item, root_executable)
+            current_parent = psutil.Process(item['ppid'])
+            live(current_parent, parent_item, parent_executable)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError, AssertionError, ValueError) as error:
+            fail(stage, error)
+        return child_now(stage), root, current_parent
+    if missing_row:
+        lineage('missing-row')
+        fail('missing-row-live-child', RuntimeError())
+    def read_argv(target, validate):
+        nonlocal attempts
+        while True:
+            child, root, current_parent = lineage('before-' + target + '-argv')
+            attempts += 1
+            if attempts > 32:
+                fail('argv-attempt-bound', TimeoutError())
+            try:
+                args = (child if target == 'child' else current_parent).cmdline()
+            except psutil.ZombieProcess as error:
+                fail(target + '-argv', error)
+            except psutil.NoSuchProcess as error:
+                lineage('after-' + target + '-argv-unavailable')
+                fail(target + '-argv-unavailable', error)
+            except (psutil.AccessDenied, PermissionError):
+                lineage('after-' + target + '-argv-denied')
+            except Exception as error:
+                fail(target + '-argv', error)
+            else:
+                timely('argv-deadline')
+                try:
+                    validate(args)
+                except Exception as error:
+                    fail(target + '-argv-invalid', error)
+                lineage('after-' + target + '-argv')
+                return args
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                fail('argv-deadline', TimeoutError())
+            time.sleep(min(.01, remaining))
+    def review_parent(args):
+        nonlocal parent_reviewed
+        assert (len(args) == 5 and os.path.realpath(args[0]) == python_executable
+                and args[1:4] == ['-I', '-B', '-c']
+                and hashlib.sha256(args[4].encode('utf-8')).hexdigest() == policy['runtime_store_sha256']), 'Unreviewed runtime-store parent'
+        parent_reviewed = True
+    if parent_is_store:
+        read_argv('parent', review_parent)
     operation = None
-    args = process.cmdline()
-    if parent_is_root and executable == os.path.realpath('/usr/libexec/PlistBuddy'):
-        plist = os.path.join(home, 'Applications/Disco.app/Contents/Info.plist')
-        if args == ['/usr/libexec/PlistBuddy', '-c', 'Print :DiscoRuntimeGenerationProtocol', plist]:
-            assert os.path.realpath(plist) == plist and stat.S_ISREG(os.lstat(plist).st_mode), 'Front-door plist is not canonical'
-            operation = 'front-door-generation-protocol'
-    elif parent_is_store:
-        parent_args = parent.cmdline()
-        assert (len(parent_args) == 5 and os.path.realpath(parent_args[0]) == python_executable
-                and parent_args[1:4] == ['-I', '-B', '-c']
-                and hashlib.sha256(parent_args[4].encode('utf-8')).hexdigest() == policy['runtime_store_sha256']), 'Unreviewed runtime-store parent'
-        if executable == os.path.realpath('/usr/bin/defaults') and args == ['/usr/bin/defaults', 'export', 'com.apple.dock', '-']:
+    def review_child(args):
+        nonlocal operation
+        if parent_is_root:
+            plist = os.path.join(home, 'Applications/Disco.app/Contents/Info.plist')
+            if args == ['/usr/libexec/PlistBuddy', '-c', 'Print :DiscoRuntimeGenerationProtocol', plist]:
+                assert os.path.realpath(plist) == plist and stat.S_ISREG(os.lstat(plist).st_mode), 'Front-door plist is not canonical'
+                operation = 'front-door-generation-protocol'
+        elif executable == os.path.realpath('/usr/bin/defaults') and args == ['/usr/bin/defaults', 'export', 'com.apple.dock', '-']:
             operation = 'read-dock-references'
         elif executable == os.path.realpath('/bin/ps') and args == ['/bin/ps', '-axww', '-o', 'pid=,command=']:
             operation = 'read-generation-processes'
-    if operation is None:
-        return None
-    isolated(root, root_item, root_executable)
-    isolated(parent, parent_item, parent_executable)
-    isolated(process, item, executable)
-    stable(root, root_item, root_executable)
-    stable(parent, parent_item, parent_executable)
-    stable(process, item, executable)
+        assert operation is not None, 'Unexpected maintenance operation'
+    read_argv('child', review_child)
+    child, root, current_parent = lineage('before-isolation')
+    try:
+        isolated(root, root_item, root_executable, deadline)
+        isolated(current_parent, parent_item, parent_executable, deadline)
+        isolated(child, item, executable, deadline)
+    except psutil.ZombieProcess as error:
+        fail('isolation', error)
+    except psutil.NoSuchProcess as error:
+        lineage('after-isolation-unavailable')
+        fail('isolation', error)
+    except Exception as error:
+        fail('isolation', error)
+    lineage('after-isolation')
+    maintenance_budgets[identity] = (deadline - time.monotonic(), attempts)
     return operation
 
 if root_pid:
@@ -349,10 +466,12 @@ while changed:
                 exe = os.path.realpath(item['exe'] or '')
                 operation = None
                 if not exe.startswith(bundle + os.sep):
-                    operation = maintenance_helper(process, item, exe, owned)
+                    operation = maintenance_helper(item, exe, owned)
                     assert operation is not None, 'Unexpected descendant executable or operation; environment not retained'
                 row = (process, item, exe, operation)
                 rows.append(row); owned[item['pid']] = row; changed = True
+        except MaintenanceChildAbsent:
+            pass
         except psutil.NoSuchProcess:
             pass
 result = []
@@ -370,7 +489,7 @@ for process, item, exe, operation in rows:
             if refreshed is None: continue
             isolation, network, proofs = refreshed
         if operation:
-            assert maintenance_helper(process, item, exe, owned) == operation, 'Helper provenance changed during observation'
+            assert maintenance_helper(item, exe, owned, prior_operation=operation) == operation, 'Helper provenance changed during observation'
         if refreshed is None: stable(process, item, exe)
         row = dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'],
             executable=exe, isolation=isolation, **network)
@@ -379,9 +498,19 @@ for process, item, exe, operation in rows:
         if operation:
             row['maintenance_operation'] = operation
         result.append(row)
-    except psutil.NoSuchProcess:
+    except MaintenanceChildAbsent:
         pass
-print(json.dumps(dict(rows=result, singleton_refreshes=singleton_refreshes)))
+    except psutil.NoSuchProcess as error:
+        if operation:
+            if isinstance(error, psutil.ZombieProcess):
+                raise RuntimeError('Maintenance row zombie') from None
+            try:
+                maintenance_helper(item, exe, owned, prior_operation=operation, missing_row=True)
+            except MaintenanceChildAbsent:
+                pass
+            else:
+                raise RuntimeError('Maintenance identity unavailable but fresh child remains live') from None
+print(json.dumps(dict(rows=result, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)))
 `;
 
 const DEBUG_LISTENERS = String.raw`
@@ -430,7 +559,7 @@ class OwnedProcesses {
     }
     this.records = new Map(); this.ports = new Set(); this.listeners=new Map(); this.sockets = new Set();
     this.verifiedExternalSockets = new Set();
-    this.singletonProofs = new Map();this.singletonRefreshes=[];
+    this.singletonProofs = new Map();this.singletonRefreshes=[];this.maintenanceAbsences=[];
     this.observationSession=randomUUID();this.observationPhase='work';
     this.rootPid = 0; this.rootCreated=0; this.errors = []; this.timer = null; this.pending = null;
   }
@@ -448,8 +577,27 @@ class OwnedProcesses {
       this.preferences, String(this.rootPid),String(this.rootCreated),JSON.stringify(this.maintenance),this.userData||'',
       JSON.stringify(observation)], {env:this.env, timeout:10000, maxBuffer:4*1024*1024});
     const result = JSON.parse(stdout);
-    assert.deepEqual(Object.keys(result).sort(),['rows','singleton_refreshes']);
+    assert.deepEqual(Object.keys(result).sort(),['maintenance_absences','rows','singleton_refreshes']);
+    assert.ok(Array.isArray(result.maintenance_absences)&&result.maintenance_absences.length<=16,'Bounded maintenance absence records required');
     const rows=result.rows;assert.ok(Array.isArray(rows)&&Array.isArray(result.singleton_refreshes));
+    const helperExecutables={'front-door-generation-protocol':'/usr/libexec/PlistBuddy',
+      'read-dock-references':'/usr/bin/defaults','read-generation-processes':'/bin/ps'};
+    const missing=new Set();
+    assert.ok(this.maintenanceAbsences.length+result.maintenance_absences.length<=256,'Maintenance absence history bound exceeded');
+    for(const event of result.maintenance_absences){
+      assert.ok(this.maintenance,'Maintenance absence requires reviewed policy');
+      assert.deepEqual(Object.keys(event).sort(),['attempts','created','executable_sha256','pid','ppid','session','stage','verified_missing']);
+      assert.equal(event.session,observation.session);assert.equal(event.verified_missing,true);
+      assert.ok(Number.isInteger(event.pid)&&event.pid>0&&Number.isFinite(event.created)&&event.created>0&&Number.isInteger(event.ppid)&&event.ppid>0);
+      assert.ok(Number.isInteger(event.attempts)&&event.attempts>=0&&event.attempts<=32);
+      assert.ok(this.rootPid>0&&event.pid!==this.rootPid&&event.pid!==event.ppid);
+      const names=Object.values(helperExecutables).filter(name=>(event.ppid===this.rootPid)===(name==='/usr/libexec/PlistBuddy'));
+      const hashes=await Promise.all(names.map(async name=>createHash('sha256').update(await fs.realpath(name)).digest('hex')));
+      assert.ok(hashes.includes(event.executable_sha256),'Unreviewed absent helper executable');
+      assert.match(event.stage,/^(?:missing-row|before-(?:isolation|(?:child|parent)-argv)|after-(?:isolation(?:-unavailable)?|(?:child|parent)-argv(?:-unavailable|-denied)?))$/);
+      assert.ok(!missing.has(event.pid)&&!rows.some(row=>row.pid===event.pid),'Conflicting maintenance absence');
+      missing.add(event.pid);
+    }
     assert.ok(result.singleton_refreshes.length<=1,'One root singleton refresh per probe');
     for(const event of result.singleton_refreshes) {
       assert.equal(observation.phase,'quitting');assert.equal(event.session,this.observationSession);
@@ -469,8 +617,6 @@ class OwnedProcesses {
     }
     for (const row of rows) {
       assert.ok(row.created > 0 && Number.isInteger(row.pid));
-      const helperExecutables={'front-door-generation-protocol':'/usr/libexec/PlistBuddy',
-        'read-dock-references':'/usr/bin/defaults','read-generation-processes':'/bin/ps'};
       if(row.maintenance_operation) {
         assert.ok(this.maintenance&&Object.hasOwn(helperExecutables,row.maintenance_operation),'Unreviewed external helper operation');
         assert.equal(row.executable,await fs.realpath(helperExecutables[row.maintenance_operation]),'External helper executable differs');
@@ -493,6 +639,7 @@ class OwnedProcesses {
       this.records.set(`${row.pid}:${row.created}`, row);
       this.retainEndpoints(row);
     }
+    this.maintenanceAbsences.push(...result.maintenance_absences);
     return rows;
   }
   retainEndpoints(row) {
@@ -577,7 +724,7 @@ class OwnedProcesses {
       await assert.rejects(fs.lstat(socket), {code:'ENOENT'});
     }
     return {recorded_processes:this.records.size, ports:[...this.ports], listeners:[...this.listeners.values()], sockets_removed:this.sockets.size,
-      pid_creation_time_verified:true, actual_child_preferences_verified:true,singleton_refreshes:[...this.singletonRefreshes]};
+      pid_creation_time_verified:true, actual_child_preferences_verified:true,singleton_refreshes:[...this.singletonRefreshes],maintenance_absences:[...this.maintenanceAbsences]};
   }
   snapshot() {return [...this.records.values()];}
 }

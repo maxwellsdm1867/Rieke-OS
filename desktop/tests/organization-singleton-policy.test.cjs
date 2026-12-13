@@ -79,7 +79,7 @@ function exitFixture({verified,exists=false}) {
     if(name==='node:fs/promises')return {lstat:async name=>{assert.equal(name,socket);reads++;if(exists)return {};throw Object.assign(Error('absent'),{code:'ENOENT'});}};
     if(name==='node:child_process')return {spawn:(_file,_args,{stdio})=>{
       const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.stdin=new EventEmitter();
-      const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from(_args.includes(exported.exports.TestProbe)?'{"rows":[],"singleton_refreshes":[]}':'[]'));child.emit('close',0);});
+      const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from(_args.includes(exported.exports.TestProbe)?'{"rows":[],"singleton_refreshes":[],"maintenance_absences":[]}':'[]'));child.emit('close',0);});
       if(stdio[0]==='ignore'){child.stdin=null;complete();}
       else child.stdin.end=complete;
       return child;
@@ -251,7 +251,7 @@ function refreshOwnerFixture({fault,remainingSocket=false}={}) {
       let value=[];
       if(args.includes(exported.exports.TestProbe)) {
         const observation=JSON.parse(args.at(-1));phases.push(observation.phase);captures++;
-        value={rows:[],singleton_refreshes:[]};
+        value={rows:[],singleton_refreshes:[],maintenance_absences:[]};
         if(captures===1)value.rows=[{...row({ports:[4319],listeners:[{host:'127.0.0.1',port:4319}],sockets:[socket]}),chromium_singleton_sockets:[proof]}];
         if(captures===2) {
           const prior=observation.singletons[0];assert.ok(prior);
@@ -260,7 +260,7 @@ function refreshOwnerFixture({fault,remainingSocket=false}={}) {
           if(fault==='old-session')event.session='00000000-0000-4000-8000-000000000000';
           if(fault==='foreign-history')event.historical_endpoints.sockets.push('/foreign/socket');
           if(fault==='changed-proof')event.prior_singleton={...prior,created:999};
-          value={rows:[row({ports:[4321],listeners:[{host:'127.0.0.1',port:4321}],sockets:[]})],singleton_refreshes:[event]};
+          value={rows:[row({ports:[4321],listeners:[{host:'127.0.0.1',port:4321}],sockets:[]})],singleton_refreshes:[event],maintenance_absences:[]};
         }
       }
       const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from(JSON.stringify(value)));child.emit('close',0);});

@@ -265,10 +265,26 @@ argv observation, the probe checks the helper, parent and root PID/creation time
 UID, executable and lineage. Each must retain the fixture HOME and preferences.
 The front-door plist must be a canonical regular file in the owned home.
 
+Only the three executable and parent pairs above may retry an argv
+`AccessDenied` or `PermissionError`. Each child identity shares at most 250 ms
+of active maintenance inspection across discovery and final row verification
+within one probe, with at most 32 argv reads and backoff of at most 10 ms.
+Fresh root, parent and child identity checks surround each read. A live denial
+at expiry, a zombie or dead status, a changed identity or a missing anchor fails.
+A denied read or failed syscall alone never proves disappearance.
+
+After verifying child identity and parent provenance, the probe may omit the
+child only when a fresh lookup of that exact child PID raises
+`NoSuchProcess` with the anchors still verified. The exit receipt records
+`maintenance_absences` separately with PID, birth, PPID, executable path hash,
+stage, attempt count, observation session and verified missing flag. These
+events establish neither operation nor isolation. Limits are 16 per probe
+and 256 per session. Overflow fails. Previously recorded identities and
+endpoints still require ordinary exit checks.
+
 Raw argv, script contents and arbitrary environment values are never returned or
-logged. Receipts retain only the named operation and existing process/isolation
-facts. Helpers participate in exit checks; rejection never yields a partial green
-inventory. Unknown executables, different commands/paths/parents, PID reuse or
+logged. Admitted helpers retain the named operation and existing process and
+isolation facts. Rejection never yields a partial green inventory. Unknown executables, different commands/paths/parents, PID reuse or
 changed script bytes remain failures. Maintenance is neither disabled nor
 replaced. Supervisor process probes and installer/update helpers are outside this
 policy. Version 1 retains the strict bundle-only observer.
