@@ -836,6 +836,20 @@ click count. A second stale error, a preparation request, changed authority or
 a missing fresh leaf blocks arming. Other navigation and the frozen window
 never acquire this recovery action.
 
+The cold reopened-main live visit uses this same bounded Main gate before
+starting selection. Observation begins immediately before reopening the
+project. The admitted page and service must both differ from Main return.
+Only the new page and service may supply receipts, including any automatic
+restoration before the pin click. The hash-bound receipt records both
+sequence boundaries and identifies pre-pin reads. After any verified stale
+root refresh, traverse the first A page then its tail, even if a saved tail
+was already visible alongside the second cell. Require a new tail receipt
+after the first page and the complete current renderer and DOM proof.
+Cold live entry admits no cancelled reads or selection receipt substitution.
+The later reopened-frozen gate remains separate. Automatic cold Workbench
+context and prepare observations carry linked transport and decoded digest
+diagnostics only. They cannot satisfy the post-click bootstrap requirement.
+
 Task05 Main entry accounts for two narrowly defined cancellations before
 arming. Both require the exact Playwright failure code `net::ERR_ABORTED`,
 no response event or decoded body, and earlier request and terminal order

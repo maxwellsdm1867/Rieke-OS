@@ -694,6 +694,18 @@ class SourceBoundary {
         row.completion={...row,status:response.status(),sha256:digest(bytes),content_type:type,
           context_fresh:headers['x-disco-workbench-context']==='fresh-v1',value};
         this.records.push(row.completion);
+        // A cold restore can read Workbench before Inspect. This marker
+        // links decoded evidence to the transport without admitting a context.
+        if(row.phase==='main-entry'&&a.firstSession&&row.session_id!==a.firstSession&&!row.controller_read&&
+          !row.frozen_window&&row.diagnostic_id&&this.pinId){
+          const root='/api/protocols/'+this.pinId+'/workbench/';
+          const prepare=row.method==='POST'&&row.path===root+'prepare';
+          const context=row.method==='GET'&&row.path.startsWith(root)&&/^candidates\/[0-9a-f-]{36}\/context$/.test(row.path.slice(root.length));
+          if(prepare||context)this.diagnostics.add(this.diagnostics.markers,{
+            ...this.diagnostics.stamp(),name:prepare?'cold-prepare-decoded':'cold-context-decoded',phase:row.phase,
+            request_id:row.diagnostic_id,observation_id:row.request_id,http_status:row.http_status??null,
+            bootstrap_present:!!value?.bootstrap,response_sha256:row.completion.sha256});
+        }
       }).catch(error=>a.receipt.failures.push({kind:'boundary-response-observation',
         message:row.cell_display?'Cell display response unavailable or invalid':row.phase==='main-entry'?'Main response unavailable or invalid, request '+row.request_id:error.message}));
       this.pending.push(pending);
@@ -761,11 +773,26 @@ class SourceBoundary {
     assert.equal(page.expected_binding_version,summary.binding.version);text(page.query_revision);
     return {binding:summary.binding.version,query_revision:page.query_revision,epoch_ids:ids(a.oracle)};
   }
-  async openMain() {
-    const a=this.a;this.phase='main';
+  async openMain(label,coldStart) {
+    const a=this.a,cold=label==='reopened-main';
+    const session=a.session,page=a.page;
+    if(cold){
+      assert.ok(this.phase==='main-entry'&&Number.isSafeInteger(coldStart)&&coldStart>=0&&coldStart<=this.sequence);
+      assert.ok(a.firstSession&&session&&session!==a.firstSession&&!this.frozenWindowActive,'Cold Main needs a new service session');
+      assert.ok(this.completedMainSelection?.label==='main-return'&&this.completedMainSelection.session===a.firstSession&&
+        this.completedMainSelection.page!==page,'Cold Main needs a new renderer after Main return');
+    }
+    this.phase=cold?'main-entry':'main';
     await showProjectSidebar(a.page);
+    const after=this.sequence;
     const pin=a.page.locator(`[data-protocol-shortcut="${this.pinId}"]:visible button.protocol-nav`);
     await pin.click();await a.poll(async()=>await pin.getAttribute('aria-current')==='page');
+    if(cold){
+      assert.ok(a.session===session&&a.page===page);
+      const proof=await this.mainReady(label,coldStart,after);
+      assert.ok(a.session===session&&a.page===page&&!this.frozenWindowActive);
+      this.phase='main';return proof;
+    }
     await a.page.getByRole('tab',{name:'Inspect',exact:true}).click();
     await a.page.getByRole('button',{name:'Split tree',exact:true}).click();
     await a.waitForHierarchyReady();
@@ -1157,8 +1184,8 @@ class SourceBoundary {
     if(selected)assert.ok(rows.every(row=>row.selected&&row.aria_selected&&!row.disabled));
     return rows;
   }
-  async live(label) {
-    const a=this.a;await this.openMain();
+  async live(label,coldStart) {
+    const a=this.a,coldEntry=await this.openMain(label,coldStart);
     const before=await this.mainSnapshot();
     await this.treePage(a.oracle,0,0);
     await a.page.locator(`.hierarchy-tree:visible [data-epoch-uuid="${a.oracle.epochs[59].uuid}"]`).click();
@@ -1188,7 +1215,7 @@ class SourceBoundary {
     const trace=await this.trace(a.oracle,a.fixtureReceipt.h5_sha256);
     this.completedMainSelection={label,after,complete,session:navigation.session,page:navigation.page,project:navigation.project,
       protocol:navigation.protocol,oracle:navigation.oracle,binding:navigation.binding,revision:this.mainRevision};
-    await a.screenshot(label);return {complete_selection:complete,visible_selected_epoch_ids:selected,selected_branch_keys:navigation.keys,list_collapse:listCollapse,trace};
+    await a.screenshot(label);return {...(coldEntry?{cold_main_entry:coldEntry}:{}),complete_selection:complete,visible_selected_epoch_ids:selected,selected_branch_keys:navigation.keys,list_collapse:listCollapse,trace};
   }
   async listDates(browser) {
     const dates=browser.locator('details.cell-tree-date');
@@ -1432,8 +1459,8 @@ class SourceBoundary {
     }
     return {session_id:run.session,transition:label,prior_selection_ids:run.complete.request_ids,steps};
   }
-  async mainReady(label,after) {
-    const a=this.a,anchor=a.oracle.epochs[60].uuid;
+  async mainReady(label,after,pinStart=after) {
+    const a=this.a,anchor=a.oracle.epochs[60].uuid,cold=label==='reopened-main';
     await a.page.getByRole('tab',{name:'Inspect',exact:true}).click();
     const panel=a.page.locator('[data-retained-panel="inspect"][data-retained-panel-active="true"]:visible');
     await panel.waitFor();
@@ -1452,7 +1479,7 @@ class SourceBoundary {
     };
     let recovery=null;
     await a.waitForReopenedHierarchy({beforeRefresh:async({retry,remaining})=>{
-      assert.equal(recovery,null);assert.ok(['frozen-first','frozen-return','reopened-frozen'].includes(label));
+      assert.equal(recovery,null);assert.ok(cold||['frozen-first','frozen-return','reopened-frozen'].includes(label));
       const staleUI=async()=>{
         await checkPin();
         assert.equal(await page.locator('[role="alert"]:visible').count(),1);
@@ -1468,15 +1495,20 @@ class SourceBoundary {
         !row.path.startsWith('/api/tree-pages')||row.transport_state==='failed'||row.transport_state==='finished'&&row.completion),
         {timeout:remaining()});
       const stale=observe();
+      if(cold)assert.equal(stale.cancelled_anchor,null,'Cold Main requires completed reads');
       await this.save(label+'-main-stale',stale);
       await staleUI();assert.deepEqual(observe(),stale);
       recovery={...stale,before_click:this.sequence,before_click_terminal_order:this.terminalSequence};
     }});
     await checkPin();
+    // Restoration can leave the A tail visible beside a later second-cell
+    // receipt. Traverse both A pages so the tail is a new renderer witness.
+    if(cold)await this.treePage(a.oracle,0,0);
+    const beforeTail=this.sequence;
     await this.treePage(a.oracle,0,60);
     await panel.locator(`.hierarchy-tree:visible [data-epoch-uuid="${anchor}"]`).click();
     const comparison=await this.mainSnapshot();assert.equal(comparison.binding,this.binding);
-    const renewal=await this.renewMainPages(label,comparison,panel,checkPin);
+    const renewal=cold?null:await this.renewMainPages(label,comparison,panel,checkPin);
     const witness=await a.poll(async()=>{
       assert.deepEqual(a.receipt.failures,[]);
       await a.waitForHierarchyReady();
@@ -1496,6 +1528,18 @@ class SourceBoundary {
         project:a.project,revision:this.mainRevision,binding:this.binding,queryRevision:comparison.query_revision,oracle:a.oracle,dom,after,recovery});
     });
     assert.ok(witness,'Main renderer proof missing');
+    if(cold){
+      assert.ok(a.session!==a.firstSession&&a.session===session&&a.page===page);
+      assert.deepEqual(witness.cancelled_auxiliary_reads,[]);
+      witness.cold_entry={reopen_after:after,pin_after:pinStart,stale_before_pin:recovery?recovery.stale_request_id<=pinStart:null};
+      for(const read of witness.renderer_reads){
+        const row=this.requestObservations.find(item=>item.request_id===read.request_id);
+        assert.ok(!read.reused_same_session&&row.phase==='main-entry'&&!row.frozen_window,'Cold Main requires fresh renderer receipts');
+        assert.match(read.response_sha256,/^[a-f0-9]{64}$/);
+        read.before_pin=row.request_id<=pinStart;
+      }
+      assert.ok(witness.renderer_reads[1].request_id>beforeTail,'Cold Main requires a fresh anchor page');
+    }
     if(renewal){
       const last=renewal.steps.at(-1);
       assert.equal(witness.renderer_reads[1].request_id,last.tree_request_id);
@@ -1686,8 +1730,10 @@ class SourceBoundary {
       cursor_time_seconds:0.0017,active_panel:scope,unique_visible_viewer:true};
   }
   async reopen() {
+    const coldStart=this.sequence;
+    this.phase='main-entry';
     await this.a.reopenProject();
-    return {main:await this.live('reopened-main'),frozen:await this.frozen('reopened-frozen')};
+    return {main:await this.live('reopened-main',coldStart),frozen:await this.frozen('reopened-frozen')};
   }
   async immutability() {
     await this.fixture();assert.ok(this.second.managed);await this.stagedInput();

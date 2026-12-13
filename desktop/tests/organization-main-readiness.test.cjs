@@ -343,3 +343,113 @@ for(const target of [60,61])for(const [name,change] of [
   await assert.rejects(s.mainReady('frozen-return',5));
   assert.equal(calls.includes('Next epoch'),target===61);assert.equal(s.diagnostics.markers.length,0);
 });
+
+// Reopen rebinds before live selection. Drive the actual openMain and bounded
+// recovery helper with a different page, service and post-pin request range.
+function coldFixture(mode='ok'){
+  const ui=recoveryFixture(mode),{a,f,s,calls,fresh,stale,root}=ui;
+  a.firstSession='prior-session';s.completedMainSelection={label:'main-return',session:a.firstSession,page:{}};
+  const [descriptor,priorTree,list]=f.requests;
+  for(const row of [descriptor,list,stale,root,fresh])Object.assign(row,{phase:'main-entry',frozen_window:false});
+  f.requests.length=0;s.sequence=0;
+  const role=f.page.getByRole;
+  f.page.getByRole=(kind,options)=>options.name==='Show sidebar'?{isVisible:async()=>false}:role(kind,options);
+  const pin=f.page.locator('[data-protocol-shortcut]');
+  pin.click=async()=>{
+    calls.push('pin');assert.equal(s.phase,'main-entry');
+    f.requests.push(descriptor,list,stale);s.sequence=4;
+  };
+  s.treePage=async(oracle,index,offset)=>{
+    assert.equal(oracle,f.oracle);assert.equal(index,0);calls.push('page-'+offset);
+    if(offset===0){
+      if(f.requests.at(-1)===fresh){f.requests.pop();s.sequence=5;}
+      return;
+    }
+    if(mode!=='no-tail'){f.requests.push(fresh);s.sequence=6;}
+  };
+  return {...ui,descriptor,priorTree,list,pin};
+}
+test('cold live Main reopens through a single witnessed Show tree and fresh A before selection',async()=>{
+  const {s,a,saved,calls}=coldFixture();
+  const proof=await s.openMain('reopened-main',0);
+  assert.deepEqual(calls,['pin','inspect','split-tree','reopened-main-main-stale','show-tree','page-0','page-60','anchor','reopened-main-main-ready']);
+  assert.equal(saved[0].value.session_id,a.session);assert.equal(saved[0].value.transition,'reopened-main');
+  assert.deepEqual(proof.renderer_reads.map(row=>row.request_id),[1,6,3]);
+  assert.ok(proof.renderer_reads.every(row=>!row.reused_same_session));
+  assert.equal(proof.hierarchy_recovery.root_request_id,5);assert.equal(proof.hierarchy_recovery.clicks,1);
+  assert.equal(s.phase,'main');assert.ok(!s.frozenWindowActive);
+});
+for(const [name,change] of [
+  ['same service',({a})=>a.session=a.firstSession],['same renderer',({s,a})=>s.completedMainSelection.page=a.page],
+  ['missing prior visit',({s})=>s.completedMainSelection.label='live-first'],
+  ['prior session stale',({stale,a})=>stale.session_id=a.firstSession],['controller stale',({stale})=>stale.controller_read=true],
+  ['pre-reopen stale',({stale})=>stale.request_id=0],['failed stale',({stale})=>stale.transport_state='failed'],
+  ['non-409',({stale})=>stale.completion.status=503],['wrong pin',({stale})=>stale.posted.protocol_uuid=uuid(999)],
+  ['after arm',({s})=>s.frozenWindowActive=true]
+])test('cold live Main refuses before refresh for '+name,async()=>{
+  const ui=coldFixture();change(ui);await assert.rejects(ui.s.openMain('reopened-main',0));
+  assert.ok(!ui.calls.includes('show-tree'));assert.equal(ui.s.diagnostics.markers.length,0);
+});
+for(const [name,change] of [
+  ['prior descriptor',({descriptor,a})=>descriptor.session_id=a.firstSession],
+  ['prior page list',({list})=>list.page={}],['controller list',({list})=>list.controller_read=true],
+  ['before reopen list',({list})=>list.request_id=0],['malformed receipt hash',({list})=>list.completion.sha256='invalid'],
+  ['old list phase',({list})=>list.phase='main'],['wrong binding',({list})=>list.completion.value.expected_binding_version=2],
+  ['wrong total',({list})=>list.completion.value.total=126],['foreign root',({root})=>root.page={}],
+  ['wrong root revision',({root})=>root.completion.value.revision='a'.repeat(64)],
+  ['prior anchor',({fresh,a})=>fresh.session_id=a.firstSession],['pre-tail anchor',({fresh})=>fresh.request_id=5],
+  ['second cell',({fresh})=>fresh.completion.value.epochs[0].cell_uuid=uuid(201)]
+])test('cold live Main never accepts '+name,async()=>{
+  const ui=coldFixture();change(ui);await assert.rejects(ui.s.openMain('reopened-main',0));
+  assert.equal(ui.calls.filter(x=>x==='show-tree').length,1);assert.equal(ui.s.diagnostics.markers.length,0);
+});
+for(const mode of ['unknown','repeated','no-fresh','no-tail','disabled','inactive','other-error'])
+  test('cold live Main blocks '+mode,async()=>{
+    const {s,calls}=coldFixture(mode);await assert.rejects(s.openMain('reopened-main',0));
+    assert.ok(calls.filter(x=>x==='show-tree').length<=1);assert.equal(s.diagnostics.markers.length,0);
+  });
+test('cold automatic restoration is scoped at reopen and distinguishes pre-pin requests',async()=>{
+  const {s,a,f,pin,calls}=coldFixture();
+  s.phase='frozen-browse';
+  a.reopenProject=async()=>{
+    assert.equal(s.phase,'main-entry');
+    await pin.click();pin.click=async()=>calls.push('real-pin');
+  };
+  s.live=async(label,start)=>{assert.equal(label,'reopened-main');assert.equal(start,0);return s.openMain(label,start);};
+  s.frozen=async label=>{assert.equal(label,'reopened-frozen');assert.equal(s.phase,'main');return 'separate';};
+  const result=await s.reopen();
+  assert.equal(result.frozen,'separate');assert.equal(result.main.session_id,f.session);
+  assert.deepEqual(result.main.cold_entry,{reopen_after:0,pin_after:4,stale_before_pin:true});
+  assert.deepEqual(result.main.renderer_reads.map(row=>row.before_pin),[true,false,true]);
+});
+test('cold live Main needs no recovery action when the new renderer is already healthy',async()=>{
+  const {s,f,pin,calls,descriptor,list}=coldFixture();
+  pin.click=async()=>{f.requests.push(descriptor,list);s.sequence=3;};
+  s.a.waitForReopenedHierarchy=async()=>{};
+  const proof=await s.openMain('reopened-main',0);
+  assert.equal(proof.hierarchy_recovery,null);assert.ok(!calls.includes('show-tree'));
+  assert.deepEqual(proof.renderer_reads.map(row=>row.before_pin),[false,false,false]);
+});
+test('cold Workbench observations retain bounded transport and digest, never adopt an automatic bootstrap',async()=>{
+  const f=fixture(),page=Object.assign(new EventEmitter(),{url:()=> 'http://localhost/'});
+  const a={page,firstSession:'previous',session:f.session,controllerReads:new Set(),receipt:{failures:[]}};
+  const s=new SourceBoundary(a,{});s.pinId=f.protocol;s.phase='main-entry';s.observePage(page);
+  const old={session_id:a.firstSession};s.contextRecord=old;
+  for(const prepare of [false,true]){
+    const url='http://localhost/api/protocols/'+f.protocol+'/workbench/'+(prepare?'prepare':'candidates/'+uuid(42)+'/context')+'?secret=secret-value';
+    const request={url:()=>url,method:()=>prepare?'POST':'GET',resourceType:()=> 'fetch',postDataBuffer:()=>Buffer.from('{"token":"secret-value"}')};
+    page.emit('request',request);
+    page.emit('response',{request:()=>request,status:()=>prepare?201:409,headers:()=>({}),body:async()=>Buffer.from(JSON.stringify(
+      prepare?{bootstrap:{token:'secret-value'}}:{error:'secret-value'}))});
+    if(prepare)await Promise.all(s.pending);
+    page.emit('requestfinished',request);
+  }
+  await Promise.all(s.pending);
+  const {markers,transports}=s.diagnostics.snapshot();
+  assert.deepEqual(markers.map(row=>[row.name,row.request_id,row.phase,row.http_status,row.bootstrap_present]),
+    [['cold-context-decoded',1,'main-entry',409,false],['cold-prepare-decoded',2,'main-entry',201,true]]);
+  assert.deepEqual(transports.map(row=>[row.request_id,row.transport_state,row.http_status]),[[1,'finished',409],[2,'finished',201]]);
+  for(const row of markers)assert.match(row.response_sha256,/^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify({markers,transports}),/secret-value|localhost|token/);
+  assert.equal(s.contextRecord,old);assert.equal(s.bootstrap,undefined);assert.deepEqual(a.receipt.failures,[]);
+});
