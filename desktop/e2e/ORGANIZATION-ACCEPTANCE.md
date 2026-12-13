@@ -795,6 +795,34 @@ owned origin and session, distinguishes controller reads, and bounds metadata
 and response bytes. Compact UUID/request/hash witnesses are retained; raw API
 contexts containing local author display names are not written to evidence.
 
+Task05 also retains a diagnostic-only request ledger before classification,
+including refusals. It records exact admitted service session, a local identifier
+for the already bound page, phase, monotonic observation order/time, method,
+redacted URL/body structure and body digest. Semantic protocol/scope UUIDs remain;
+other string values and token-like fields are hashed. Headers, cookies, raw
+response contexts and request credentials are never collected. Metadata is capped
+at 2 MiB and 2,048 entries per category; bodies over 64 KiB are digest-only,
+structures cap depth/entries, and initiator stacks cap at 16 frames.
+
+A passive public CDP session on that same page enables Network events only and
+detaches on closure. Its browser request/frame/loader IDs, timestamp and bounded
+initiator frames support diagnosis; missing instrumentation grants no authority.
+Correlation requires one unique matching request in both directions with the
+same session/page/method/URL digest/body digest. Missing POST bodies, duplicates
+and cross-session/page observations cannot qualify a match. Local page IDs and
+initiator stacks are observations, not proof of a React component's ownership.
+Synchronous markers surround existing pin and Workbench actions, incoming-browser
+visibility and context validation; they add no UI wait or asynchronous DOM probe.
+
+On failure, `task05-refusal-ledger.json` is exclusively written and hash-bound
+within the existing shared five-second diagnostic deadline, before sanitized DOM
+capture. Write failure or timeout remains unavailable/unsealed and cannot block
+ordinary Quit past that bound or erase the original failure. The same frozen
+request guard still refuses unknown/live routes immediately and permanently;
+neither this ledger nor apparent transition timing permits reclassification.
+The existing zombie/isolation observation and cleanup assertions are unchanged.
+Baseline and mask paths do not attach or persist this Task05 diagnostic observer.
+
 No merge, finish-review, curation, fault injection or signal authority is added.
 No stale/partial-response native fault is induced; negative controls remain
 source evidence. New fixture/package/gate approvals, final integrated source and

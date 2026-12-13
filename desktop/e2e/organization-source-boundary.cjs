@@ -240,10 +240,109 @@ async function readBound(filename,limit=2*1024*1024) {
   const bytes=await fs.readFile(filename);assert.ok(bytes.length<=limit);return bytes;
 }
 
+// Diagnostic metadata never grants request authority. Unknown values are hashed;
+// no headers, cookies, response bodies or raw initiator URLs enter this ledger.
+const DIAGNOSTIC_LIMIT=2048,DIAGNOSTIC_BYTES=2*1024*1024;
+const semanticKey=/^(protocol_uuid|project_uuid|candidate_revision_uuid|epoch_uuid|cell_uuid|stream_uuid|actor|candidate_scope_revision|query_revision|revision|expected_binding_version|offset|limit|include_cells|include_ancestors|anchor_uuid|path|splits|split_order)$/;
+function diagnosticValue(value,key='',depth=0) {
+  if(depth>5)return {sha256:digest(JSON.stringify(value))};
+  if(value===null||typeof value==='boolean'||typeof value==='number')return value;
+  if(typeof value==='string')return semanticKey.test(key)&&
+    (/^[a-f0-9-]{1,64}$/.test(value)||/^protocol-state-v5:[a-f0-9]{64}$/.test(value)||/^(date|cell|block)$/.test(value))?
+    value:{sha256:digest(value)};
+  if(Array.isArray(value))return value.slice(0,64).map(v=>diagnosticValue(v,key,depth+1));
+  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).slice(0,64).map(([k,v])=>
+    [semanticKey.test(k)?k:'field-'+digest(k).slice(0,16),diagnosticValue(v,k,depth+1)]));
+  return null;
+}
+function diagnosticUrl(raw) {
+  try {
+    const url=new URL(raw),parts=url.pathname.split('/');
+    const pathname=parts.map((part,index)=>{
+      if(parts[index-1]==='trace-views')return 'sha256-'+digest(part);
+      if(!part||/^[a-zA-Z][a-zA-Z0-9_.-]{0,100}$/.test(part)||/^[a-f0-9-]{36}$/.test(part))return part;
+      return 'sha256-'+digest(part);
+    }).join('/');
+    return {path:pathname,query:[...url.searchParams].slice(0,64).map(([key,value])=>({key:semanticKey.test(key)?key:'field-'+digest(key).slice(0,16),value:diagnosticValue(value,key)}))};
+  }catch{return {url_sha256:digest(String(raw))};}
+}
+class BoundaryDiagnostics {
+  constructor(){this.requests=[];this.initiators=[];this.markers=[];this.attachments=[];this.bytes=0;this.truncated=false;this.clock=0;this.pageSequence=0;this.pages=new WeakMap();}
+  page(page){if(!this.pages.has(page))this.pages.set(page,++this.pageSequence);return this.pages.get(page);}
+  add(list,row){
+    const bytes=Buffer.byteLength(JSON.stringify(row));
+    if(list.length>=DIAGNOSTIC_LIMIT||this.bytes+bytes>DIAGNOSTIC_BYTES){this.truncated=true;return null;}
+    this.bytes+=bytes;list.push(row);return row;
+  }
+  stamp(){return {ordinal:++this.clock,observed_ms:performance.now()};}
+  marker(name,session,phase){return this.add(this.markers,{...this.stamp(),name,session_id:session,phase});}
+  request(request,{session,phase,frozen,controller,page}) {
+    const raw=request.url(),body=request.method()==='GET'?null:request.postDataBuffer();
+    assert.ok(raw.length<=8192,'Bounded diagnostic request URL required');
+    const row={...this.stamp(),request_id:this.requests.length+1,session_id:session,page_id:this.page(page),phase,
+      frozen_window:!!frozen,controller_read:!!controller,transition_ordinal:this.markers.at(-1)?.ordinal??null,
+      method:request.method(),resource_type:request.resourceType(),...diagnosticUrl(raw),url_sha256:digest(raw),
+      body_sha256:body?digest(body):null,body_size:body?.length??0,classification:'pending'};
+    if(body&&body.length<=65536){try{row.body=diagnosticValue(JSON.parse(body));}catch{row.body_invalid_json=true;}}
+    else if(body)row.body_omitted='oversized';
+    try{row.frame=diagnosticUrl(request.frame().url());}catch{row.frame='unavailable';}
+    return this.add(this.requests,row);
+  }
+  initiator(event,{session,page,origin}) {
+    if(!['Fetch','XHR'].includes(event.type)||new URL(event.request.url).origin!==origin||!new URL(event.request.url).pathname.startsWith('/api/'))return;
+    const raw=event.request.url,body=event.request.postData;
+    if(raw.length>8192||typeof body==='string'&&body.length>65536){this.truncated=true;return;}
+    const frames=(event.initiator?.stack?.callFrames||[]).slice(0,16).map(frame=>({
+      function_name:/^[\w.$ <>-]{0,120}$/.test(frame.functionName||'')?frame.functionName:'sha256-'+digest(frame.functionName||''),
+      script:diagnosticUrl(frame.url),line:frame.lineNumber,column:frame.columnNumber}));
+    this.add(this.initiators,{...this.stamp(),session_id:session,page_id:this.page(page),browser_request_id:event.requestId,
+      frame_id:event.frameId,loader_id:event.loaderId,browser_timestamp:event.timestamp,
+      method:event.request.method,url_sha256:digest(raw),body_sha256:typeof body==='string'?digest(body):null,
+      body_available:!event.request.hasPostData||typeof body==='string',type:event.initiator?.type,frames});
+  }
+  snapshot(){
+    const matches=(row,other)=>row.session_id===other.session_id&&row.page_id===other.page_id&&row.method===other.method&&
+      row.url_sha256===other.url_sha256&&row.body_sha256===other.body_sha256&&other.body_available;
+    return {format:'disco-task05-refusal-diagnostics',version:1,authority:'diagnostic-only',truncated:this.truncated,
+      markers:this.markers,attachments:this.attachments,initiators:this.initiators,requests:this.requests.map(row=>{
+        const candidates=this.initiators.filter(other=>matches(row,other));
+        const unique=candidates.length===1&&this.requests.filter(other=>matches(other,candidates[0])).length===1;
+        return {...row,initiator_correlation:unique?{status:'unique',ordinal:candidates[0].ordinal}:
+          {status:candidates.length?'ambiguous':'missing',candidate_count:candidates.length,candidate_ordinals:candidates.slice(0,16).map(other=>other.ordinal)}};
+      })};
+  }
+  async attach(page,session,{timeout=2000}={}) {
+    const record=this.add(this.attachments,{session_id:session,page_id:this.page(page),status:'pending'});
+    let cdp,timer,expired=false;
+    const operation=(async()=>{
+      cdp=await page.context().newCDPSession(page);
+      if(expired){void cdp.detach().catch(()=>{});return;}
+      cdp.on('Network.requestWillBeSent',event=>{
+        if(expired)return;
+        try{this.initiator(event,{session,page,origin:new URL(page.url()).origin});}
+        catch{if(record)record.event_capture_incomplete=true;}
+      });
+      page.once('close',()=>{expired=true;void cdp.detach().catch(()=>{});});
+      await cdp.send('Network.enable');
+      if(!expired&&record)record.status='attached';
+    })();
+    try{await Promise.race([operation,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('deadline')),timeout);})]);}
+    catch{expired=true;if(record)record.status='unavailable';if(cdp)void cdp.detach().catch(()=>{});}
+    finally{clearTimeout(timer);}
+  }
+  async persist(output,{signal}={}) {
+    const bytes=Buffer.from(JSON.stringify(this.snapshot(),null,2)+'\n'),name='task05-refusal-ledger.json';
+    // Pretty printing has bounded overhead on the already bounded metadata.
+    assert.ok(bytes.length<=16*1024*1024,'Diagnostic serialization bound');
+    await fs.writeFile(path.join(output,name),bytes,{flag:'wx',mode:0o600,signal});
+    return {path:name,sha256:digest(bytes),diagnostic_only:true};
+  }
+}
+
 class SourceBoundary {
   constructor(acceptance,{verifyManagedLibrary}) {
     this.a=acceptance;this.verifyManagedLibrary=verifyManagedLibrary;
-    this.records=[];this.pending=[];this.pages=new WeakSet();this.sequence=0;this.bytes=0;this.phase='setup';
+    this.records=[];this.pending=[];this.pages=new WeakSet();this.sequence=0;this.bytes=0;this.phase='setup';this.diagnostics=new BoundaryDiagnostics();
   }
   async fixture() {
     const a=this.a;gateFields(a.gate);
@@ -298,10 +397,13 @@ class SourceBoundary {
     if(this.pages.has(page))return;this.pages.add(page);
     const requests=new WeakMap(),a=this.a;
     page.on('request',request=>{
+      let diagnostic;
       try {
         if(page!==a.page||!['fetch','xhr'].includes(request.resourceType()))return;
         const url=new URL(request.url());
         if(url.origin!==new URL(page.url()).origin||!/^\/api\/(explore|protocols|tree-pages|epochs|trace-views)(\/|$)/.test(url.pathname))return;
+        diagnostic=this.diagnostics.request(request,{session:a.session,phase:this.phase,frozen:this.frozenWindowActive,
+          controller:a.controllerReads.has(url.pathname+url.search),page});
         if(this.frozenWindowActive&&!a.controllerReads.has(url.pathname+url.search))
           requireFrozenRequest({path:url.pathname,method:request.method()},this.pinId);
         assert.ok(!/\/(curation|membership\/remove|masks\/import|draft|accept|merge-all|finish|selected-review|exports)(\/|$)/.test(url.pathname)||request.method()==='GET',
@@ -311,9 +413,11 @@ class SourceBoundary {
         if(request.method()!=='GET') {
           const bytes=request.postDataBuffer();assert.ok(bytes&&bytes.length<=65536,'Bounded JSON request required');posted=JSON.parse(bytes);
         }
+        if(diagnostic)diagnostic.classification='admitted';
         requests.set(request,{request_id:++this.sequence,url:url.href,path:url.pathname,method:request.method(),posted,
           session_id:a.session,page,phase:this.phase,controller_read:a.controllerReads.has(url.pathname+url.search)});
-      }catch(error){a.receipt.failures.push({kind:'boundary-request-observation',message:error.message});}
+      }catch(error){if(diagnostic){diagnostic.classification='refused';diagnostic.refusal_sha256=digest(error.message);}
+        a.receipt.failures.push({kind:'boundary-request-observation',message:error.message});}
     });
     page.on('response',response=>{
       const row=requests.get(response.request());if(!row)return;
@@ -549,11 +653,17 @@ class SourceBoundary {
     const a=this.a;this.phase='frozen-open';
     await showProjectSidebar(a.page);
     const pin=a.page.locator(`[data-protocol-shortcut="${this.pinId}"]:visible button.protocol-nav`);
-    await pin.click();await a.poll(async()=>await pin.getAttribute('aria-current')==='page');
+    this.diagnostics.marker('pin-click-start',a.session,this.phase);
+    await pin.click();this.diagnostics.marker('pin-click-returned',a.session,this.phase);
+    await a.poll(async()=>await pin.getAttribute('aria-current')==='page');
+    this.diagnostics.marker('pin-aria-current-observed',a.session,this.phase);
     const openingStart=this.sequence;
     this.frozenWindowActive=true;
+    this.diagnostics.marker('workbench-click-start',a.session,this.phase);
     await a.page.getByRole('tab',{name:'Workbench',exact:true}).click();
+    this.diagnostics.marker('workbench-click-returned',a.session,this.phase);
     const browser=a.page.getByLabel('Incoming epoch browser',{exact:true});await browser.waitFor();
+    this.diagnostics.marker('incoming-browser-visible',a.session,this.phase);
     // A retained Workbench may reuse its observed, unchanged context in this
     // session. A cold process must provide its own preparation/context receipt.
     if(!this.contextRecord||this.contextRecord.session_id!==a.session)await this.contextAfter(openingStart);
@@ -561,7 +671,8 @@ class SourceBoundary {
     const fresh=this.current(openingStart).find(row=>row.path===`/api/protocols/${this.pinId}/workbench/prepare`&&row.value?.bootstrap||
       row.path.startsWith(`/api/protocols/${this.pinId}/workbench/candidates/`)&&row.path.endsWith('/context'));
     if(fresh)await this.contextAfter(openingStart);
-    const context=this.context;this.phase='frozen-browse';
+    this.diagnostics.marker('context-validated',a.session,this.phase);
+    const context=this.context;this.phase='frozen-browse';this.diagnostics.marker('browse-start',a.session,this.phase);
     assert.equal(await browser.getByRole('button',{name:'Select all',exact:true}).count(),0);
     assert.equal(await browser.getByRole('button',{name:'Remove from pin',exact:true}).count(),0);
     await browser.getByRole('button',{name:'Split tree',exact:true}).click();
@@ -636,5 +747,5 @@ class SourceBoundary {
   }
 }
 
-module.exports={SCENARIO,AUTHORITY,SOURCE,STEPS,gateFields,validateFixturePair,completeSelection,
+module.exports={BoundaryDiagnostics,diagnosticValue,diagnosticUrl,SCENARIO,AUTHORITY,SOURCE,STEPS,gateFields,validateFixturePair,completeSelection,
   selectedWitness,traceWitness,traceAuthority,frozenRead,requireFrozenRequest,frozenNonNavigationRole,bootstrapWitness,frozenListWitness,decodeTrace,SourceBoundary};

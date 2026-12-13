@@ -692,6 +692,7 @@ class Acceptance {
     this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
     this.checkMaskReadOwners();this.notifyMaskReads();
     this.page.setDefaultTimeout(this.budget(20000));this.observePage(this.page);
+    if(this.boundary)await this.boundary.diagnostics.attach(this.page,this.session,{timeout:this.budget(2000)});
     await this.app.verifyRendererSecurity(this.page);
     return this.page;
   }
@@ -1472,9 +1473,14 @@ class Acceptance {
     const policy={screenshot_withheld:true,screenshot_policy:'Failure diagnostics collect sanitized DOM only'};
     if(!this.app||!this.page)return {status:'unavailable',reason:'No bound owned page',...policy};
     const end=Date.now()+timeout,controller=new AbortController(),domName='failure-visible-page.json';
-    let timer,writeStarted=false;
+    let timer,writeStarted=false,boundary;
     const remaining=()=>{assert.ok(!controller.signal.aborted&&Date.now()<end,'Failure diagnostic deadline');return Math.max(1,end-Date.now());};
     const operation=(async()=>{
+      if(this.boundary){
+        try{writeStarted=true;const saved=await this.boundary.diagnostics.persist(this.args.output,{signal:controller.signal});remaining();boundary=saved;}
+        catch{boundary={status:'unavailable',unsealed_artifact:'task05-refusal-ledger.json'};}
+        remaining();
+      }
       const captured=await this.app.captureFailurePage(this.page,{timeout:remaining()});
       remaining();
       const dom=Buffer.from(JSON.stringify(captured.dom,null,2)+'\n');
@@ -1482,7 +1488,7 @@ class Acceptance {
       await fs.writeFile(path.join(this.args.output,domName),dom,{flag:'wx',mode:0o600,signal:controller.signal});
       remaining();
       const digest=sha(dom);remaining();
-      return {status:'captured',renderer_id:captured.renderer_id,dom:{path:domName,sha256:digest},...policy};
+      return {status:'captured',renderer_id:captured.renderer_id,dom:{path:domName,sha256:digest},...(boundary?{boundary}:{}),...policy};
     })();
     try {
       return await Promise.race([operation,new Promise((_,reject)=>{
@@ -1492,8 +1498,9 @@ class Acceptance {
       controller.abort();
       // Aborted writes may leave partial or late-completed bytes. Never hash or
       // qualify them, and never wait for them before the ordinary Quit attempt.
-      return {status:'unavailable',message:safeMessage(error),...policy,
-        ...(writeStarted?{unsealed_artifacts:[{path:domName,reason:'Diagnostic write did not complete within its bound'}]}:{})};
+      return {status:'unavailable',message:safeMessage(error),...policy,...(boundary?{boundary}:{}),
+        ...(writeStarted?{unsealed_artifacts:[{path:domName,reason:'Diagnostic write did not complete within its bound'},
+          ...(this.boundary&&!boundary?.sha256?[{path:'task05-refusal-ledger.json',reason:'Ledger write not sealed within diagnostic bound'}]:[])]}:{})};
     }finally{clearTimeout(timer);}
   }
   async finishFailure(error) {
