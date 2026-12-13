@@ -24,6 +24,7 @@ import time
 
 import architecture_guard as architecture
 import desktop_release_plan
+import desktop_source_ci
 import integration_scope
 
 
@@ -34,7 +35,7 @@ PROFILES = ('diagnostic', 'source', 'pr')
 INPUTS = (
     'tools/verify.py', 'tools/architecture_guard.py', 'tools/architecture_module_policy.py',
     'tools/integration_scope.py', 'tools/desktop_release_plan.py',
-    'tools/integration_reuse.py', 'tools/desktop_source_ci.py',
+    'tools/integration_reuse.py', 'tools/desktop_source_ci.py', 'desktop/scientific-scenarios.json',
     'docs/architecture/adopted-port-checks.json', 'benchmarks/registry.json',
     '.github/workflows/workspace-ci.yml', '.github/workflows/integration.yml',
     '.github/workflows/everyday-million.yml', 'python/workspace-runtime.lock',
@@ -412,20 +413,23 @@ def stop_source_group(child):
         for sig in (signal.SIGTERM, signal.SIGKILL):
             if not group_alive(child.pid):
                 child.wait(timeout=1)
-                return True
+                return not group_alive(child.pid)
             os.killpg(child.pid, sig)
             deadline = time.monotonic() + 1
-            while time.monotonic() < deadline:
-                child.poll()
-                if not group_alive(child.pid):
-                    child.wait(timeout=1)
-                    return True
-                time.sleep(.02)
-        child.poll()
-        if not group_alive(child.pid):
-            child.wait(timeout=1)
-            return True
-        return False
+            # A dying leader can make a signal-0 probe ambiguous on Darwin.
+            # Reap within the same grace period, then prove the whole group gone.
+            try:
+                child.wait(timeout=max(0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                continue  # Escalate a surviving leader just like any other member.
+            while group_alive(child.pid):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                time.sleep(min(.02, remaining))
+            else:
+                return True
+        return child.poll() is not None and not group_alive(child.pid)
     except ProcessLookupError:
         # The group can disappear between its liveness check and killpg.
         # Reap the owned leader and recheck; other signaling errors stay unknown.
@@ -589,6 +593,37 @@ def compare(root, kind, baseline, candidate, output):
     return receipt
 
 
+def scientific(root, profile, expected, output):
+    """Validate retained coverage only; the native runner is never executed here."""
+    safe_interpreter()
+    if root != ROOT:
+        raise ValueError("Run the target checkout's tools/verify.py; --root must match its source root")
+    before = snapshot(root)
+    if before['dirty']:
+        raise ValueError('Scientific coverage validator checkout must be clean')
+    manifest = root / 'desktop/scientific-scenarios.json'
+    validator = root / 'tools/desktop_source_ci.py'
+    policy_hashes = {str(path.relative_to(root)): sha(path) for path in (manifest, validator, Path(__file__))}
+    output = exclusive_output(root, output)
+    try:
+        if Path(os.path.abspath(expected)).is_relative_to(root):
+            raise ValueError('Scientific expectation must be outside the validator checkout')
+        result = desktop_source_ci.read_scientific_coverage(manifest, expected,
+            validator_sha256=policy_hashes['tools/desktop_source_ci.py'], profile=profile)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as error:
+        result = {'format': 'disco-scientific-coverage', 'version': 1, 'profile': profile,
+                  'status': 'failed', 'error': str(error), 'qualification': 'none',
+                  'independent_review': 'not-performed'}
+    after = snapshot(root)
+    unchanged = before == after and all(sha(root / name) == digest for name, digest in policy_hashes.items())
+    if not unchanged:
+        result.update(status='failed', error='Scientific coverage validator source changed')
+    result.update(source=before, source_after=after, source_unchanged=unchanged,
+                  policy_sha256=policy_hashes, mode='scientific', native_execution=False)
+    write(output / 'receipt.json', result)
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
@@ -606,6 +641,10 @@ def main(argv=None):
     item.add_argument('--baseline', type=Path, required=True)
     item.add_argument('--candidate', type=Path, required=True)
     item.add_argument('--output', type=Path, required=True)
+    item = sub.add_parser('scientific', help='Read-only coverage validation; does not qualify a PR or release')
+    item.add_argument('--profile', choices=desktop_source_ci.SCIENTIFIC_PROFILES, required=True)
+    item.add_argument('--expected', type=Path, required=True, help='Externally reviewed identity and artifact bindings')
+    item.add_argument('--output', type=Path, required=True)
     item = sub.add_parser('validate-plan', help='Read-only validation of a saved PR plan against this checkout')
     item.add_argument('--base', required=True, help='Independently selected full ancestor SHA')
     item.add_argument('--plan', type=Path, required=True)
@@ -622,6 +661,8 @@ def main(argv=None):
             result = validate_plan(root, args.base, args.plan, args.sha256, github_output=args.github_output)
         elif args.mode == 'run':
             result = run(root, args.base, args.head, args.profile, args.output)
+        elif args.mode == 'scientific':
+            result = scientific(root, args.profile, args.expected, args.output)
         else:
             result = compare(root, args.kind, args.baseline, args.candidate, args.output)
         print(json.dumps(result, indent=2, allow_nan=False))

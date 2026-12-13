@@ -10,12 +10,413 @@ import math
 import os
 import re
 import selectors
+import stat
 import subprocess
 import zipfile
 import tempfile
 import time
 from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from pathlib import Path
+
+
+SCIENTIFIC_PROFILES = ('organization-baseline-v1', 'scientific-qualification-v1')
+SCIENTIFIC_ARTIFACT_LIMIT = 16 * 1024 * 1024  # The current runtime manifest is about 9 MB.
+SCIENTIFIC_INPUT_LIMIT = 32 * 1024 * 1024
+
+
+def _scientific_require(condition, message):
+    if not condition:
+        raise ValueError('Scientific coverage: ' + message)
+
+
+def _scientific_json(raw):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            _scientific_require(key not in result, 'duplicate JSON key')
+            result[key] = value
+        return result
+    def nonfinite(_value):
+        raise ValueError('Scientific coverage: nonfinite JSON number')
+    try:
+        return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+    except RecursionError as error:
+        raise ValueError("Scientific coverage: JSON nesting exceeds decoder limit") from error
+
+
+def _scientific_keys(value, names):
+    _scientific_require(isinstance(value, dict) and set(value) == set(names), 'missing or unknown fields')
+
+
+def _scientific_hash(value, length=64):
+    _scientific_require(isinstance(value, str) and re.fullmatch('[0-9a-f]{' + str(length) + '}', value),
+                        'invalid expected identity')
+    return value
+
+
+def _scientific_uuid(value):
+    return isinstance(value, str) and re.fullmatch('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', value)
+
+
+
+def _scientific_process_session(session, shutdown, root):
+    """Cross-check retained ownership and Quit witnesses without probing processes."""
+    _scientific_require(isinstance(session, dict), 'process session must be an object')
+    records, launcher = session.get('records'), session.get('launcher')
+    _scientific_require(isinstance(records, list) and records and isinstance(launcher, dict),
+                        'process ownership records and launcher required')
+    positive_int = lambda value: type(value) is int and value > 0
+    timestamp = lambda value: type(value) in (int, float) and 0 < value < 1e12
+    canonical = lambda value: isinstance(value, str) and Path(value).is_absolute() and os.path.normpath(value) == value
+    home = root + '/home'
+    identities, ports, listeners, sockets = set(), set(), set(), set()
+    helpers = {'front-door-generation-protocol': '/usr/libexec/PlistBuddy',
+               'read-dock-references': '/usr/bin/defaults', 'read-generation-processes': '/bin/ps'}
+    def port_list(values):
+        _scientific_require(isinstance(values, list) and all(positive_int(v) and v < 65536 for v in values)
+                            and len(set(values)) == len(values), 'invalid owned ports')
+        return set(values)
+    def listener_list(values):
+        _scientific_require(isinstance(values, list), 'invalid owned listeners')
+        result = set()
+        for value in values:
+            _scientific_keys(value, ('host', 'port'))
+            _scientific_require(value['host'] in ('127.0.0.1', '::1')
+                                and positive_int(value['port']) and value['port'] < 65536, 'invalid owned listener')
+            result.add((value['host'], value['port']))
+        return result
+    for row in records:
+        _scientific_require(isinstance(row, dict) and positive_int(row.get('pid')) and positive_int(row.get('ppid'))
+                            and timestamp(row.get('created')) and canonical(row.get('executable')), 'invalid owned process identity')
+        identity = (row['pid'], row['created'])
+        _scientific_require(identity not in identities, 'duplicate owned process identity')
+        identities.add(identity)
+        isolation = row.get('isolation')
+        _scientific_require(isinstance(isolation, dict) and isolation.get('HOME') == home
+                            and isolation.get('RIEKE_PREFERENCES_DIR', home + '/.rieke-os') in (None, home + '/.rieke-os'),
+                            'owned child isolation differs')
+        if 'maintenance_operation' in row:
+            _scientific_require(helpers.get(row['maintenance_operation']) == row['executable'], 'unreviewed maintenance process')
+        else:
+            _scientific_require(row['executable'].startswith(home + '/') and '/Disco.app/Contents/' in row['executable'],
+                                'owned executable escaped fixture bundle')
+        row_ports, row_listeners = port_list(row.get('ports')), listener_list(row.get('listeners'))
+        _scientific_require({p for _, p in row_listeners} == row_ports, 'owned port/listener records differ')
+        ports.update(row_ports); listeners.update(row_listeners)
+        _scientific_require(isinstance(row.get('sockets'), list) and all(canonical(v) for v in row['sockets']), 'invalid owned sockets')
+        sockets.update(row['sockets'])
+    _scientific_require(positive_int(launcher.get('pid')) and timestamp(launcher.get('anchored_created'))
+                        and (launcher['pid'], launcher['anchored_created']) in identities, 'launcher ownership identity differs')
+    anchor = next(row for row in records if (row['pid'], row['created']) == (launcher['pid'], launcher['anchored_created']))
+    _scientific_require(anchor['executable'].endswith('/Disco.app/Contents/MacOS/Disco'), 'launcher executable differs')
+    bundle = anchor['executable'][:-len('/Contents/MacOS/Disco')]
+    _scientific_require(all('maintenance_operation' in row or row['executable'].startswith(bundle + '/') for row in records),
+                        'owned process bundles differ')
+    exit_value = launcher.get('exit')
+    _scientific_require(type(session.get('exit_code')) is int and session['exit_code'] == 0
+                        and isinstance(exit_value, dict) and type(exit_value.get('code')) is int and exit_value['code'] == 0
+                        and 'signal' in exit_value and exit_value['signal'] is None and launcher.get('errors') == []
+                        and all(launcher.get(key) is True for key in ('quit_requested', 'quit_delivered', 'main_attached', 'renderer_attached')),
+                        'ordinary launcher Quit failed or incomplete')
+    endpoints = launcher.get('endpoint_hashes')
+    _scientific_keys(endpoints, ('node', 'renderer'))
+    endpoint_listeners = set()
+    for value in endpoints.values():
+        _scientific_keys(value, ('sha256', 'host', 'port'))
+        _scientific_hash(value['sha256'])
+        endpoint_listeners.update(listener_list([{'host': value['host'], 'port': value['port']}]))
+    _scientific_require(len({p for _, p in endpoint_listeners}) == 2, 'launcher endpoints must be distinct')
+    provisional = launcher.get('provisional_quit_transport_errors')
+    observations = launcher.get('socket_error_observations')
+    _scientific_require(isinstance(provisional, list) and len(provisional) <= 20
+                        and isinstance(observations, list) and len(observations) <= 20, 'missing bounded transport observations')
+    for value in provisional:
+        _scientific_keys(value, ('channel', 'message', 'phase'))
+        _scientific_require(value['channel'] in ('node', 'renderer') and value['phase'] in ('requested', 'delivered')
+                            and value['message'] == 'Owned socket transport failed', 'unexpected Quit transport error')
+    for value in observations:
+        _scientific_keys(value, ('channel', 'phase', 'controller_close_requested'))
+        _scientific_require(value['channel'] in ('node', 'renderer') and value['phase'] in ('requested', 'delivered')
+                            and type(value['controller_close_requested']) is bool, 'unexpected socket failure before Quit')
+    shutdown_ports, shutdown_listeners = port_list(shutdown.get('ports')), listener_list(shutdown.get('listeners'))
+    _scientific_require(type(shutdown.get('recorded_processes')) is int and shutdown['recorded_processes'] == len(records)
+                        and ports <= shutdown_ports and listeners | endpoint_listeners <= shutdown_listeners
+                        and shutdown_ports == {p for _, p in shutdown_listeners}
+                        and type(shutdown.get('sockets_removed')) is int and shutdown['sockets_removed'] >= len(sockets)
+                        and shutdown.get('quit_transport_errors') == provisional,
+                        'shutdown ownership witnesses differ')
+
+def scientific_references(expected):
+    """Enumerate only the caller's explicit, hash-bound local evidence inputs."""
+    _scientific_keys(expected, ('format', 'version', 'candidate_commit', 'harness_commit',
+        'manifest_sha256', 'validator_sha256', 'bundle_inventory_sha256', 'candidate_manifest',
+        'fixture_receipt', 'oracle', 'source_h5', 'source_artifacts', 'prerequisites', 'runs'))
+    _scientific_require(expected['format'] == 'disco-scientific-expectation'
+                        and type(expected['version']) is int and expected['version'] == 1, 'unknown expectation format')
+    _scientific_require(isinstance(expected['runs'], list) and len(expected['runs']) == 2,
+                        'exactly two organization runs are required')
+    _scientific_require(isinstance(expected['source_artifacts'], dict)
+                        and isinstance(expected['prerequisites'], dict), 'source bindings must be mappings')
+    refs = [expected[name] for name in ('candidate_manifest', 'fixture_receipt', 'oracle', 'source_h5')]
+    refs += list(expected['source_artifacts'].values()) + list(expected['prerequisites'].values())
+    for run in expected['runs']:
+        _scientific_keys(run, ('receipt', 'gate', 'readback', 'reopened_readback', 'sqlite', 'mat'))
+        refs += list(run.values())
+    _scientific_require(len(refs) <= 64, 'too many evidence inputs')
+    result = {}
+    for ref in refs:
+        _scientific_keys(ref, ('path', 'sha256'))
+        name = ref['path']
+        _scientific_require(isinstance(name, str) and name and not Path(name).is_absolute()
+                            and '\\' not in name and all(part not in ('', '.', '..') for part in name.split('/')),
+                            'evidence paths must be canonical relative paths')
+        digest = _scientific_hash(ref['sha256'])
+        _scientific_require(name not in result, 'evidence paths must not be reused')
+        result[name] = digest
+    return result
+
+
+def validate_scientific_coverage(manifest_raw, expected, artifacts, *, validator_sha256, profile):
+    """Pure coverage/provenance validation; never runs a harness or grants release approval.
+
+    Expected identities must come from the reviewer, not from the candidate's
+    receipt. Hashes bind evidence bytes; they do not authenticate its author or
+    prove that arbitrary candidate-controlled JSON describes a real execution.
+    """
+    _scientific_require(profile in SCIENTIFIC_PROFILES, 'unknown coverage profile')
+    refs = scientific_references(expected)
+    for field in ('candidate_commit', 'harness_commit'):
+        _scientific_hash(expected[field], 40)
+    for field in ('manifest_sha256', 'validator_sha256', 'bundle_inventory_sha256'):
+        _scientific_hash(expected[field])
+    _scientific_require(hashlib.sha256(manifest_raw).hexdigest() == expected['manifest_sha256'], 'manifest hash differs')
+    _scientific_require(validator_sha256 == expected['validator_sha256'], 'validator hash differs')
+    _scientific_require(isinstance(artifacts, dict) and set(artifacts) == set(refs), 'evidence input set differs')
+    _scientific_require(all(isinstance(raw, bytes) for raw in artifacts.values())
+                        and sum(map(len, artifacts.values())) <= SCIENTIFIC_INPUT_LIMIT, 'evidence input byte budget exceeded')
+    for name, digest in refs.items():
+        raw = artifacts[name]
+        _scientific_require(isinstance(raw, bytes) and 0 < len(raw) <= SCIENTIFIC_ARTIFACT_LIMIT,
+                            'missing or oversized evidence artifact')
+        _scientific_require(hashlib.sha256(raw).hexdigest() == digest, 'evidence artifact hash differs')
+    def document(ref):
+        value = _scientific_json(artifacts[ref['path']])
+        _scientific_require(isinstance(value, dict), 'evidence document must be an object')
+        return value
+    manifest = _scientific_json(manifest_raw)
+    _scientific_keys(manifest, ('format', 'version', 'organization', 'profiles'))
+    _scientific_require(manifest['format'] == 'disco-scientific-scenarios'
+                        and type(manifest['version']) is int and manifest['version'] == 1, 'unknown scenario manifest')
+    organization = manifest['organization']
+    _scientific_keys(organization, ('receipt_format', 'receipt_version', 'required_runs', 'steps', 'source_artifacts', 'prerequisites'))
+    _scientific_require(organization['required_runs'] == 2 and type(organization['required_runs']) is int,
+                        'organization baseline requires two runs')
+    steps = organization['steps']
+    _scientific_require(isinstance(steps, list) and len(steps) == 16 and len(set(steps)) == 16, 'complete organization step set required')
+    _scientific_keys(manifest['profiles'], SCIENTIFIC_PROFILES)
+    baseline = manifest['profiles']['organization-baseline-v1']
+    extended = manifest['profiles']['scientific-qualification-v1']
+    _scientific_keys(baseline, ('scenarios',))
+    _scientific_keys(extended, ('extends', 'unsupported_scenarios'))
+    _scientific_require(extended['extends'] == 'organization-baseline-v1'
+                        and isinstance(extended['unsupported_scenarios'], list)
+                        and len(extended['unsupported_scenarios']) == 4, 'full scientific gaps must remain explicit')
+    ids = set()
+    _scientific_require(isinstance(baseline['scenarios'], list), 'organization scenarios must be a list')
+    for scenario in baseline['scenarios']:
+        _scientific_keys(scenario, ('id', 'steps'))
+        _scientific_require(isinstance(scenario['steps'], list) and scenario['steps']
+                            and set(scenario['steps']) <= set(steps), 'scenario has no supported steps')
+        _scientific_require(isinstance(scenario['id'], str) and scenario['id'] and scenario['id'] not in ids, 'invalid or duplicate scenario ID')
+        ids.add(scenario['id'])
+    _scientific_require(len(ids) == 7, 'complete organization scenario set required')
+    for scenario in extended['unsupported_scenarios']:
+        _scientific_keys(scenario, ('id', 'reason'))
+        _scientific_require(isinstance(scenario['id'], str) and scenario['id'] and scenario['id'] not in ids and isinstance(scenario['reason'], str)
+                            and scenario['reason'], 'invalid unsupported scenario')
+        ids.add(scenario['id'])
+    _scientific_keys(expected['source_artifacts'], organization['source_artifacts'])
+    _scientific_keys(expected['prerequisites'], organization['prerequisites'])
+    candidate = document(expected['candidate_manifest'])
+    _scientific_require(candidate.get('source_commit') == expected['candidate_commit']
+                        and candidate.get('source_dirty') is False, 'candidate manifest identity differs')
+    fixture, oracle = document(expected['fixture_receipt']), document(expected['oracle'])
+    _scientific_require(fixture.get('format') == 'disco-organization-fixture' and type(fixture.get('version')) is int and fixture.get('version') == 1
+                        and fixture.get('status') == 'passed' and fixture.get('parser_preflight', {}).get('status') == 'passed',
+                        'fixture or parser preflight did not pass')
+    _scientific_require(fixture.get('h5_sha256') == expected['source_h5']['sha256']
+                        and fixture.get('oracle_sha256') == expected['oracle']['sha256']
+                        and fixture.get('generator_sha256') == expected['source_artifacts']['tools/organization_e2e_fixture.py']['sha256'],
+                        'fixture bytes, oracle or generator differ')
+    _scientific_require(oracle.get('format') == 'disco-organization-oracle' and type(oracle.get('version')) is int and oracle.get('version') == 1
+                        and oracle.get('namespace') == fixture.get('namespace')
+                        and oracle.get('sample_count') == 256 and oracle.get('sample_rate') == 10000
+                        and oracle.get('units') == 'pA' and len(oracle.get('epochs', [])) == 63,
+                        'unsupported organization oracle')
+    receipt_hashes, roots, projects, sessions = set(), set(), set(), set()
+    for run in expected['runs']:
+        receipt, gate = document(run['receipt']), document(run['gate'])
+        _scientific_require(run['receipt']['sha256'] not in receipt_hashes, 'one receipt cannot count as two runs')
+        receipt_hashes.add(run['receipt']['sha256'])
+        _scientific_require(receipt.get('format') == organization['receipt_format']
+                            and type(receipt.get('version')) is int and receipt.get('version') == organization['receipt_version']
+                            and receipt.get('status') == 'passed' and receipt.get('failures') == []
+                            and 'failure_cleanup' not in receipt, 'native run failed, incomplete or has failure cleanup')
+        _scientific_require(receipt.get('execution_gate_version') == 2
+                            and gate.get('format') == 'disco-organization-execution-gate' and type(gate.get('version')) is int and gate.get('version') == 2
+                            and gate.get('status') == 'passed' and gate.get('parent_review') == 'approved', 'reviewed execution gate is missing')
+        for field in ('candidate_commit', 'harness_commit', 'bundle_inventory_sha256'):
+            _scientific_require(receipt.get(field) == gate.get(field) == expected[field], field + ' differs')
+        _scientific_require(receipt.get('gate_sha256') == run['gate']['sha256']
+                            and receipt.get('fixture_receipt_sha256') == gate.get('fixture_receipt_sha256')
+                            == expected['fixture_receipt']['sha256'], 'gate or fixture receipt differs')
+        _scientific_require(gate.get('harness_files') == {name: ref['sha256'] for name, ref in expected['source_artifacts'].items()},
+                            'reviewed harness source artifacts differ')
+        _scientific_keys(gate.get('evidence'), organization['prerequisites'])
+        for name, ref in expected['prerequisites'].items():
+            proof = gate['evidence'][name]
+            _scientific_require(proof.get('sha256') == ref['sha256'] and proof.get('status') == 'passed'
+                                and proof.get('candidate_commit') == expected['candidate_commit'], 'prerequisite binding differs')
+        checks = receipt.get('checks')
+        _scientific_require(isinstance(checks, list) and [row.get('name') for row in checks] == steps,
+                            'missing, duplicate, unexpected or reordered organization steps')
+        _scientific_require(all(row.get('status') == 'passed' and isinstance(row.get('evidence'), dict) for row in checks),
+                            'required organization step did not pass')
+        evidence = {row['name']: row['evidence'] for row in checks}
+        root, project = receipt.get('fixture_root'), evidence['project'].get('project_uuid')
+        _scientific_require(isinstance(root, str) and Path(root).is_absolute()
+                            and os.path.normpath(root) == root and root not in roots,
+                            'fresh distinct fixture roots required')
+        _scientific_require(_scientific_uuid(project) and project not in projects,
+                            'fresh distinct project identities required')
+        roots.add(root); projects.add(project)
+        process_sessions = receipt.get('process_sessions')
+        _scientific_require(isinstance(process_sessions, list) and len(process_sessions) == 2, 'two exited process sessions required')
+        for session, quit_name in zip(process_sessions, ('first-quit', 'final-quit')):
+            _scientific_process_session(session, evidence[quit_name], root)
+            identity = session.get('session_id')
+            _scientific_require(_scientific_uuid(identity)
+                                and identity not in sessions and type(session.get('exit_code')) is int and session.get('exit_code') == 0
+                                and session.get('records') and session.get('launcher', {}).get('errors') == [],
+                                'process sessions are reused, failed or missing ownership records')
+            sessions.add(identity)
+        _scientific_require(evidence['launch'].get('session_id') == process_sessions[0]['session_id'], 'launch session differs')
+        for name in ('first-quit', 'final-quit'):
+            shutdown = evidence[name]
+            _scientific_require(type(shutdown.get('exit_code')) is int and shutdown.get('exit_code') == 0 and all(shutdown.get(key) is True for key in
+                ('pid_creation_time_verified', 'actual_child_preferences_verified', 'runtime_admission_retired', 'root_service_record_removed')),
+                'ordinary cleanup is not proven')
+        _scientific_require(evidence['immutability'].get('bundle_and_sources_unchanged') is True, 'resources changed')
+        _scientific_require(all(evidence['clone'].get(key) is True for key in
+            ('fresh_owned_home', 'clone_inventory_equal', 'managed_generation_prepared'))
+            and all(evidence['preflight'].get(key) is True for key in
+            ('source_clean', 'source_package_fixture_bound', 'prerequisite_evidence_verified')),
+            'clean isolated execution missing')
+        imported = evidence['import']
+        _scientific_require(imported.get('source_sha256') == expected['source_h5']['sha256'] and imported.get('epochs') == 63
+                            and _scientific_uuid(imported.get('managed_library_uuid')),
+                            'import identity or membership differs')
+        _scientific_require(evidence['tree-selection'].get('exact_ids') == oracle['selection_ids']
+                            and evidence['group-save'].get('exact_targets') == oracle['tag_ids'], 'selection or group membership differs')
+        tree, group = evidence['tree-selection'], evidence['group-save']
+        _scientific_require(tree.get('first_page_selected') == oracle['selection_ids'][:1]
+                            and tree.get('second_page_selected') == oracle['selection_ids'][1:]
+                            and isinstance(tree.get('branch_revision'), str) and tree['branch_revision']
+                            and tree.get('off_page_rows_not_assumed_present') is True, 'paged tree selection evidence differs')
+        _scientific_require(group.get('opaque_group_save_observed') is True and group.get('actual_tree_editor') is True
+                            and _scientific_uuid(group.get('operation_uuid')) and _scientific_uuid(group.get('profile_uuid'))
+                            and isinstance(group.get('tag'), str) and group['tag']
+                            and group.get('negative_control') == oracle['epochs'][0]['uuid'], 'actual group editor evidence differs')
+        trace = evidence['trace']; epoch = oracle['epochs'][60]
+        observed = trace.get('observed_renderer_trace')
+        _scientific_require(isinstance(observed, dict) and type(observed.get('request_id')) is int and observed['request_id'] > 0
+                            and isinstance(observed.get('url'), str), 'renderer trace request is missing')
+        url = urlsplit(observed['url'])
+        owned_listeners = {(row['host'], row['port']) for row in evidence['first-quit']['listeners']}
+        _scientific_require(url.scheme == 'http' and (url.hostname, url.port) in owned_listeners
+                            and url.username is None and url.password is None and not url.fragment
+                            and url.path == '/api/epochs/' + epoch['uuid'] + '/trace'
+                            and trace.get('supplemental_raw_window') == {'start': 17, 'count': 127},
+                            'renderer trace endpoint or raw sample window differs')
+        _scientific_require(trace.get('epoch_uuid') == epoch['uuid'] and trace.get('rendered_canvas') is True
+                            and trace.get('analytic_exact') is True
+                            and trace.get('observed_renderer_trace', {}).get('session_id') == process_sessions[0]['session_id']
+                            and trace.get('actual_cursor_readout') == {'sample': 17, 'time_seconds': .0017,
+                                'value': epoch['ordinal'] + 17 / 256, 'units': 'pA'}, 'rendered trace evidence differs')
+        _scientific_require(all(evidence['reopen'].get(key) is True for key in
+            ('same_project_uuid', 'new_session', 'tags_and_exports_persisted', 'trace_exact')), 'cold reopen evidence missing')
+        exports = evidence['export'].get('formats')
+        _scientific_keys(exports, ('wheeler-sqlite', 'matlab-mat'))
+        for format_name, artifact_name in (('wheeler-sqlite', 'sqlite'), ('matlab-mat', 'mat')):
+            exported = exports[format_name]
+            _scientific_require(exported.get('sha256') == run[artifact_name]['sha256']
+                                and exported.get('epoch_count') == 63 and exported.get('automatic_download') is True,
+                                'downloaded export identity or membership differs')
+        for step, reference in (('readback', 'readback'), ('reopened-readback', 'reopened_readback')):
+            readback = document(run[reference])
+            _scientific_require(evidence[step] == readback and readback.get('status') == 'passed'
+                                and readback.get('epochs') == 63 and readback.get('project_uuid') == project
+                                and readback.get('managed_sources_checked') == 1
+                                and readback.get('managed_library_uuid') == imported.get('managed_library_uuid'), 'independent readback differs')
+            _scientific_require(all(readback.get(key) is True for key in ('all_samples_exact', 'sqlite_integrity',
+                'sqlite_group_tag_membership', 'mat_group_tag_membership', 'mat_plain_file',
+                'exported_identity_time_units_count_source_and_parameters_exact', 'complete_mat_hierarchy_exact',
+                'zero_stimuli', 'mat_chronological_sequence_exact')), 'readback contains incomplete scientific checks')
+            _scientific_require(readback.get('sqlite_sha256') == run['sqlite']['sha256']
+                                and readback.get('mat_sha256') == run['mat']['sha256'], 'readback export bytes differ')
+    rows = [{'id': row['id'], 'status': 'passed', 'runs': 2} for row in baseline['scenarios']]
+    gaps = [{'id': row['id'], 'status': 'blocked', 'reason': row['reason']} for row in extended['unsupported_scenarios']]
+    return {'format': 'disco-scientific-coverage', 'version': 1, 'profile': profile,
+            'status': 'passed' if profile == 'organization-baseline-v1' else 'blocked',
+            'candidate_commit': expected['candidate_commit'], 'harness_commit': expected['harness_commit'],
+            'manifest_sha256': expected['manifest_sha256'], 'validator_sha256': validator_sha256,
+            'run_receipt_sha256': sorted(receipt_hashes), 'scenarios': rows + (gaps if profile == 'scientific-qualification-v1' else []),
+            'full_scientific_gaps': gaps, 'qualification': 'none', 'independent_review': 'not-performed',
+            'limits': ['Coverage and hash bindings only; no native execution or numerical replay.',
+                       'Expected identities and execution provenance require independent review; candidate-controlled JSON is not approval.',
+                       'Orderly reopen is not crash recovery. Existing PR, performance and release gates remain unchanged.']}
+
+
+def read_scientific_coverage(manifest_path, expected_path, *, validator_sha256, profile):
+    """Read bounded retained evidence; never follow its native project pointers."""
+    def read(path):
+        path = Path(path).absolute()
+        _scientific_require(os.path.normpath(path) == str(path), 'evidence must be canonical regular files')
+        # Bind every path component to a descriptor: checking resolve()/is_file()
+        # before opening leaves both the leaf and its ancestors replaceable.
+        descriptor = None
+        try:
+            descriptor = os.open(path.anchor, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            for component in path.parts[1:-1]:
+                child = os.open(component, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+                os.close(descriptor); descriptor = child
+            child = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+            os.close(descriptor); descriptor = child
+            _scientific_require(stat.S_ISREG(os.fstat(descriptor).st_mode), 'evidence must be canonical regular files')
+            with os.fdopen(descriptor, 'rb') as stream:
+                descriptor = None
+                raw = stream.read(SCIENTIFIC_ARTIFACT_LIMIT + 1)
+        except OSError as error:
+            raise ValueError('Scientific coverage: evidence must be canonical regular files') from error
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+        _scientific_require(0 < len(raw) <= SCIENTIFIC_ARTIFACT_LIMIT, 'empty or oversized evidence artifact')
+        return raw
+    expected_path = Path(expected_path).absolute()
+    expected_raw = read(expected_path)
+    expected = _scientific_json(expected_raw)
+    refs = scientific_references(expected)
+    artifacts, total = {}, 0
+    for name in refs:
+        raw = read(expected_path.parent / name)
+        total += len(raw)
+        _scientific_require(total <= SCIENTIFIC_INPUT_LIMIT, 'evidence input byte budget exceeded')
+        artifacts[name] = raw
+    result = validate_scientific_coverage(read(manifest_path), expected, artifacts,
+                                         validator_sha256=validator_sha256, profile=profile)
+    result['expectation_sha256'] = hashlib.sha256(expected_raw).hexdigest()
+    return result
 
 
 def matching_verification_plan(original, verified):

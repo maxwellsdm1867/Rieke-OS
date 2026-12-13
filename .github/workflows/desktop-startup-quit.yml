@@ -32,9 +32,9 @@ jobs:
           cache-dependency-path: |
             desktop/package-lock.json
             workspace-app/package-lock.json
-      - name: Verify project-window observation rules
+      - name: Verify startup and Quit observation rules
         if: steps.distribution.outputs.channel == 'unsigned-testing'
-        run: node --test desktop/e2e/startup-quit-window.test.cjs
+        run: node --test desktop/e2e/startup-quit-window.test.cjs desktop/e2e/startup-quit-import-diagnostics.test.cjs
       - uses: astral-sh/setup-uv@v6
         if: steps.distribution.outputs.channel == 'unsigned-testing'
       - name: Package the PR revision in a disposable app directory

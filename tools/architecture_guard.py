@@ -99,8 +99,9 @@ class PythonModulePolicy:
     def __init__(self, root, value):
         self.root, self.value, self.policy = root, value, value['python_module_policy']
         policy = self.policy
-        keys(policy, ('source_root', 'test_roots', 'fixture_pythonpath', 'reviewed_loader_sites', 'modules'),
-             ('reviewed_use_sites',) if value['version'] == 5 else ())
+        keys(policy, ('source_root', 'test_roots', 'fixture_pythonpath', 'reviewed_loader_sites', 'modules') +
+             (('cycle_ratchet',) if value['version'] == 6 else ()),
+             ('reviewed_use_sites',) if value['version'] in (5, 6) else ())
         if policy['source_root'] != 'python' or policy['fixture_pythonpath'] != ['python/tests']:
             raise ValueError('Python policy requires the existing source and fixture roots')
         self.safe('python', directory=True)
@@ -148,7 +149,7 @@ class PythonModulePolicy:
         ids, roots, entries = set(), [], set()
         contracts = {item['id']: item for item in value['contracts']}
         for module in self.modules:
-            named = value['version'] == 5 and 'public_entries' in module
+            named = value['version'] in (5, 6) and 'public_entries' in module
             keys(module, ('contract_id', 'root', 'public_entries', 'private_test_edges') if named else
                  ('contract_id', 'root', 'public_module', 'public_entry', 'public_exports', 'private_test_edges'))
             owner = module['root']
@@ -247,6 +248,7 @@ class PythonModulePolicy:
             if not self.is_test(name) or not Path(name).name.startswith('test_') or not name.endswith('.py'):
                 raise ValueError('Invalid declared Python test: ' + name)
             python_test_name(root, value, name)
+        self.reviewed_cycle_edges = self.cycle_exceptions()
         self.expected_loaders = {}
         records = policy['reviewed_loader_sites']
         if not isinstance(records, list): raise ValueError('Reviewed Python loader records must be a list')
@@ -290,7 +292,7 @@ class PythonModulePolicy:
                             if arg is not None: child['bindings'][arg.arg] = [('ordinary',)]
                     if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
                         for index, generator in enumerate(node.generators):
-                            if value['version'] == 5 and isinstance(generator.target, ast.Name) and isinstance(generator.iter, (ast.Tuple, ast.List)):
+                            if value['version'] in (5, 6) and isinstance(generator.target, ast.Name) and isinstance(generator.iter, (ast.Tuple, ast.List)):
                                 child['bindings'].setdefault(generator.target.id, []).append(('iteration', generator.iter, scope if index == 0 else child))
                             self.node_scopes[id(generator)] = child
                             self.parents[id(generator)] = node
@@ -320,7 +322,7 @@ class PythonModulePolicy:
                     for target in targets:
                         if isinstance(target, ast.Name):
                             scope['bindings'].setdefault(target.id, []).append(('expression', node.value, scope))
-                elif value['version'] == 5 and isinstance(node, ast.For) and isinstance(node.target, ast.Name) and isinstance(node.iter, (ast.Tuple, ast.List)):
+                elif value['version'] in (5, 6) and isinstance(node, ast.For) and isinstance(node.target, ast.Name) and isinstance(node.iter, (ast.Tuple, ast.List)):
                     scope['bindings'].setdefault(node.target.id, []).append(('iteration', node.iter, scope))
                 elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                     scope['bindings'].setdefault(node.id, [('ordinary',)])
@@ -623,7 +625,7 @@ class PythonModulePolicy:
         return item[0] in ('module', 'symbol')
 
     def patch_kind(self, call, scope):
-        if self.value['version'] != 5 or not any(e['named'] for e in self.entries): return None
+        if self.value['version'] not in (5, 6) or not any(e['named'] for e in self.entries): return None
         values = self.expression(call.func, scope)
         for kind in ('unittest.mock.patch', 'unittest.mock.patch.object'):
             if ('external', kind) in values:
@@ -634,7 +636,7 @@ class PythonModulePolicy:
 
     def mock_mutation(self, node, scope):
         """Reject bounded writes that invalidate a recognized mock call identity."""
-        if self.value['version'] != 5 or not any(e['named'] for e in self.entries): return
+        if self.value['version'] not in (5, 6) or not any(e['named'] for e in self.entries): return
         target = None
         if isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(node.ctx, (ast.Store, ast.Del)):
             target = node if isinstance(node, ast.Attribute) else node.value
@@ -741,10 +743,85 @@ class PythonModulePolicy:
         if len(found) > 1: raise ValueError(scope['file'] + ': ambiguous Python loader binding')
         return next(iter(found), None)
 
+    def dependency_owner(self, name):
+        owner = self.owner(name)
+        return owner['root'] if owner else name
+
+    def cycle_exceptions(self):
+        if self.value['version'] != 6:
+            return None
+        policy = self.policy['cycle_ratchet']
+        keys(policy, ('baseline_commit', 'reviewed_edges'))
+        if not isinstance(policy['baseline_commit'], str) or not re.fullmatch('[a-f0-9]{40}', policy['baseline_commit']):
+            raise ValueError('Python cycle baseline requires an exact source commit')
+        nodes = {self.dependency_owner(name) for name in self.sources if not self.is_test(name)}
+        if not isinstance(policy['reviewed_edges'], list):
+            raise ValueError('Reviewed Python cycle edges must be a list')
+        pairs = []
+        for entry in policy['reviewed_edges']:
+            keys(entry, ('from', 'to'))
+            pair = (entry['from'], entry['to'])
+            if any(not isinstance(name, str) or name not in nodes for name in pair) or pair[0] == pair[1]:
+                raise ValueError('Python cycle edge requires distinct production owner nodes')
+            pairs.append(pair)
+        if pairs != sorted(set(pairs)):
+            raise ValueError('Python cycle edges must be unique and sorted')
+        return set(pairs)
+
+    def check_cycles(self, edges):
+        if self.reviewed_cycle_edges is None:
+            return
+        graph = {self.dependency_owner(name): set() for name in self.sources if not self.is_test(name)}
+        for left, right in edges:
+            graph[left].add(right)
+        # The graph is over source owners, never recordings or runtime objects.
+        # An edge is cyclic exactly when its target can reach its source. Keep
+        # iterative traversal so a long source chain cannot exhaust recursion.
+        reachable = {}
+        for start in graph:
+            seen, pending = set(), [start]
+            while pending:
+                current = pending.pop()
+                for target in graph[current] - seen:
+                    seen.add(target)
+                    pending.append(target)
+            reachable[start] = seen
+        cyclic = {(left, right) for left, right in edges if left in reachable[right]}
+        added = sorted(cyclic - self.reviewed_cycle_edges)
+        if added:
+            left, right = added[0]
+            # Emit one deterministic shortest return path, plus the actual source
+            # use that supplies the edge. Existing public receipt fields stay
+            # unchanged; a violation follows the guard's ordinary error path.
+            previous, pending = {right: None}, [right]
+            for current in pending:
+                if current == left:
+                    break
+                for target in sorted(graph[current]):
+                    if target not in previous:
+                        previous[target] = current
+                        pending.append(target)
+            route, current = [], left
+            while current is not None:
+                route.append(current)
+                current = previous[current]
+            source, line, target = edges[(left, right)]
+            raise ValueError(f'New cyclic Python dependency: {left} -> {right}; '
+                             f'site {source}:{line} -> {target}; return path ' + ' -> '.join(reversed(route)))
+        stale = sorted(self.reviewed_cycle_edges - cyclic)
+        if stale:
+            left, right = stale[0]
+            raise ValueError(f'Unused Python cycle exception: {left} -> {right}; remove obsolete reviewed edge')
+
     def check(self):
-        used_edges = set()
+        used_edges, dependency_edges = set(), {}
+        site = None
         def edge(importer, target):
             if not target: return
+            if not self.is_test(importer) and not self.is_test(target):
+                pair = (self.dependency_owner(importer), self.dependency_owner(target))
+                if pair[0] != pair[1]:
+                    dependency_edges.setdefault(pair, (importer, getattr(site, 'lineno', 0), target))
             if not self.is_test(importer) and self.is_test(target):
                 raise ValueError(importer + ': production cannot import Python test source ' + target)
             owner = self.owner(target)
@@ -808,6 +885,7 @@ class PythonModulePolicy:
         for name, tree in self.trees.items():
             found_loaders, counts = {}, {}
             for node in sorted(ast.walk(tree), key=lambda n: (getattr(n, 'lineno', 0), getattr(n, 'col_offset', 0))):
+                site = node
                 scope = self.node_scopes[id(node)]
                 if isinstance(node, ast.Import):
                     for alias in node.names:
@@ -941,25 +1019,26 @@ class PythonModulePolicy:
             raise ValueError('Unused Python private test exception')
         if self.used_uses != set(self.reviewed_uses):
             raise ValueError('Unused reviewed Python use site')
+        self.check_cycles(dependency_edges)
 
 
 def python_policy(root, value):
-    return PythonModulePolicy(root, value) if value['version'] in (4, 5) else None
+    return PythonModulePolicy(root, value) if value['version'] in (4, 5, 6) else None
 
 
 def catalog(root):
     value = json.loads(contained(root, CATALOG).read_text())
     keys(value, ('format', 'version', 'discovery', 'shared_paths', 'contracts'),
-         ('javascript_module_policy', 'python_module_policy') if value.get('version') in (4, 5) else ('javascript_module_policy',))
-    if value['format'] != 'disco-adopted-port-checks' or value['version'] not in (1, 2, 3, 4, 5):
+         ('javascript_module_policy', 'python_module_policy') if value.get('version') in (4, 5, 6) else ('javascript_module_policy',))
+    if value['format'] != 'disco-adopted-port-checks' or value['version'] not in (1, 2, 3, 4, 5, 6):
         raise ValueError('Unsupported adopted-port catalog format/version')
     if value['version'] == 1 and 'javascript_module_policy' in value:
         raise ValueError('Catalog version 1 forbids module policy')
-    if value['version'] in (2, 3, 4, 5) and 'javascript_module_policy' not in value:
+    if value['version'] in (2, 3, 4, 5, 6) and 'javascript_module_policy' not in value:
         raise ValueError(f"Catalog version {value['version']} requires module policy")
-    if value['version'] in (4, 5) and not isinstance(value.get('javascript_module_policy'), dict):
+    if value['version'] in (4, 5, 6) and not isinstance(value.get('javascript_module_policy'), dict):
         raise ValueError('Catalog version 4 requires JavaScript module policy')
-    if value['version'] in (4, 5) and not isinstance(value.get('python_module_policy'), dict):
+    if value['version'] in (4, 5, 6) and not isinstance(value.get('python_module_policy'), dict):
         raise ValueError('Catalog version 4 requires Python module policy')
     for pattern in string_list(value['shared_paths'], 'shared_paths'):
         contained(root, pattern, exists=False)
@@ -990,12 +1069,12 @@ def catalog(root):
         keys(entry['tests'], LANGUAGES, ('desktop',))
         for language in RUNNERS:
             declared_tests = string_list(entry['tests'].get(language, []), 'test paths')
-            if value['version'] in (4, 5) and len(declared_tests) != len(set(declared_tests)):
+            if value['version'] in (4, 5, 6) and len(declared_tests) != len(set(declared_tests)):
                 raise ValueError('Duplicate test path within contract: ' + entry['id'])
             for path in declared_tests:
                 contained(root, path)
                 if language == 'python' and not (path.endswith('.py') and (path.startswith('python/tests/') or
-                        value['version'] in (4, 5) and any(path.startswith(prefix + '/') for prefix in value['python_module_policy'].get('test_roots', [])))):
+                        value['version'] in (4, 5, 6) and any(path.startswith(prefix + '/') for prefix in value['python_module_policy'].get('test_roots', [])))):
                     raise ValueError(f'Invalid Python test path: {path}')
                 if language == 'javascript' and not (path.startswith('workspace-app/src/') and path.endswith('.test.js')):
                     raise ValueError(f'Invalid JavaScript test path: {path}')
