@@ -963,6 +963,16 @@ targeting Whole cell tags. The harness verifies finished candidate list
 receipts for all three pages, exact membership and focus, and all 63 explicit
 selection switches off. It never clicks an annotation editor or switch.
 
+For the 61-epoch cell, first verify the ordinary offset-zero candidate
+receipt and ordered first 60 members. Scroll the stable, visible and
+enabled Inspect row 60 into view once. The renderer can automatically
+mount the next page on intersection, focus or retained navigation.
+The transient Load more epochs button is never clicked. Record whether
+the current visit's offset-60 read started before the scroll. Require
+finished transport, HTTP 200, the exact scoped cell query and one expected
+epoch at offset 60, visible enabled Inspect rows 60 and 61 under the
+same cell and exactly 61 mounted rows. No retry or controller fallback.
+
 A retained hidden trace must never supply the canvas or cursor witness.
 Task05 binds Main to the active visible Inspect panel and Incoming to the
 unique visible Incoming browser in the active Workbench panel. The selected

@@ -151,20 +151,40 @@ async function listVisit(fault=''){
   const first={...node(),getAttribute:async()=>fault==='wrong-focus'?'Inspect row epoch 2':'Inspect row epoch 1',
     click:async()=>{calls.push('focus');position=62;}};
   const branches=cells.map((cell,index)=>{
-    let open=false;
+    let open=false,mounted=0;
+    const label=date+' · '+cell.label;
     const load=offset=>{
-      const req=request('/api'+context.root+'/epochs?cell_uuid='+cell.uuid+'&limit=60&offset='+offset+'&candidate_scope_revision=scope');
+      const extra=offset&&fault==='duplicate-offset'?'&offset=60':offset&&fault==='filtered'?'&tag=test':'';
+      const req=request('/api'+context.root+'/epochs?cell_uuid='+cell.uuid+'&limit=60&offset='+offset+'&candidate_scope_revision=scope'+extra);
       page.emit('request',req);
       const epochs=cell.epoch_ids.slice(offset,offset+60).map(epoch_uuid=>({epoch_uuid,cell_uuid:cell.uuid}));
       if(fault==='wrong-epoch')epochs[0].epoch_uuid=id(999);
       if(fault==='no-second-page'&&offset)return;
-      send(req,{...metadata,epochs,offset,total:cell.epoch_ids.length,limit:60});
+      if(offset&&fault==='transport'){page.emit('requestfailed',req);return;}
+      if(offset&&fault==='wrong-tail')epochs[0].epoch_uuid=id(999);
+      if(!offset&&!index&&fault==='first-order')epochs.reverse();
+      send(req,{...metadata,epochs,offset:offset&&fault==='offset'?0:offset,total:cell.epoch_ids.length,
+        limit:60,expected_binding_version:offset&&fault==='binding'?2:1},offset&&fault==='http'?409:200);
+      mounted+=offset&&fault==='missing-row'?0:epochs.length;
     };
     return {...node(),getAttribute:async()=>open?'':null,
-      getByRole:()=>({...node(),click:async()=>{calls.push('more');load(60);}}),
+      getByRole:()=>{throw Error('No transient pagination control');},
       locator:q=>{
-        if(q===':scope > summary')return {...node(),click:async()=>{calls.push('open-'+index);open=true;load(0);}};
-        if(q==='.cell-tree-epoch')return node('',cell.epoch_ids.length);
+        if(q===':scope > summary')return {...node(),getAttribute:async()=>label,click:async()=>{
+          calls.push('open-'+index);open=true;load(0);if(!index&&fault==='preloaded')load(60);
+        }};
+        if(q==='.cell-tree-epoch')return {count:async()=>mounted,nth:i=>({locator:selector=>{
+          assert.equal(selector,':scope > button[aria-label^="Inspect "]');
+          return {...node('',i<mounted?1:0),isEnabled:async()=>fault!=='disabled',isVisible:async()=>fault!=='hidden',
+            getAttribute:async()=>'Inspect '+label+' epoch '+(fault==='ordinal'||fault==='tail-ordinal'&&i===60?1:i+1),
+            scrollIntoViewIfNeeded:async()=>{
+              calls.push('scroll-'+(i+1));assert.equal(index,0);assert.equal(i,59);
+              if(fault==='scroll-error')throw Error('Detached');
+              if(fault==='closed')open=false;
+              if(fault==='changed-session')s.a.session='other';
+              if(mounted===60)load(60);
+            }};
+        }})};
         if(q.includes('aria-checked'))return node('',cell.epoch_ids.length);
         if(q.includes('aria-label'))return {first:()=>first};
         if(q.includes('aria-current'))return fault==='missing-current'?node('',0):first;
@@ -183,10 +203,19 @@ async function listVisit(fault=''){
 }
 test('frozen list visits the other cell first, moves focus and retains all 63 selection switches off',async()=>{
   const {result,calls}=await listVisit();
-  assert.deepEqual(calls,['open-1','focus','open-0','more']);
+  assert.deepEqual(calls,['open-1','focus','open-0','scroll-60']);
+  assert.equal(result.pages[2].scroll_row,60);assert.equal(result.pages[2].rows_after_scroll,61);
+  assert.equal(result.pages[2].request_before_scroll,false);
   assert.deepEqual(result.pages.map(item=>item.count),[2,60,1]);assert.equal(result.unselected_epochs,63);
 });
-for(const fault of ['wrong-focus','wrong-epoch','missing-current','missing-switch','selected','no-second-page'])
+test('current visit automatic tail before scroll still requires both pages and one stable row scroll',async()=>{
+  const {result,calls}=await listVisit('preloaded');
+  assert.deepEqual(calls,['open-1','focus','open-0','scroll-60']);
+  assert.equal(result.pages[2].request_before_scroll,true);assert.equal(result.pages[2].rows_after_scroll,61);
+});
+for(const fault of ['wrong-focus','wrong-epoch','missing-current','missing-switch','selected','no-second-page',
+  'transport','first-order','wrong-tail','http','binding','offset','hidden','disabled','ordinal','tail-ordinal',
+  'duplicate-offset','filtered','missing-row','closed','changed-session','scroll-error'])
   test('frozen list refuses '+fault,()=>assert.rejects(listVisit(fault)));
 test('a retained last page needs ordinary previous-page navigation after keyboard expansion',async()=>{
   const f=fixture('retained-tail','ArrowRight');await f.expand(0);

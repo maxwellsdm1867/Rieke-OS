@@ -1039,9 +1039,27 @@ class SourceBoundary {
       assert.ok(await summary.isVisible()&&await summary.isEnabled());
       if(await branch.getAttribute('open')===null)await summary.click();
       const rows=branch.locator('.cell-tree-epoch');
+      const inspectRow=async ordinal=>{
+        await active();
+        assert.notEqual(await branch.getAttribute('open'),null);
+        const label=await summary.getAttribute('aria-label');
+        assert.ok(label&&label.includes(cell.label));
+        const button=rows.nth(ordinal-1).locator(':scope > button[aria-label^="Inspect "]');
+        assert.equal(await button.count(),1);assert.ok(await button.isVisible()&&await button.isEnabled());
+        assert.equal(await button.getAttribute('aria-label'),'Inspect '+label+' epoch '+ordinal);
+        return button;
+      };
       for(let offset=0;offset<cell.epoch_ids.length;offset+=60){
-        const more=branch.getByRole('button',{name:'Load more epochs',exact:true});
-        if(offset&&await more.isVisible())await more.click();
+        let beforeScroll;
+        if(offset){
+          // CellEpochPage removes the tail button as soon as it intersects
+          // the list margin or gains focus. Scroll the stable last row once.
+          assert.equal(offset,60);assert.equal(cell,oracle.cells[0]);
+          const row=await inspectRow(60);
+          beforeScroll=this.sequence;
+          await row.scrollIntoViewIfNeeded();
+          await active();
+        }
         const record=await a.poll(()=>{
           assert.deepEqual(a.receipt.failures,[]);
           const read=this.requestObservations.filter(row=>row.request_id>after&&row.session_id===session&&row.page===page&&
@@ -1051,12 +1069,19 @@ class SourceBoundary {
           assert.equal(read.transport_state,'finished');return read.completion;
         });
         assert.ok(frozenRead(record,context,this.pinId));
+        const query=new URL(record.url).searchParams;
+        assert.equal(query.size,4);
+        assert.deepEqual(Object.fromEntries(query),{candidate_scope_revision:context.candidate_scope_revision,
+          cell_uuid:cell.uuid,limit:'60',offset:String(offset)});
+        assert.equal(record.value.offset,offset);
         const expected=cell.epoch_ids.slice(offset,offset+60);
         assert.deepEqual(frozenListWitness(record,context,oracle),expected);
         assert.equal(record.value.expected_binding_version,context.expected_binding_version);
         assert.match(record.sha256,/^[a-f0-9]{64}$/);
         await a.poll(async()=>await rows.count()>=offset+expected.length);
-        receipts.push({cell_uuid:cell.uuid,offset,count:expected.length,request_id:record.request_id,response_sha256:record.sha256});
+        if(offset){await inspectRow(60);await inspectRow(61);}
+        receipts.push({cell_uuid:cell.uuid,offset,count:expected.length,request_id:record.request_id,response_sha256:record.sha256,
+          ...(offset?{scroll_row:60,rows_after_scroll:await rows.count(),request_before_scroll:record.request_id<=beforeScroll}:{})});
       }
       assert.equal(await rows.count(),cell.epoch_ids.length);
       assert.equal(await branch.locator('.incoming-selection-switch[aria-checked="false"]').count(),cell.epoch_ids.length);
