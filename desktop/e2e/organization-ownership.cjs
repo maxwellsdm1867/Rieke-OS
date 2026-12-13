@@ -438,6 +438,27 @@ def maintenance_helper(item, executable, owned, prior_operation=None, missing_ro
     maintenance_budgets[identity] = (deadline - time.monotonic(), attempts)
     return operation
 
+def descendant_refusal(item, executable, parent_row):
+    # Diagnostic only. Format the discovery snapshot without inspecting the
+    # process again. A missing exe must never produce a digest of the cwd.
+    def pid(value):
+        return value if type(value) is int and 0 < value < 2**31 else None
+    def birth(value):
+        return value if type(value) in (int, float) and 0 < value < 253402300800 else None
+    def path_digest(facts, canonical):
+        reported = facts.get('exe')
+        if type(reported) is not str or not os.path.isabs(reported):
+            return None
+        return hashlib.sha256(canonical.encode('utf-8', 'surrogatepass')).hexdigest()
+    _, parent, parent_executable, _ = parent_row
+    child_hash = path_digest(item, executable)
+    detail = dict(pid=pid(item.get('pid')), created=birth(item.get('create_time')),
+        ppid=pid(item.get('ppid')), parent_created=birth(parent.get('create_time')),
+        executable_availability='reported' if child_hash else 'unavailable',
+        executable_sha256=child_hash, parent_executable_sha256=path_digest(parent, parent_executable))
+    return 'Unexpected descendant executable or operation; environment not retained ' + json.dumps(
+        detail, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
 if root_pid:
     try:
         root = psutil.Process(root_pid)
@@ -467,7 +488,7 @@ while changed:
                 operation = None
                 if not exe.startswith(bundle + os.sep):
                     operation = maintenance_helper(item, exe, owned)
-                    assert operation is not None, 'Unexpected descendant executable or operation; environment not retained'
+                    assert operation is not None, descendant_refusal(item, exe, owned[item['ppid']])
                 row = (process, item, exe, operation)
                 rows.append(row); owned[item['pid']] = row; changed = True
         except MaintenanceChildAbsent:

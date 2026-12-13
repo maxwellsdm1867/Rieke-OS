@@ -102,8 +102,22 @@ class Proc:
             raise Gone('secret argv')
         return []
 processes={r['pid']:Proc(r) for r in spec['rows']}
+if mode.startswith('refusal-'):
+    # Catch extra inspection of the unrecognized descendant or parent.
+    def forbidden(*args,**kwargs):raise RuntimeError('secret argv')
+    for proc in processes.values():
+        if proc.pid!=100:
+            for name in ('create_time','ppid','uids','status','exe','cmdline','environ','net_connections'):
+                setattr(proc,name,forbidden)
+    if mode=='refusal-malformed':
+        processes[300].info.update(pid=True,ppid=200.0,create_time=float('nan'))
+        processes[200].info.update(create_time=float('inf'))
+    if mode=='refusal-secret':
+        processes[300].info.update(pid='secret argv',create_time='secret argv')
+        processes[200].info.update(create_time='must never be emitted')
 psutil=types.ModuleType('psutil'); psutil.STATUS_ZOMBIE='zombie'; psutil.STATUS_DEAD='dead'; psutil.NoSuchProcess=Gone; psutil.ZombieProcess=Zombie; psutil.AccessDenied=Denied; psutil.CONN_LISTEN='LISTEN'
 def process(pid):
+    if mode.startswith('refusal-') and pid!=100:forbidden()
     if pid==300 and mode=='no-initial-identity':raise Gone('secret argv')
     if pid not in processes or pid in gone:raise Gone()
     return processes[pid]
@@ -247,4 +261,52 @@ test('consumer rejects malformed, contradictory, unreviewed and excessive absenc
     await assert.rejects(owner.capture(),{code:'ERR_ASSERTION'});
     assert.equal(owner.maintenanceAbsences.length,0);
   }
+});
+
+function refusedDescendant(f,exe,options={}){
+  const result=observe(f,{mode:'refusal-ordinary',...options,
+    child:{...f.child,args:['secret argv'],...options.child,exe}});
+  assert.equal(result.status,1);assert.equal(result.stdout,'');
+  const found=result.stderr.match(/AssertionError: Unexpected descendant executable or operation; environment not retained (\{[^\n]+\})\s*$/);
+  assert.ok(found,'Original refusal and one compact diagnostic required');
+  assert.ok(Buffer.byteLength(found[1])<=384);assert.ok(!result.stderr.includes(f.root));
+  const detail=JSON.parse(found[1]);
+  assert.deepEqual(Object.keys(detail).sort(),['created','executable_availability','executable_sha256','parent_created',
+    'parent_executable_sha256','pid','ppid']);
+  return detail;
+}
+test('actual PROBE hashes only the already observed canonical child and parent paths on refusal',async t=>{
+  const f=await fixture(t),canonical=f.root+'/must never be emitted',exe=f.root+'/missing/../must never be emitted';
+  const digest=name=>createHash('sha256').update(name).digest('hex');
+  assert.deepEqual(refusedDescendant(f,exe),{pid:300,created:1002,ppid:200,parent_created:1001,
+    executable_availability:'reported',executable_sha256:digest(canonical),parent_executable_sha256:digest(f.parent.exe)});
+  const rootChild=refusedDescendant(f,exe,{child:{ppid:100}});
+  assert.equal(rootChild.ppid,100);assert.equal(rootChild.parent_created,1000);
+  assert.equal(rootChild.parent_executable_sha256,digest(f.rootProcess.exe));
+});
+test('actual PROBE distinguishes missing executable from a reported path without hashing the working directory',async t=>{
+  const f=await fixture(t);
+  for(const exe of [null,'','relative-secret']){
+    const detail=refusedDescendant(f,exe);
+    assert.equal(detail.executable_availability,'unavailable');assert.equal(detail.executable_sha256,null);
+    assert.equal(detail.parent_executable_sha256,createHash('sha256').update(f.parent.exe).digest('hex'));
+  }
+});
+test('actual PROBE bounds diagnostic identities and rejects secret strings, booleans and nonfinite births',async t=>{
+  const f=await fixture(t),exe='/unknown/'+'x'.repeat(3000);
+  for(const mode of ['refusal-malformed','refusal-secret']){
+    const detail=refusedDescendant(f,exe,{mode});
+    assert.equal(detail.pid,null);assert.equal(detail.created,null);assert.equal(detail.parent_created,null);
+    assert.equal(detail.ppid,mode==='refusal-malformed'?null:200);
+  }
+  const high=refusedDescendant(f,exe,{child:{pid:2147483647,created:253402300799.5}});
+  assert.equal(high.pid,2147483647);assert.equal(high.created,253402300799.5);
+  for(const [pid,created] of [[0,0],[-1,-1],[2147483648,253402300800]]){
+    const detail=refusedDescendant(f,exe,{child:{pid,created}});
+    assert.equal(detail.pid,null);assert.equal(detail.created,null);
+  }
+});
+test('actual PROBE keeps bundle-only policy strict even for a recognized helper executable',async t=>{
+  const f=await fixture(t),detail=refusedDescendant(f,f.child.exe,{policy:null});
+  assert.equal(detail.executable_availability,'reported');assert.equal(detail.pid,300);
 });

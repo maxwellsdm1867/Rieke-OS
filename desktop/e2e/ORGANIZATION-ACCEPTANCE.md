@@ -282,6 +282,17 @@ events establish neither operation nor isolation. Limits are 16 per probe
 and 256 per session. Overflow fails. Previously recorded identities and
 endpoints still require ordinary exit checks.
 
+The unexpected-descendant refusal appends a bounded JSON diagnostic from
+the discovery snapshot only. Its seven fields are child PID and birth time,
+parent PID and birth time, child executable availability (`reported` or
+`unavailable`), and SHA-256 digests of the already canonicalized child and
+parent executable paths. Missing or nonabsolute reports yield null digests.
+They never substitute the working directory. PID values outside the positive
+signed 32-bit range and birth times outside positive Unix seconds before
+year 10000, including nonfinite or nonnumeric values, become null.
+These facts authorize no retry, ownership or exit inference. The rejection
+remains fatal and does not perform a new process inspection.
+
 Raw argv, script contents and arbitrary environment values are never returned or
 logged. Admitted helpers retain the named operation and existing process and
 isolation facts. Rejection never yields a partial green inventory. Unknown executables, different commands/paths/parents, PID reuse or
