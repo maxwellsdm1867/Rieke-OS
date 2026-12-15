@@ -777,6 +777,8 @@
         "tools/organization_mask_readback.py",
         "tools/organization_fault_controls.py",
         "tools/organization_import_barrier.py",
+        "tools/organization_interrupted_recovery.py",
+        "tools/organization_recovery_retirement.py",
         "tools/verify.py",
         "tools/desktop_source_ci.py",
         "docs/dev/scientific-coverage.md"
@@ -965,6 +967,46 @@
             "node:assert/strict", "node:child_process", "node:crypto", "node:fs/promises", "node:path",
             "desktop/e2e/organization-writer-control.cjs", "desktop/e2e/organization-ownership.cjs"
           ]
+        },
+        {
+          "language": "python",
+          "file": "tools/organization_interrupted_recovery.py",
+          "allow": [
+            "argparse", "contextlib", "ctypes", "datetime", "fcntl", "json", "os", "pathlib", "re",
+            "select", "signal", "struct", "sys", "time", "organization_import_barrier", "organization_recovery_retirement",
+            "tools.organization_import_barrier", "tools.organization_recovery_retirement"
+          ],
+          "require": ["organization_import_barrier", "organization_recovery_retirement"]
+        },
+        {
+          "language": "python",
+          "file": "tools/organization_recovery_retirement.py",
+          "allow": [
+            "__future__", "contextlib", "copy", "errno", "fcntl", "json", "os", "pathlib", "re", "select",
+            "socket", "stat", "sys", "time", "types", "organization_import_barrier", "tools.organization_import_barrier"
+          ],
+          "require": ["organization_import_barrier"]
+        },
+        {
+          "language": "javascript",
+          "file": "desktop/e2e/organization-recovery-control.cjs",
+          "allow": [
+            "node:assert/strict", "node:child_process", "node:crypto", "node:fs/promises", "node:path",
+            "desktop/e2e/organization-ownership.cjs", "desktop/e2e/organization-writer-control.cjs",
+            "desktop/e2e/organization-import-barrier.cjs"
+          ],
+          "require": [
+            "desktop/e2e/organization-ownership.cjs", "desktop/e2e/organization-writer-control.cjs",
+            "desktop/e2e/organization-import-barrier.cjs"
+          ]
+        },
+        {
+          "language": "javascript",
+          "file": "desktop/e2e/organization-recovery-readback.cjs",
+          "allow": [
+            "node:assert/strict", "node:crypto", "node:fs", "node:path", "desktop/e2e/organization-writer-control.cjs"
+          ],
+          "require": ["desktop/e2e/organization-writer-control.cjs"]
         }
       ],
       "tests": {
@@ -993,6 +1035,8 @@
           "python/tests/test_organization_mask_readback.py",
           "python/tests/test_organization_fault_controls.py",
           "python/tests/test_organization_import_barrier.py",
+          "python/tests/test_organization_interrupted_recovery.py",
+          "python/tests/test_organization_recovery_retirement.py",
           "python/tests/test_organization_inclusion_readback.py",
           "python/tests/test_scientific_coverage.py",
           "python/tests/test_verify.py",
@@ -1032,6 +1076,10 @@
           "desktop/tests/organization-mask.test.cjs",
           "desktop/tests/organization-writer-drain.test.cjs",
           "desktop/tests/organization-import-barrier.test.cjs",
+          "desktop/tests/organization-recovery-control.test.cjs",
+          "desktop/tests/organization-recovery-ownership.test.cjs",
+          "desktop/tests/organization-recovery-readback.test.cjs",
+          "desktop/tests/organization-recovery-integration.test.cjs",
           "desktop/tests/organization-scenario-integration.test.cjs",
           "desktop/tests/organization-inclusion-export.test.cjs",
           "desktop/tests/organization-boundary-diagnostics.test.cjs",

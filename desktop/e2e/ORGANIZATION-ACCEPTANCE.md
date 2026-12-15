@@ -1669,3 +1669,69 @@ acquires mask lifecycle/fence requirements.
 They do not launch an app, generate a scientific fixture, or establish native
 qualification. Retain failed native receipts and apply the existing orderly
 shutdown/ownership/evidence/cleanup contract without weakening any assertion.
+
+## Interrupted import recovery
+
+Only a separately approved v8 gate may select
+`--scenario interrupted-import-recovery-v1`. Require the exact two v7 receipts
+and their mask and writer prerequisites, the pinned bb69c7ec package and fixture,
+a fresh isolated home, independent Standards and Spec reviews of the source and
+the exact invocation, explicit user authority and coordinating parent approval.
+A prior run, this document and a passing source suite confer no authority.
+
+Before 10 seconds of advisory lock ownership, verify one accepted synthetic job,
+its waiting child connection, inherited lease and process ancestry. Seal the
+monitor's Darwin audit token, consume the gate once, repeat the checks and
+request SIGTERM once for that monitor alone. Check the importer descriptor's
+device and inode and the exact process list for the lease before and after
+monitor exit. This corroborates the denied lock probe without assigning kernel
+lock ownership. Check the controller and open command pipe again immediately
+before delivery and database retirement. No PID fallback or retry is allowed.
+Require kernel exit notice, authenticated recovery state, monitor absence,
+verified adoption by launchd, continued child wait and denied exclusive lease
+before 18 seconds. Confirm lock release and connection closure before 20 seconds.
+
+Require refusal of stale authorization and drain. Verify committed child progress,
+child absence and exclusive lease acquisition before using the pinned production
+database shutdown implementation. Verify clean shutdown and stale service removal.
+Use ordinary Quit, then a new session and visible project reopening. Check the
+interrupted follow-up and committed import together without acknowledging the job.
+Verify one recording, two cells, all 63 epochs, tags, traces, selection and both
+export readbacks. Require final ordinary Quit, immutability and independent exit
+audit before disposal. Repeat on a distinct fresh project for matched evidence.
+
+On ambiguous delivery, ownership, release, completion or shutdown, retain the
+receipt and synthetic fixture. Never signal another process or force-close.
+Review any necessary recovery separately. This covers the committed-child case
+only. An interrupted job alone cannot establish scientific recovery.
+
+### First exit after loss of the monitor
+
+The first ordinary Quit in v8 specifically tests interrupted view persistence.
+The renderer's import queue still awaits the dead monitor. The draft session
+rejects a busy flush. Require an unchanged, project-scoped empty overview draft
+from before submission, no other observed API writes during the fault, the
+exact view-only warning and a services_closed record with drafts_saved false.
+Any warning about accepted writes fails. This exit is explicitly unclean.
+Record it separately after exit zero, full process and admission retirement,
+empty backend registry and clean database checks. Do not remove the marker.
+Require unchanged bytes just before relaunch, then a freshly owned replacement
+registry without a quit marker, a new root process and recovered scientific
+readbacks. Final ordinary Quit must remove its registry. This test cannot
+qualify saving the latest view during monitor loss.
+
+During graceful database retirement, an already verified database may close
+its listener before the process exits. Require the exact shutdown publication,
+absent child and monitor, revalidated helper and process identity and no new
+endpoints. Retain the observed rows and require independent actual absence.
+
+### First-session background tag checks
+
+The renderer can POST a tag scan every three seconds. A scan can apply changes
+to an exported dataset. During the import observation, admit only a request
+from the exact project frame with an empty object and a completed idle response
+showing no exports, receipts or tags. Resolve pending scans before requesting
+interruption. A connection refusal after requesting interruption remains
+provisional until successful helper retirement proves that service is gone.
+Reject unknown routes, redirects, non-idle results and ambiguous transport.
+Retain outcome counts without recording private request data.

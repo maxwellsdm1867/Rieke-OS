@@ -81,7 +81,7 @@ test('v5 has a closed distinct receipt and leaves baseline/mask steps intact',()
   for(const suffix of [['--scenario','unknown'],['--scenario',SCENARIO,'--scenario',SCENARIO]])assert.throws(()=>argumentsFrom([...cli,...suffix]));
   assert.throws(()=>gateVersion({...gate(),version:4}),/Explicit writer-drain gate required/);
   assert.throws(()=>gateVersion({...gate(),version:7}),/Explicit import barrier gate required/);
-  assert.throws(()=>gateVersion({...gate(),version:8}),/Unsupported/);
+  assert.throws(()=>gateVersion({...gate(),version:9}),/Unsupported/);
 });
 test('gate refuses omitted, extra or broadened second-fixture authority',()=>{
   gateFields(gate());

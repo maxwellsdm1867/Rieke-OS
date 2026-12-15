@@ -369,6 +369,27 @@ approval is required for native execution; source controls use SQL/process doubl
 The source environment and every driver file must be gate-pinned. Missing optional
 authentication support fails closed with no dependency installation or fallback.
 
+## Interrupted import recovery control
+
+The [recovery helper](organization_interrupted_recovery.py) and its
+[retirement checks](organization_recovery_retirement.py) belong to the isolated
+v8 scenario in the [acceptance contract](../desktop/e2e/ORGANIZATION-ACCEPTANCE.md).
+Use the mapped inert controls in
+[test_organization_interrupted_recovery.py](../python/tests/test_organization_interrupted_recovery.py)
+and [test_organization_recovery_retirement.py](../python/tests/test_organization_recovery_retirement.py).
+The controller binds the original project, monitor and importer to one fresh
+synthetic run. The v7 wait evidence supports admission only. Require independent
+reviews, explicit monitor-only authority and a fresh parent-approved gate before
+any native fault. Never repeat an ambiguous request or target a different process.
+
+Preserve the live fixture on uncertain ownership, release or exit. The retirement
+module has no standalone command. Its isolated source interpreter verifies the
+sealed runtime files before loading the production database shutdown code.
+The direct-import guard cannot verify these loaded bytes, kernel identities or
+timing. Keep the explicit runtime checks and retain the real failure evidence.
+A committed import still requires proof of persisted interrupted-job history,
+reconciliation status and scientific readback after ordinary reopening.
+
 ## Metadata qualification tooling
 
 Start with the existing [README](metadata_qualification/README.md),
