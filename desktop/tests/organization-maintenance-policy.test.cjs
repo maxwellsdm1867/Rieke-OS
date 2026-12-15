@@ -73,6 +73,7 @@ class Proc:
     def cmdline(self):
         global clock
         calls[self.pid]=calls.get(self.pid,0)+1
+        if self.pid==301 and mode=='fresh-child-absent':return self.row['args']
         if self.pid==200 and mode=='unreviewed-parent-absence':
             gone.add(300)
             raise Denied('secret argv')
@@ -259,6 +260,15 @@ for(const mode of ['live-denied','unreviewed-parent-absence','no-initial-identit
 test('unknown executable is rejected before argv retry or disappearance treatment',async t=>{
   const f=await fixture(t),result=observe(f,{mode:'fresh-child-absent',child:{...f.child,exe:'/usr/bin/curl'}});
   assert.notEqual(result.status,0);assert.match(result.stderr,/Unexpected descendant executable/);assert.equal(result.stdout,'');
+});
+test('managed closure does not rediscover a verified absent maintenance child when a sibling is admitted',async t=>{
+  const f=await fixture(t,true);f.rootProcess.ppid=process.pid;f.trace=true;
+  f.database={source_commit:dbCommit,desktop_sha256:dbHash('desktop'),mysql_sha256:dbHash('mysql')};
+  const result=observe(f,{mode:'fresh-child-absent',childCount:2});
+  assert.equal(result.status,0,result.stderr);
+  const {rows,maintenance_absences}=JSON.parse(result.stdout);
+  assert.deepEqual(rows.map(r=>r.pid),[100,200,301]);
+  assert.deepEqual(maintenance_absences.map(r=>r.pid),[300]);
 });
 test('actual PROBE bounds explicit maintenance absence records',async t=>{
   const f=await fixture(t),atLimit=observe(f,{mode:'bounded-absences',childCount:16});assert.equal(atLimit.status,0,atLimit.stderr);
@@ -1004,6 +1014,20 @@ test('trace ABI JS consumer refuses fabricated, mixed, duplicate, unisolated and
   owner.observationPhase='quitting';await assert.rejects(owner.capture(),{code:'ERR_ASSERTION'});
 });
 
+test('managed captures preserve ordinary process identities and roles across independent censuses',async t=>{
+  const f=await traceFixture(t);
+  for(const change of [row=>row.created++,row=>row.ppid++,row=>row.executable=f.entry,row=>row.maintenance_operation='unexpected']){
+    let repeat=false;
+    const {owner}=await databaseConsumer(t,(_,rows)=>{
+      const worker={...rows.find(r=>r.pid===200),pid:400,created:1003};
+      if(repeat)change(worker);
+      rows.push(worker);
+    },true,f);
+    await owner.capture();repeat=true;
+    await assert.rejects(owner.capture(),/Owned process identity or role changed/);
+    assert.equal(owner.snapshot().filter(r=>r.pid===400).length,1);
+  }
+});
 test('ordinary isolated Python retains its ordinary role without any trace proof',async t=>{
   const f=await traceFixture(t);
   f.child.env={HOME:f.home};f.child.raw='secret argv';

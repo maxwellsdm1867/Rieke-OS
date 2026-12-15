@@ -58,6 +58,8 @@ mysql = observation.pop('mysql_quit', None)
 trace_source = ${JSON.stringify(TRACE_SOURCE)}
 trace_enabled = observation.pop('trace_enabled', False)
 assert type(trace_enabled) is bool
+prior_pids = observation.pop('prior_pids', []) if trace_enabled else []
+assert type(prior_pids) is list and all(type(pid) is int and 0 < pid < 2**31 for pid in prior_pids)
 if trace_enabled:
     assert database and policy and root_pid > 0 and observation['phase'] == 'work'
 if mysql is not None:
@@ -1107,12 +1109,30 @@ def discovered_row(process, item, exe, operation=None):
             raise RuntimeError('Bundled Python snapshot unconfirmed: ' + stage) from None
     return (process, item, exe, operation)
 
+# The managed work probe inventories a single iterator. Keep the immutable
+# discovery facts local even for rows whose parent has not appeared yet.
+from types import MappingProxyType
+census = {} if trace_enabled else None
+def scan():
+    for process in psutil.process_iter(['pid','ppid','create_time','exe']):
+        item = process.info
+        if census is not None:
+            item = MappingProxyType({key:item.get(key) for key in ('pid','ppid','create_time','exe')})
+            assert process.pid not in census, 'Duplicate PID in process census'
+            census[process.pid] = (process, item)
+        yield process, item
+
+def require_metadata(process, item):
+    assert type(item['pid']) is int and 0 < item['pid'] < 2**31 and item['pid'] == process.pid
+    assert type(item['ppid']) is int and 0 < item['ppid'] < 2**31 and item['pid'] != item['ppid']
+    assert type(item['create_time']) in (int,float) and 0 < item['create_time'] < 253402300800
+    assert type(item['exe']) is str and os.path.isabs(item['exe']), 'Missing owned executable'
+
 rows = []
 missing_quit_row = None
 project_child_seen = False
-for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
+for process, item in scan():
     try:
-        item = process.info
         if mysql and item['ppid'] == mysql['project']['pid']:
             project_child_seen = True
         if mysql and item['pid'] in (mysql['child']['pid'], mysql['project']['pid']) and quit_snapshot(item):
@@ -1121,22 +1141,27 @@ for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
             continue
         exe = os.path.realpath(item['exe'] or '')
         if item['pid'] != os.getpid() and exe.startswith(bundle + os.sep):
+            if census is not None:
+                require_metadata(process, item)
             rows.append(discovered_row(process, item, exe))
     except psutil.NoSuchProcess:
-        pass
+        if census is not None:
+            raise RuntimeError('Incomplete bundle census') from None
 owned = {item['pid']: (process, item, exe, operation) for process, item, exe, operation in rows}
+if census is not None:
+    assert root_pid in owned and owned[root_pid][1]['create_time'] == root_created
 if missing_quit_row is not None:
     quit_disappearance(missing_quit_row, owned)
 # Discover children without exporting unrelated process metadata.
 database_rows = []
+absent_helpers = set()
 changed = True
 while changed:
     changed = False
-    for process in psutil.process_iter(['pid', 'ppid', 'create_time', 'exe']):
+    for process, item in (census.values() if census is not None else scan()):
         try:
-            item = process.info
             assert item['ppid'] not in trace_pids, 'Unexpected trace helper descendant'
-            if item['pid'] in python_snapshots:
+            if census is None and item['pid'] in python_snapshots:
                 try:
                     identity, prior = python_snapshots[item['pid']]
                     assert (item['exe'], item['ppid'], item['create_time']) == (prior['executable'], prior['ppid'], prior['created'])
@@ -1150,6 +1175,10 @@ while changed:
             if mysql and item['pid'] in (mysql['child']['pid'], mysql['project']['pid']) and quit_snapshot(item):
                 quit_disappearance(item, owned)
                 continue
+            if process.pid in absent_helpers:
+                continue
+            if census is not None and item['ppid'] in owned:
+                require_metadata(process, item)
             if item['pid'] != os.getpid() and item['ppid'] in owned and item['pid'] not in owned:
                 exe = os.path.realpath(item['exe'] or '')
                 operation = None
@@ -1168,15 +1197,20 @@ while changed:
                 row = discovered_row(process, item, exe, operation)
                 rows.append(row); owned[item['pid']] = row; changed = True
         except MaintenanceChildAbsent:
-            pass
+            if census is not None:
+                absent_helpers.add(process.pid)
         except psutil.NoSuchProcess:
-            pass
+            if census is not None:
+                raise RuntimeError('Incomplete descendant census') from None
 result = []
 for process, item, exe, operation in rows:
     if item['pid'] in python_snapshots:
         result.append(python_snapshots.pop(item['pid'])[1])
         continue
     try:
+        if census is not None and not operation:
+            process = psutil.Process(item['pid'])
+            assert process.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
         stable(process, item, exe)
         env = observed_environment(process, item, exe)
         isolation = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
@@ -1190,6 +1224,9 @@ for process, item, exe, operation in rows:
             isolation, network, proofs = refreshed
         if operation:
             assert maintenance_helper(item, exe, owned, prior_operation=operation) == operation, 'Helper provenance changed during observation'
+        if census is not None and not operation:
+            process = psutil.Process(item['pid'])
+            assert process.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
         if refreshed is None: stable(process, item, exe)
         row = dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'],
             executable=exe, isolation=isolation, **network)
@@ -1201,6 +1238,8 @@ for process, item, exe, operation in rows:
     except MaintenanceChildAbsent:
         pass
     except psutil.NoSuchProcess as error:
+        if census is not None and not operation:
+            raise RuntimeError('Incomplete owned process census') from None
         if operation:
             if isinstance(error, psutil.ZombieProcess):
                 raise RuntimeError('Maintenance row zombie') from None
@@ -1210,6 +1249,28 @@ for process, item, exe, operation in rows:
                 pass
             else:
                 raise RuntimeError('Maintenance identity unavailable but fresh child remains live') from None
+if census is not None:
+    # Every retained node must reach the same root, including rows discovered
+    # before their parents. An absent maintenance child cannot own a subtree.
+    live = {row['pid']:row for row in result + database_rows}
+    missing = {event['pid'] for event in maintenance_absences}
+    assert not any(item['ppid'] in missing for _, item in census.values()), 'Unverified maintenance descendant'
+    assert set(prior_pids).intersection(census) <= live.keys() | missing, 'Previously owned PID escaped census'
+    controller = os.getppid()
+    assert controller > 1 and root_pid in live and live[root_pid]['ppid'] == controller
+    # The same controller can concurrently own isolated bundled Python
+    # readbacks alongside Electron. Only ordinary immediate Python rows qualify.
+    anchors = {root_pid}
+    for pid, row in live.items():
+        if row['ppid'] == controller and pid != root_pid:
+            assert row['executable'] == python_path == census[pid][1]['exe'] and 'trace_startup' not in row
+            anchors.add(pid)
+    for pid in live:
+        seen = set()
+        while pid not in anchors:
+            assert pid in live and pid not in seen, 'Unanchored owned process'
+            seen.add(pid)
+            pid = live[pid]['ppid']
 assert not python_snapshots
 assert all(row['ppid'] not in trace_pids for row in result + database_rows)
 output = dict(rows=result + database_rows, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)
@@ -1392,7 +1453,10 @@ class OwnedProcesses {
     const observation={phase:this.observationPhase,session:this.observationSession,
       singletons:[...this.singletonProofs.values()].filter(row=>row.pid===this.rootPid&&row.created===this.rootCreated)};
     if(this.databaseIdentity)observation.database_identity=this.databaseIdentity;
-    if(this.rootPid&&this.maintenance&&this.databaseIdentity&&observation.phase==='work')observation.trace_enabled=true;
+    if(this.rootPid&&this.maintenance&&this.databaseIdentity&&observation.phase==='work'){
+      observation.trace_enabled=true;
+      observation.prior_pids=[...this.records.values()].map(row=>row.pid);
+    }
     if(this.rootPid&&this.mysqlInventory&&observation.phase==='quitting')observation.mysql_quit=this.mysqlPermit();
     const {stdout} = await run(this.python, ['-I', '-B', '-c', PROBE, this.bundle, this.home,
       this.preferences, String(this.rootPid),String(this.rootCreated),JSON.stringify(this.maintenance),this.userData||'',
@@ -1476,6 +1540,23 @@ class OwnedProcesses {
         this.retainEndpoints(history);
       }
       this.singletonRefreshes.push(event);
+    }
+    if(observation.trace_enabled){
+      const prior=new Map([...this.records.values()].map(row=>[row.pid,row]));
+      assert.equal(new Set(rows.map(row=>row.pid)).size,rows.length,'Duplicate owned PID');
+      for(const event of result.maintenance_absences){
+        const previous=prior.get(event.pid);
+        if(previous)assert.ok(previous.created===event.created&&previous.ppid===event.ppid&&
+          previous.maintenance_operation&&createHash('sha256').update(previous.executable).digest('hex')===event.executable_sha256,
+          'Absent helper identity changed');
+      }
+      for(const row of rows){
+        const previous=prior.get(row.pid);
+        if(!previous)continue;
+        assert.ok(previous.created===row.created&&previous.ppid===row.ppid&&previous.executable===row.executable&&
+          previous.maintenance_operation===row.maintenance_operation&&!!previous.trace_startup===!!row.trace_startup&&
+          !!previous.database_identity===!!row.database_identity,'Owned process identity or role changed');
+      }
     }
     // Validate special rows against the entire same-sample graph before
     // recording anything. A later ordinary Python row cannot erase a proof.

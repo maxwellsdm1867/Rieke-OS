@@ -131,10 +131,11 @@ test('late disappearance cannot turn an expired observation into a vanished succ
 
 // Run the entire PROBE with a deterministic process iterator. The worker
 // can leave the iterator after discovery; no real process is queried.
-function pythonSweep(mode){
+function pythonSweep(mode,managed=false){
   const mock=String.raw`
 import os,sys,types,json
 mode=sys.argv[1]
+managed=sys.argv[2]=='managed'
 bundle='/owned/home/Disco.app'
 home='/owned/home'
 py=bundle+'/Contents/Resources/runtime/python/bin/python3.11'
@@ -226,6 +227,32 @@ iteration=0
 def processes(fields):
     global iteration
     iteration+=1
+    if managed:
+        assert iteration==1
+        events.append(('scan',iteration))
+        unrelated=Proc(400,50,None)
+        unrelated.info['create_time']=None
+        yield unrelated
+        if mode=='prior-outside':yield Proc(500,50,'/foreign')
+        if mode=='direct-helper':leaf.info['ppid']=leaf.parent=50
+        if mode.startswith('controller-'):worker.info['ppid']=worker.parent=50
+        if mode=='controller-foreign':worker.info['exe']=worker.filename=py+'-other'
+        if mode=='orphan':leaf.info['ppid']=leaf.parent=500
+        if mode=='cycle':leaf.info['ppid']=leaf.parent=200;worker.info['ppid']=worker.parent=300
+        if mode=='missing-exe':leaf.info['exe']=None
+        if mode=='missing-birth':leaf.info['create_time']=None
+        if mode=='missing-parent':leaf.info['ppid']=None
+        if mode=='early-unknown':
+            leaf.info['exe']='/foreign'
+            yield leaf
+            leaf.info['exe']=leaf.filename
+        else:yield leaf
+        yield worker
+        events.append(('past-worker',iteration))
+        yield root
+        if mode=='duplicate':yield worker
+        if mode=='duplicate-drift':yield Proc(200,100,'/foreign')
+        return
     assert iteration<=3
     yield root
     first=2 if mode=='second-scan' else 1
@@ -241,6 +268,9 @@ psutil=types.ModuleType('psutil');psutil.NoSuchProcess=Gone;psutil.ZombieProcess
 psutil.STATUS_ZOMBIE='zombie';psutil.STATUS_DEAD='dead';psutil.CONN_LISTEN='LISTEN'
 def fresh(pid):
     global fresh_count
+    if pid==300 and mode=='leaf-gone':raise Gone()
+    if pid==300 and mode=='leaf-denied':raise Denied()
+    if pid==300 and mode=='leaf-zombie':raise Zombie()
     if pid!=200:return {100:root,300:leaf}[pid]
     fresh_count+=1
     events.append(('fresh',fresh_count))
@@ -249,7 +279,7 @@ def fresh(pid):
     if mode=='final-lookup' and fresh_count==2:raise Zombie('secret')
     if mode=='rediscovery-denied' and fresh_count>=3:raise Denied('secret')
     if mode=='rediscovery-missing' and fresh_count>=3:raise Gone('secret')
-    current=Proc(200,100,worker_exe,fresh_count)
+    current=Proc(200,worker.parent,worker_exe,fresh_count)
     if mode=='no-adapter':del current._proc.exe
     return current
 sys.platform='darwin'
@@ -259,12 +289,39 @@ psutil.process_iter=processes;sys.modules['psutil']=psutil
 observation={'phase':'quitting' if mode=='quit' else 'work','singletons':[],'session':'00000000-0000-4000-8000-000000000001'}
 if mode!='unreviewed':
     observation['database_identity']={'source_commit':'bb69c7ecc26a7db78d6192bedef2009fa41c051d','desktop_sha256':'1'*64,'mysql_sha256':'2'*64}
-sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1100','null',home+'/state',json.dumps(observation)]
+if managed:
+    os.getppid=lambda:50
+    observation['trace_enabled']=True
+    observation['prior_pids']=[500]
+sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1100',json.dumps({'runtime_store_sha256':'1'*64}) if managed else 'null',home+'/state',json.dumps(observation)]
 `;
   const program=mock+'\n'+moduleObject.exports.TestProbe+'\nsys.stderr.write(json.dumps(events))';
-  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode],{encoding:'utf8',timeout:10000});
+  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode,managed?'managed':'legacy'],{encoding:'utf8',timeout:10000});
   assert.ifError(result.error);assert.doesNotMatch(result.stdout+result.stderr,/secret/);return result;
 }
+test('managed work takes one immutable census with child before parent and no worker rediscovery',()=>{
+  const result=pythonSweep('rediscovery-missing',true);assert.equal(result.status,0,result.stderr);
+  const events=JSON.parse(result.stderr),{rows}=JSON.parse(result.stdout);
+  assert.deepEqual(rows.map(row=>[row.pid,row.ppid]),[[300,200],[200,100],[100,50]]);
+  assert.deepEqual(rows[1].ports,[4312]);assert.deepEqual(rows[1].sockets,['/owned/home/worker.sock']);
+  assert.deepEqual(events.filter(([kind])=>['scan','fresh','direct-image','past-worker'].includes(kind)),
+    [['scan',1],['fresh',1],['direct-image',1],['fresh',2],['direct-image',2],['past-worker',1]]);
+});
+test('managed work retains isolated controller Python alongside Electron',()=>{
+  const result=pythonSweep('controller-python',true);assert.equal(result.status,0,result.stderr);
+  const {rows}=JSON.parse(result.stdout);
+  assert.deepEqual(rows.map(row=>[row.pid,row.ppid]),[[300,200],[200,50],[100,50]]);
+  assert.equal(rows[1].trace_startup,undefined);assert.equal(rows[1].isolation.HOME,'/owned/home');
+  assert.deepEqual(rows[1].ports,[4312]);
+});
+for(const mode of ['direct-helper','controller-foreign','early-unknown','orphan','cycle','duplicate','duplicate-drift','missing-exe','missing-birth','missing-parent',
+  'leaf-gone','leaf-denied','leaf-zombie','prior-outside','initial-gone','final-zombie','network-denied',
+  'initial-drift','changed','kernel-reuse','final-lookup','env-no-home','env-denied'])
+  test('managed work refuses incomplete or contradictory census: '+mode,()=>{
+    const result=pythonSweep(mode,true);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+    if(mode==='early-unknown')assert.match(result.stderr,/Unexpected descendant executable/);
+    if(mode.startsWith('duplicate'))assert.match(result.stderr,/Duplicate PID/);
+  });
 for(const mode of ['first-scan','second-scan','late-gone','preferences-null','unreviewed','quit','other','alias'])
   test('bundled Python observation order and complete descendant graph: '+mode,()=>{
     const result=pythonSweep(mode);assert.equal(result.status,0,result.stderr);

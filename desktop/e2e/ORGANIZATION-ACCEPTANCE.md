@@ -395,6 +395,26 @@ environment values, argv or raw exception text. The inert
 `organization-environment-policy.test.cjs` controls exercise these distinctions;
 they do not establish the cause of an earlier failed native observation.
 
+During work on managed bb69c7ec gates 2, 3 and 5, each ownership probe
+enumerates the process list once. Keep a private frozen copy of each
+discovery record, including records seen before their parents. Resolve
+descendants against that same census until the graph stops growing.
+Never re-enumerate the host to complete that graph. Require each owned
+row to reach the Node controller through the anchored Electron root or an
+ordinary, fully isolated canonical bundled Python direct child of the
+controller. The latter cannot use the trace exception. Duplicate PIDs,
+incomplete owned facts,
+foreign descendants, cycles, missing parents and unverifiable live rows
+fail the observation. An already proved maintenance absence cannot own
+a subtree or trigger another lookup during graph closure.
+
+The census is a bounded sample. New arrivals after enumeration belong to
+a later independent capture. Preserve each completed row and its endpoints
+through final exit checks. A previously owned PID seen again must remain
+accounted for with the same birth, parent, executable and role. The existing
+narrow maintenance absence proof still applies. Quit and non-opted-in
+probes retain their prior discovery and rediscovery rules.
+
 For the independently hash-verified bb69c7ec managed candidate only, a
 work-phase probe captures an exact canonical runtime/python/bin/python3.11
 row immediately when discovered in either the bundle or descendant scan.
