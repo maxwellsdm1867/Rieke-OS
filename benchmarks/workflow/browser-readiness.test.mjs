@@ -1,7 +1,7 @@
 /** Readiness fault tests. Fake DOM only; no browser/server/large fixtures. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {incomingTraceReady,setupIncomingTrace,TREE_VIEW_SELECTOR,predicateEditorMode,predicateSummaryReady,readiness,snapshotAction,assertFinalizedRequests,resetPreparation,options,phasePlan,moduleTimingEnabled,armAction,observationFinished} from './browser.mjs';
+import {traceCellReady,setupTraceCell,TREE_VIEW_SELECTOR,predicateEditorMode,predicateSummaryReady,readiness,snapshotAction,assertFinalizedRequests,resetPreparation,options,phasePlan,moduleTimingEnabled,armAction,observationFinished} from './browser.mjs';
 import {installObserver,installTraceControlReader,installBinaryTraceOracle} from './fixture-app.mjs';
 
 function element(text='', attributes={}) {
@@ -36,30 +36,123 @@ function traceSetup(t){
   return {spec,row,result,w,buttons};
 }
 
+function mainTraceSetup(t){
+  const spec={main:true,startIndex:0,afterAction:'tree.next_page',root:'/protocols/p',
+    revision:'warm',cell:'first',epochs:Array.from({length:100},(_,i)=>'epoch-'+i),label:'Inspect date · Cell 0 epoch 1'};
+  const button=element('',{'aria-label':spec.label});
+  const w=setup(t,{'.cell-tree-epoch button':[button]});
+  w.active=null;
+  const request=offset=>({method:'GET',action_id:null,after_action_id:spec.afterAction,request_id:'page-'+offset,
+    url:'/api/protocols/p/epochs?cell_uuid=first&limit=60&offset='+offset,status:200,end:20000,
+    result:{query_revision:'warm',offset,limit:60,total:100,
+      epochs:spec.epochs.slice(offset,offset+60).map(epoch_uuid=>({epoch_uuid,cell_uuid:'first'}))}});
+  w.requests.push(request(0));
+  return {spec,w,request,button};
+}
+
+test('Main setup waits beyond 15 seconds for the consumed page, visible row and observed continuation',t=>{
+  const {spec,w,request,button}=mainTraceSetup(t);
+  const first=w.requests[0];
+  first.end=undefined;
+  assert.equal(traceCellReady(spec),false);
+  first.end=20000;
+  button.disabled=true;
+  assert.equal(traceCellReady(spec),false);
+  button.disabled=false;
+  const ready=traceCellReady(spec);
+  assert.deepEqual(ready,{cell_uuid:'first',epoch_uuid:'epoch-0',request_id:'page-0',query_revision:'warm'});
+  w.requests.push({...request(60),end:undefined});
+  assert.equal(traceCellReady(spec),false);
+  w.requests[1].end=40000;
+  assert.deepEqual(traceCellReady(spec),ready);
+  w.requests[1].result.epochs[0].epoch_uuid='epoch-0';
+  assert.throws(()=>traceCellReady(spec),/page identity/);
+});
+
+test('Main setup rejects aborts, HTTP errors, stale membership and foreign or duplicate pages',t=>{
+  const {spec,w,request}=mainTraceSetup(t);
+  const [row]=w.requests;
+  for(const [obj,key,value] of [[row,'error','AbortError'],[row,'status',409],[row,'after_action_id','previous'],
+    [row,'url',row.url+'&candidate_scope_revision=warm'],[row,'url',row.url.replace('/p/','/q/')],
+    [row,'url',row.url.replace('first','other')],[row.result,'query_revision','old'],
+    [row.result.epochs[0],'cell_uuid','other'],[row.result.epochs[1],'epoch_uuid','epoch-0']]){
+    const old=obj[key];obj[key]=value;
+    assert.throws(()=>traceCellReady(spec),/Main trace setup/);
+    obj[key]=old;
+  }
+  row.result.candidate_scope_revision='warm';
+  assert.throws(()=>traceCellReady(spec),/page identity/);
+  delete row.result.candidate_scope_revision;
+  w.requests.push(request(0));
+  assert.throws(()=>traceCellReady(spec),/request identity/);
+});
+
+function mainWindow(t){
+  const {spec,w,request}=mainTraceSetup(t);
+  spec.membership={total:999900,cells:9999};
+  spec.startIndex=1;
+  const windowRequest=after=>({method:'GET',action_id:null,after_action_id:spec.afterAction,
+    url:'/api/protocols/p/epochs?&offset=0&limit=1&include_cells=true&cells_limit=200&cells_after='+after,
+    status:200,end:16000,result:{query_revision:'warm',expected_binding_version:2,offset:0,limit:1,total:999900,
+      epochs:[{epoch_uuid:'epoch-0',cell_uuid:'first'}],cells_total:9999,cells_next:after+200,
+      cells:Array.from({length:200},(_,i)=>({cell_uuid:'cell-'+(after+i)}))}});
+  const prior=windowRequest(200),next=windowRequest(400);
+  prior.after_action_id='warm-resource';
+  w.requests=[prior,next];
+  return {spec,w,request,prior,next};
+}
+
+test('Main automatic membership window cannot satisfy or displace a cell page',t=>{
+  const {spec,w,request,next}=mainWindow(t);
+  assert.equal(traceCellReady(spec),false);
+  w.requests.push(request(0),request(60));
+  next.end=undefined;
+  assert.equal(traceCellReady(spec),false);
+  next.end=18000;
+  assert.equal(traceCellReady(spec).request_id,'page-0');
+  w.requests.push(next);
+  assert.throws(()=>traceCellReady(spec),/cursor mismatch/);
+});
+
+test('Main automatic membership window rejects foreign ownership, HTTP failures and changed cursors',t=>{
+  const {spec,w,request,prior,next}=mainWindow(t);
+  w.requests.push(request(0));
+  for(const [obj,key,value] of [[next,'error','AbortError'],[next,'status',500],[next,'method','POST'],
+    [next,'after_action_id','wrong'],[next,'action_id','other'],[next,'url',next.url.replace('/p/','/q/')],
+    [next,'url',next.url+'&cell_uuid=first'],[next,'url',next.url.replace('limit=1','limit=2')],
+    [next,'url',next.url.replace('after=400','after=600')],[prior.result,'query_revision','stale'],
+    [next.result,'expected_binding_version',3],[next.result,'cells_next',400],[next.result,'cells_total',9998],
+    [next.result,'cells',[]],[next.result,'query_revision','other'],[next.result.epochs[0],'cell_uuid','other']]){
+    const old=obj[key];obj[key]=value;
+    assert.throws(()=>traceCellReady(spec),/Main trace setup/);
+    obj[key]=old;
+  }
+});
+
 test('incoming trace setup waits for its own consumed page and exact enabled visible row',t=>{
   const {spec,row,result,buttons,w}=traceSetup(t);
-  assert.equal(incomingTraceReady(spec),false);
+  assert.equal(traceCellReady(spec),false);
   Object.assign(row,{status:200,result});
-  assert.equal(incomingTraceReady(spec),false);
+  assert.equal(traceCellReady(spec),false);
   row.end=61000;
   buttons[0].disabled=true;
-  assert.equal(incomingTraceReady(spec),false);
+  assert.equal(traceCellReady(spec),false);
   buttons[0]=element('',{'aria-label':spec.label+'0'});
-  assert.equal(incomingTraceReady(spec),false);
+  assert.equal(traceCellReady(spec),false);
   buttons[0]=element('',{'aria-label':spec.label});
   buttons[0].getBoundingClientRect=()=>({width:0,height:0});
-  assert.equal(incomingTraceReady(spec),false);
+  assert.equal(traceCellReady(spec),false);
   buttons[0]=element('',{'aria-label':spec.label});
-  assert.deepEqual(incomingTraceReady(spec),{request_id:'page',cell_uuid:'cell',epoch_uuid:'first',candidate_scope_revision:'scope'});
+  assert.deepEqual(traceCellReady(spec),{request_id:'page',cell_uuid:'cell',epoch_uuid:'first',candidate_scope_revision:'scope'});
   assert.equal(w.active,null);
   buttons.push(buttons[0]);
-  assert.throws(()=>incomingTraceReady(spec),/Ambiguous/);
+  assert.throws(()=>traceCellReady(spec),/Ambiguous/);
 });
 
 test('incoming trace setup rejects request failures and wrong scope, cell, or membership',t=>{
   const {spec,row,result,w}=traceSetup(t);
   row.status=409;
-  assert.throws(()=>incomingTraceReady(spec),/request failed/);
+  assert.throws(()=>traceCellReady(spec),/request failed/);
   Object.assign(row,{status:200,end:5,result});
   for(const [object,key,value] of [[row,'error','AbortError'],[row,'after_action_id','other'],
     [row,'url',row.url.replace('/c/','/other/')],[row,'url',row.url.replace('cell_uuid=cell','cell_uuid=wrong')],
@@ -68,11 +161,11 @@ test('incoming trace setup rejects request failures and wrong scope, cell, or me
     [result,'query_revision','bad'],[result,'total',3],[result,'offset',60],
     [result.epochs[0],'cell_uuid','other'],[result.epochs[1],'epoch_uuid','first']]){
     const saved=object[key];object[key]=value;
-    assert.throws(()=>incomingTraceReady(spec),/Incoming trace setup/);
+    assert.throws(()=>traceCellReady(spec),/Incoming trace setup/);
     object[key]=saved;
   }
   w.requests.push({...row});
-  assert.throws(()=>incomingTraceReady(spec),/request identity mismatch/);
+  assert.throws(()=>traceCellReady(spec),/request identity mismatch/);
 });
 
 test('incoming trace accepts the first page alone or a verified automatic continuation',t=>{
@@ -81,25 +174,25 @@ test('incoming trace accepts the first page alone or a verified automatic contin
   const records=spec.epochs.map(epoch_uuid=>({epoch_uuid,cell_uuid:spec.cell}));
   Object.assign(result,{total:100,epochs:records.slice(0,60)});
   Object.assign(row,{status:200,end:5,result});
-  const initial=incomingTraceReady(spec);
+  const initial=traceCellReady(spec);
   assert.equal(initial.epoch_uuid,'epoch-0');
   const next={...row,url:row.url.replace('offset=0','offset=60'),request_id:'next',end:undefined,result:undefined};
   w.requests.push(next);
-  assert.equal(incomingTraceReady(spec),false);
+  assert.equal(traceCellReady(spec),false);
   next.status=500;
-  assert.throws(()=>incomingTraceReady(spec),/request failed/);
+  assert.throws(()=>traceCellReady(spec),/request failed/);
   Object.assign(next,{status:200,end:7,result:{...result,offset:60,epochs:records.slice(60)}});
-  assert.deepEqual(incomingTraceReady(spec),initial);
+  assert.deepEqual(traceCellReady(spec),initial);
   for(const [object,key,value] of [[next,'url',row.url],[next,'url',row.url.replace('offset=0','offset=120')],
     [next,'url',next.url.replace('cell_uuid=cell','cell_uuid=other')],[next,'after_action_id','earlier'],
     [next.result,'offset',0],[next.result,'limit',40],[next.result,'candidate_scope_revision','stale'],
     [next.result,'epochs',records.slice(61)],[next.result.epochs[0],'epoch_uuid','epoch-0']]){
     const saved=object[key];object[key]=value;
-    assert.throws(()=>incomingTraceReady(spec),/identity mismatch/);
+    assert.throws(()=>traceCellReady(spec),/identity mismatch/);
     object[key]=saved;
   }
   w.requests.push({...next,url:row.url.replace('offset=0','offset=120')});
-  assert.throws(()=>incomingTraceReady(spec),/request identity mismatch/);
+  assert.throws(()=>traceCellReady(spec),/request identity mismatch/);
 });
 
 test('incoming tree opening and row readiness share one bounded setup budget',async t=>{
@@ -112,16 +205,16 @@ test('incoming tree opening and row readiness share one bounded setup budget',as
       timeouts.push(timeout);now+=8000;const el={};branches.push([selector,el]);return fn(el,arg);
     }};}};},
     waitForFunction(fn,args,{timeout}){
-      assert.equal(fn,incomingTraceReady);assert.equal(args.startIndex,2);
+      assert.equal(fn,traceCellReady);assert.equal(args.startIndex,2);
       timeouts.push(timeout);return {jsonValue:()=>({request_id:'page'})};
     },
   };
-  for(const invalid of [0,-1,Infinity,NaN])await assert.rejects(setupIncomingTrace(page,spec,invalid),/timeout/);
-  const receipt=await setupIncomingTrace(page,spec,30000);
+  for(const invalid of [0,-1,Infinity,NaN])await assert.rejects(setupTraceCell(page,spec,invalid),/timeout/);
+  const receipt=await setupTraceCell(page,spec,30000);
   assert.deepEqual(branches,[['.incoming-browser .cell-tree-date',{open:true}],['.incoming-browser .cell-tree-cell',{open:true}]]);
   assert.deepEqual(timeouts,[30000,22000,14000]);
   assert.equal(receipt.setup_wait_ms,16000);
-  await assert.rejects(setupIncomingTrace(page,spec,15000),/setup timed out/);
+  await assert.rejects(setupTraceCell(page,spec,15000),/setup timed out/);
   assert.equal(receipt.included_in_headline,false);
   assert.equal(receipt.request_id,'page');
 });
