@@ -488,7 +488,8 @@ project, exact isolated paths, loopback listeners, runtime identity, PID,
 birth and PPID chain, and actual HOME and effective preferences. The project
 and MySQL registry kernel birth values must agree with their inventory
 timestamps. Both MySQL socket spellings and prior endpoints remain mandatory
-cleanup evidence. No service file is reread for this rule during Quit.
+cleanup evidence. Seal the SHA-256 of the verified backend registry bytes.
+The MySQL-only disappearance path does not reread service files.
 
 Only after entering ordinary Quit observation, if that exact previously
 verified mysqld PID, birth and PPID are rediscovered with no executable
@@ -510,8 +511,17 @@ with a missing executable report. Reject any contradictory row or attached
 project child. Before and after the absence checks require live, stable,
 isolated Electron and root Python, including the exact service command,
 port and session. First require one fresh lookup of the sealed mysqld PID
-to raise exactly NoSuchProcess. Then require the same result from one
-immediate lookup of the project PID. A zombie, live or reused PID, access
+to raise exactly NoSuchProcess. Before the single project PID lookup,
+require the canonical backend desktop-services.json to match the exact empty
+registry published by the packaged service. If still populated, its bytes
+must match the sealed hash. Allow one passive Darwin vnode wait for atomic
+replacement of that file. Check the path after registration to handle an
+already completed replacement. Require a new inode and the exact empty
+bytes. Reject unknown records, ownership or mode changes, event errors and
+timeouts. Limit the wait to 200 ms within a shared 250 ms monotonic budget
+including both identity checks. Record the timing path, timeout and elapsed
+milliseconds. Neither the registry nor its event proves exit. Require exactly
+NoSuchProcess for the project PID. A zombie, live or reused PID, access
 failure, parent loss, identity drift, simultaneous MySQL exception or
 repeated event fails. The bounded project_absences record identifies both
 verified missing PIDs. It creates no current process or executable claim.

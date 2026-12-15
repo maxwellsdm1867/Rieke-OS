@@ -178,6 +178,47 @@ def process(pid):
         return Proc(processes[pid].row)
     return processes[pid]
 psutil.Process=process; psutil.process_iter=lambda fields:[p for p in processes.values() if p.pid not in gone]
+if mode.startswith('project-drain-'):
+    filename=os.path.join(spec['home'],'state/backend/desktop-services.json')
+    empty=json.dumps(dict(version=1,services=[],database_operations=[]))
+    def publish():
+        if mode=='project-drain-same':
+            with open(filename,'w') as f:f.write(empty)
+            return
+        with open(filename+'.tmp','x') as f:
+            os.fchmod(f.fileno(),0o600)
+            f.write('{}' if mode=='project-drain-bad' else empty)
+        os.replace(filename+'.tmp',filename)
+    if mode=='project-drain-open':
+        real_open=os.open
+        def replace_after_open(path,flags):
+            fd=real_open(path,flags)
+            if path==filename:
+                os.open=real_open
+                publish()
+            return fd
+        os.open=replace_after_open
+    class Queue:
+        def control(self,changes,count,timeout):
+            global clock
+            assert project_probes==[300]
+            if changes:
+                assert count==timeout==0
+                self.watch,=changes
+                if mode=='project-drain-race':publish()
+                if mode=='project-drain-error':raise OSError('secret argv')
+                return []
+            assert count==1 and 0<timeout<=.2 and mode!='project-drain-race'
+            if mode=='project-drain-timeout':return []
+            if mode=='project-drain-slow':clock+=.251
+            if mode=='project-drain-flag':self.watch.flags|=128
+            if mode=='project-drain-wrong':self.watch.ident+=1
+            if mode=='project-drain-unexpected':self.watch.fflags=64
+            if mode!='project-drain-stale':publish()
+            return [self.watch]
+        def close(self):pass
+    sys.modules['select']=types.SimpleNamespace(kqueue=Queue,kevent=lambda fd,**kw:types.SimpleNamespace(ident=fd,**kw),
+        KQ_FILTER_VNODE=1,KQ_EV_ADD=1,KQ_EV_ONESHOT=2,KQ_EV_CLEAR=4,KQ_EV_EOF=8,KQ_NOTE_DELETE=1,KQ_NOTE_RENAME=2)
 if mode.startswith('project-'):
     def project_scans(fields):
         if mode=='project-conflict':
@@ -638,7 +679,7 @@ async function mysqlFixture(t){
   f.child.exe=null;f.child.args=['secret argv'];f.parent.birth=[1001,1001];f.record.services[0].created_at=f.parent.created;
   const identity=({pid,ppid,created},port)=>({pid,ppid,created,...(port?{port}:{})});
   f.mysqlQuit={session:'00000000-0000-4000-8000-000000000001',source_commit:dbCommit,
-    service_session_sha256:dbHash(f.record.session_id),root:identity(f.rootProcess),
+    registry_sha256:dbHash(JSON.stringify(f.children)),service_session_sha256:dbHash(f.record.session_id),root:identity(f.rootProcess),
     service:identity(f.service,4000),project:identity(f.parent,4001),child:identity(f.child,4002)};
   return f;
 }
@@ -738,11 +779,15 @@ async function mysqlConsumer(t,fault=''){
             if(fault==='conflicting-child')value.rows=rows;
             value.mysql_absences=fault==='duplicate'?[event,event]:[event];
             if(fault.startsWith('project-')){
-              const absence={session:obs.session,pid:200,ppid:150,created:1001,parent_created:1000.5,verified_missing:true,
+              const absence={registry_timing:'already-empty',timeout_ms:0,elapsed_ms:3,session:obs.session,pid:200,ppid:150,created:1001,parent_created:1000.5,verified_missing:true,
                 database_pid:300,database_created:1002,database_verified_missing:true};
               value.rows=rows.slice(0,2);
               value.project_absences=fault==='project-duplicate'?[absence,absence]:[absence];
               if(fault!=='project-simultaneous')delete value.mysql_absences;
+              if(fault==='project-long')absence.timeout_ms=201;
+              if(fault==='project-late')absence.elapsed_ms=250;
+              if(fault==='project-wait')absence.registry_timing='replacement-notified';
+              if(fault==='project-unknown')absence.registry_timing='unknown';
               if(fault==='project-exe')absence.executable='secret argv';
               if(fault==='project-session')absence.session='other';
               if(fault==='project-no-service')value.rows.pop();
@@ -812,15 +857,35 @@ for(const fault of ['untrusted-event','foreign-session','wrong-birth','duplicate
 
 async function projectQuitFixture(t){
   const f=await mysqlFixture(t);f.parent.exe=null;
+  await fs.writeFile(f.backendFile,'{"version": 1, "services": [], "database_operations": []}');
+  await fs.chmod(f.backendFile,0o600);
   return f;
 }
+for(const mode of ['notice','race','open','timeout','error','wrong','unexpected','flag','stale','slow','same','bad','drift','mode','link'])
+  test('project Quit requires exact empty registry after passive timing: '+mode,async t=>{
+    const f=await projectQuitFixture(t);
+    await fs.writeFile(f.backendFile,JSON.stringify(f.children));
+    if(mode==='drift')f.mysqlQuit.registry_sha256='a'.repeat(64);
+    if(mode==='mode')await fs.chmod(f.backendFile,0o644);
+    if(mode==='link'){await fs.rename(f.backendFile,f.backendFile+'.bak');await fs.symlink(f.backendFile+'.bak',f.backendFile);}
+    const result=observe(f,{mode:'project-drain-'+mode});
+    if(['notice','race','open'].includes(mode)){
+      assert.equal(result.status,0,result.stderr);
+      const [event]=JSON.parse(result.stdout).project_absences;
+      assert.equal(event.registry_timing,mode==='notice'?'replacement-notified':'replaced-at-registration');
+      assert.equal(event.timeout_ms,mode==='notice'?200:0);
+    }else{
+      assert.notEqual(result.status,0);assert.equal(result.stdout,'');assert.match(result.stderr,/project-drain/);
+    }
+  });
 for(const mode of ['project-absent','project-empty'])test('Quit verifies project absence separately after database absence '+mode,async t=>{
   const f=await projectQuitFixture(t);if(mode==='project-empty')f.parent.exe='';
   const result=observe(f,{mode});assert.equal(result.status,0,result.stderr);
   const value=JSON.parse(result.stdout);
   assert.deepEqual(value.rows.map(r=>r.pid),[100,150]);assert.equal(value.mysql_absences,undefined);
   assert.deepEqual(value.project_absences,[{session:f.mysqlQuit.session,pid:200,ppid:150,created:1001,parent_created:1000.5,
-    verified_missing:true,database_pid:300,database_created:1002,database_verified_missing:true}]);
+    verified_missing:true,database_pid:300,database_created:1002,database_verified_missing:true,
+    registry_timing:'already-empty',timeout_ms:0,elapsed_ms:0}]);
 });
 for(const [name,alter] of [
   ['unknown prior',f=>delete f.mysqlQuit],['wrong candidate',f=>delete f.database],
@@ -871,7 +936,7 @@ sys.modules['psutil']=types.SimpleNamespace(Process=Process,NoSuchProcess=Gone,Z
   }
 });
 for(const fault of ['duplicate','simultaneous','exe','session','no-service','database','stale','alive','unproven',
-  'lost-listener','lost-alias','unsealed','repeated'])
+  'long','late','wait','unknown','lost-listener','lost-alias','unsealed','repeated'])
   test('project Quit consumer refuses '+fault,async t=>{
     const f=await mysqlConsumer(t,'project-'+fault);if(fault!=='unsealed')await f.seal();
     if(fault==='lost-listener')f.owner.ports.delete(4001);
