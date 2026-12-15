@@ -2567,22 +2567,36 @@ def create_app(project_dir, retinanalysis_dir, *, service=None, store=None, expl
             mark_trace_timing(timing, 'close')
             return trace_batch_response(app, result, timing, binary=binary)
         # A custom serializer must retain its own response behavior.
-        eligible = (trace_workers is not None and type(app.json) is ExactMetadataJSON and
+        def background_reader():
+            views = app.extensions.get('trace_views')
+            return (type(app.json) is ExactMetadataJSON and views is not None and
+                    views.canonical_background_reader(service))
+
+        eligible = (trace_workers is not None and
                     request.headers.get('X-Disco-Trace-Priority') == 'background')
-        if eligible:
-            with db_lock:
+        with db_lock:
+            if not eligible or not background_reader():
+                result = service.trace(epoch_uuid, stream, start, count)
+                detached = False
+            else:
                 plan, witness = service.capture_trace_read(epoch_uuid, stream, start, count)
+                detached = True
+        if detached:
             encoding = {'ensure_ascii': app.json.ensure_ascii, 'sort_keys': app.json.sort_keys,
                         'compact': app.json.compact if app.json.compact is not None else not app.debug}
             # A canceled preload can still be running on the server. Never
             # read or serialize it inline while the pool is starting.
             trace_workers.ensure_background_ready()
+            with db_lock:
+                if not background_reader():
+                    raise ValueError('Background trace reader changed before dispatch')
+                service.validate_trace_read(witness)
             body = trace_workers.execute(plan, encoding, background=True)
             with db_lock:
+                if not background_reader():
+                    raise ValueError('Background trace reader changed before publication')
                 service.validate_trace_read(witness)
             return app.response_class(body, mimetype=app.json.mimetype)
-        with db_lock:
-            result = service.trace(epoch_uuid, stream, start, count)
         # Samples are detached; encoding does not need the shared DB connection.
         return jsonify(result)
 

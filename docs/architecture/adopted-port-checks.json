@@ -6061,7 +6061,7 @@
               {
                 "module": "workspace_api",
                 "file": "python/workspace_api.py",
-                "file_sha256": "1e21783932bf596c057adb6c42229d23a788c9593c9d136a60ccc27cdb821ff9",
+                "file_sha256": "90f2d3d950eca80368f7dab6fb22f62f545379433f5c10c6ead647e328aaa726",
                 "contract_id": null
               }
             ]
@@ -6496,7 +6496,7 @@
               {
                 "module": "workspace_api",
                 "file": "python/workspace_api.py",
-                "file_sha256": "1e21783932bf596c057adb6c42229d23a788c9593c9d136a60ccc27cdb821ff9",
+                "file_sha256": "90f2d3d950eca80368f7dab6fb22f62f545379433f5c10c6ead647e328aaa726",
                 "contract_id": null
               }
             ]
@@ -6529,7 +6529,7 @@
               {
                 "module": "workspace_api",
                 "file": "python/workspace_api.py",
-                "file_sha256": "1e21783932bf596c057adb6c42229d23a788c9593c9d136a60ccc27cdb821ff9",
+                "file_sha256": "90f2d3d950eca80368f7dab6fb22f62f545379433f5c10c6ead647e328aaa726",
                 "contract_id": null
               }
             ]

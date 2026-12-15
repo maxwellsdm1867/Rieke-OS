@@ -332,6 +332,42 @@ class TraceWorkerTests(unittest.TestCase):
         with self.assertRaisesRegex(TraceWorkerUnavailable, 'closed'):
             pool.ensure_background_ready()
 
+    def test_replaced_reader_controls_cold_and_warm_background_requests(self):
+        app, service, epoch, stream = self.http_app()
+        pool = app.extensions['trace_workers']
+        url = f'/api/epochs/{epoch}/trace?stream_uuid={stream}&start=13&count=17'
+        headers = {'X-Disco-Trace-Priority': 'background'}
+        for warm in (False, True):
+            if warm:
+                pool.ensure_background_ready()
+            rejection = ValueError('custom refusal')
+            for name, override in (
+                    ('instance', patch.object(service, 'trace', side_effect=rejection)),
+                    ('class', patch.object(type(service), 'trace', side_effect=rejection)),
+                    ('reader', patch('workspace_service.read_response_window', side_effect=rejection))):
+                with self.subTest(warm=warm, target=name), override as custom:
+                    response = app.test_client().get(url, headers=headers)
+                    custom.assert_called_once()
+                    self.assertEqual(response.status_code, 400)
+                    self.assertNotIn('values', response.json)
+                    self.assertEqual(pool.stats()['started'], warm)
+
+    def test_reader_replacement_during_startup_or_execution_rejects_preload(self):
+        for stage in ('ensure_background_ready', 'execute'):
+            app, service, epoch, stream = self.http_app()
+            pool = app.extensions['trace_workers']
+            url = f'/api/epochs/{epoch}/trace?stream_uuid={stream}&start=13&count=17'
+            original = getattr(pool, stage)
+            def replace(*args, **kwargs):
+                result = original(*args, **kwargs)
+                service.trace = lambda *args: None
+                return result
+            with self.subTest(stage=stage), patch.object(pool, stage, side_effect=replace):
+                response = app.test_client().get(url, headers={'X-Disco-Trace-Priority': 'background'})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('reader changed', response.json['error'])
+                self.assertNotIn('values', response.json)
+
     def test_http_custom_serializer_stays_inline_without_starting_workers(self):
         app, _, epoch, stream = self.http_app()
         class CustomJSON(ExactMetadataJSON):

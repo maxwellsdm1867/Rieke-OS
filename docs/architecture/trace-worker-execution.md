@@ -6,7 +6,9 @@ service may capture a detached plan under the shared DB lock, execute the unchan
 `read_response_window` in a spawned child, then revalidate its parent-only witness
 under that lock before publishing bytes. No connection, authority witness, lease,
 request context or mutable service enters a child. Imported snapshot and custom
-service/JSON owners retain their existing read paths.
+service/JSON owners retain their existing read paths. The parent checks the
+original service and sample readers at capture, after worker startup and
+before publishing. A change after capture invalidates the request.
 
 Selected foreground reads stay inline. Detached JSON encoding occurs outside the
 shared DB lock. Background HTTP reads carry `X-Disco-Trace-Priority: background`;
