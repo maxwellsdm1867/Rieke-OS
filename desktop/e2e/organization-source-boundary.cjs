@@ -1630,6 +1630,61 @@ class SourceBoundary {
       frozenListWitness(row,context,this.second.oracle);
     return {reads,bound};
   }
+  async settleMainTraces(before,run,recheck,now=()=>performance.now()) {
+    // Inspector delays neighbor warming by 180ms. Cache hits issue no
+    // requests, so a fixed request count cannot establish quiescence.
+    const a=this.a,quietMs=400,end=now()+5000;
+    let sequence,settledAt;
+    const result=await a.poll(async()=>{
+      assert.deepEqual(a.receipt.failures,[]);
+      assert.ok(a.page===run.page&&a.session===run.session&&this.phase==='main-entry'&&!this.frozenWindowActive);
+      const traces=[];
+      let pending=false;
+      for(const row of this.requestObservations){
+        if(!row.path.endsWith('/trace')||row.controller_read)continue;
+        if(row.request_id<=before){
+          if(row.page===run.page&&row.session_id===run.session&&row.phase==='main-entry'){
+            assert.notEqual(row.transport_state,'failed');
+            if(row.transport_state!=='finished'||!row.completion)pending=true;
+            else assert.equal(row.completion.status,200);
+          }
+          continue;
+        }
+        assert.ok(row.page===run.page&&row.session_id===run.session&&row.phase==='main-entry'&&!row.frozen_window);
+        if(row.transport_state==='pending'){pending=true;continue;}
+        assert.equal(row.transport_state,'finished','Main trace transport failed');
+        if(!row.completion){pending=true;continue;}
+        const record=row.completion,url=new URL(row.url),value=record.value;
+        assert.ok(row.method==='GET'&&row.response_seen&&row.http_status===200&&record.status===200&&
+          record.page===run.page&&record.session_id===run.session&&record.request_id===row.request_id&&
+          record.url===row.url&&record.path===row.path&&record.method===row.method&&url.pathname===row.path);
+        assert.ok(['application/json','application/vnd.disco.trace-f64le.v1'].includes(record.content_type));
+        assert.match(record.sha256,/^[a-f0-9]{64}$/);
+        const ordinal=run.oracle.epochs.findIndex(epoch=>epoch.uuid===value.epoch_uuid);
+        assert.ok(ordinal>=0&&ordinal<60,'Unexpected Main trace page');
+        const epoch=run.oracle.epochs[ordinal];
+        assert.equal(row.path,'/api/epochs/'+epoch.uuid+'/trace');
+        assert.equal(url.searchParams.size,3);
+        assert.deepEqual(Object.fromEntries(url.searchParams),{stream_uuid:epoch.stream_uuid,start:'0',count:'256'});
+        assert.equal(value.stream_uuid,epoch.stream_uuid);assert.equal(value.source_sha256,a.fixtureReceipt.h5_sha256);
+        assert.equal(value.start,0);assert.equal(value.count,256);assert.equal(value.sample_rate,10000);
+        assert.equal(value.units,'pA');assert.equal(value.decimated,false);
+        assert.deepEqual(value.values,Array.from({length:256},(_,i)=>ordinal+i/256));
+        traces.push({request_id:row.request_id,epoch_uuid:epoch.uuid,response_sha256:record.sha256});
+      }
+      if(pending){sequence=undefined;return false;}
+      if(sequence!==this.sequence){sequence=this.sequence;settledAt=now();return false;}
+      if(now()-settledAt<quietMs)return false;
+      await recheck();
+      assert.deepEqual(a.receipt.failures,[]);
+      assert.ok(a.page===run.page&&a.session===run.session&&this.completedMainSelection===run);
+      assert.ok(now()<end,'Main trace settlement deadline');
+      if(sequence!==this.sequence)return false;
+      return {after:before,through:sequence,quiet_ms:quietMs,traces};
+    },{timeout:5000});
+    assert.ok(result,'Main trace warm reads did not settle');
+    return result;
+  }
   async renewMainPages(label,comparison,panel,checkPin) {
     const a=this.a,base='/api/protocols/'+this.pinId+'/epochs';
     const renderer=()=>this.requestObservations.filter(row=>row.page===a.page&&row.session_id===a.session&&!row.controller_read);
@@ -1670,16 +1725,23 @@ class SourceBoundary {
       return true;
     };
     const steps=[];
+    let previous,traceSettlement;
     await a.poll(()=>ready(61));
     for(const [action,position,offset] of [['Previous epoch',60,0],['Next epoch',61,60]]){
       const button=nav.getByRole('button',{name:action,exact:true});
       assert.equal(await button.count(),1);assert.ok(await button.isVisible()&&await button.isEnabled());
       await owner();
+      if(previous)traceSettlement=await this.settleMainTraces(previous.before,run,async()=>{
+        assert.deepEqual(await previous.verify(),steps[0],'Previous page changed during trace settlement');
+        await owner();
+        assert.ok(await button.isVisible()&&await button.isEnabled());
+      });
       const before=this.sequence;
+      if(traceSettlement)assert.equal(before,traceSettlement.through);
       if(steps.length)assert.equal(renderer().filter(row=>row.path==='/api/tree-pages').at(-1)?.request_id,steps[0].tree_request_id);
       assert.equal(renderer().filter(global).at(-1)?.request_id,steps[0]?.list_request_id??latest.request_id);
       await button.click();
-      const step=await a.poll(async()=>{
+      const verify=async()=>{
         if(!await ready(position))return false;
         const fresh=renderer().filter(row=>row.request_id>before);
         const lists=fresh.filter(global),trees=fresh.filter(row=>row.path==='/api/tree-pages');
@@ -1712,13 +1774,15 @@ class SourceBoundary {
         assert.equal(tree.posted.splits,t.split_order.join(','));assert.equal(t.kind,'epochs');
         assert.equal(t.anchor.epoch_uuid,anchor);assert.equal(t.anchor.index,position-1);assert.equal(t.anchor.offset,offset);
         assert.deepEqual(t.anchor.path,t.path);
-        if(steps.length)assert.equal(steps[0].tree_revision,t.revision);
+        if(position===61)assert.equal(steps[0].tree_revision,t.revision);
         return {action,position,offset,anchor_uuid:anchor,tree_revision:t.revision,list_request_id:list.request_id,
           list_sha256:list.completion.sha256,tree_request_id:tree.request_id,tree_sha256:tree.completion.sha256};
-      });
+      };
+      const step=await a.poll(verify);
       assert.ok(step);steps.push(step);
+      if(position===60)previous={before,verify};
     }
-    return {session_id:run.session,transition:label,prior_selection_ids:run.complete.request_ids,steps};
+    return {session_id:run.session,transition:label,prior_selection_ids:run.complete.request_ids,steps,trace_settlement:traceSettlement};
   }
   async mainReady(label,after,pinStart=after) {
     const a=this.a,anchor=a.oracle.epochs[60].uuid,cold=label==='reopened-main';

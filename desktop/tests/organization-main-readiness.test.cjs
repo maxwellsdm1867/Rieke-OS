@@ -270,7 +270,7 @@ test('post-refresh auxiliary cancellation still blocks Main readiness',async()=>
 });
 
 // Main Inspector's cross-page turns must each deliver both renderer responses.
-function renewalFixture(change=()=>{}){
+function renewalFixture(change=()=>{},tick=()=>{}){
   const ui=uiFixture(),{a,f,s,panel,calls}=ui;
   const rows=(offset,total)=>f.oracle.epochs.slice(offset,Math.min(offset+60,total)).map(row=>({epoch_uuid:row.uuid,cell_uuid:row.cell_uuid}));
   const list=(offset,receipt=false)=>{
@@ -283,7 +283,19 @@ function renewalFixture(change=()=>{}){
   s.completedMainSelection={label:'main-return',after:3,complete,session:f.session,page:f.page,project:f.project,protocol:f.protocol,
     oracle:f.oracle,binding:f.binding,revision:f.revision};
   let position=61;
-  a.poll=async fn=>{const value=await fn();assert.ok(value,'Page is not ready');return value;};
+  let clock=0;
+  const settle=s.settleMainTraces.bind(s);
+  s.settleMainTraces=(...args)=>settle(...args,()=>clock);
+  a.fixtureReceipt={h5_sha256:'f'.repeat(64)};
+  a.poll=async(fn,options)=>{
+    if(!options){const value=await fn();assert.ok(value,'Page is not ready');return value;}
+    assert.equal(options.timeout,5000);
+    for(clock=0;clock<options.timeout;clock+=200){
+      tick(ui,clock);
+      const value=await fn();if(value)return value;
+    }
+    throw Error('Trace settlement timeout');
+  };
   const nav={count:async()=>1,locator:()=>({count:async()=>1,textContent:async()=>f.dom.epoch_position}),
     getByRole:(role,{name,exact})=>{
       assert.equal(role,'button');assert.equal(exact,true);
@@ -305,11 +317,72 @@ function renewalFixture(change=()=>{}){
       {...locate('.hierarchy-tree:visible [data-epoch-uuid=]'),isEnabled:async()=>true}:locate(selector);
   return {...ui,nav};
 }
+function warming({f,a,s},ordinal=58){
+  const epoch=f.oracle.epochs[ordinal];epoch.stream_uuid=uuid(500+ordinal);
+  const path='/api/epochs/'+epoch.uuid+'/trace',url='http://localhost'+path+'?stream_uuid='+epoch.stream_uuid+'&start=0&count=256';
+  const row={request_id:++s.sequence,path,url,method:'GET',page:f.page,session_id:f.session,controller_read:false,
+    phase:'main-entry',frozen_window:false,transport_state:'finished',response_seen:true,http_status:200};
+  row.completion={...row,status:200,content_type:'application/json',sha256:'a'.repeat(64),value:{
+    epoch_uuid:epoch.uuid,stream_uuid:epoch.stream_uuid,source_sha256:a.fixtureReceipt.h5_sha256,
+    sample_rate:10000,units:'pA',start:0,count:256,decimated:false,values:Array.from({length:256},(_,i)=>ordinal+i/256)}};
+  f.requests.push(row);return row;
+}
+test('Main Previous drains delayed progressive trace warming and decoded bodies before Next',async()=>{
+  let row,body,last=0;
+  const {s}=renewalFixture(undefined,(ui,clock)=>{
+    last=clock;assert.ok(!ui.calls.includes('Next epoch'));
+    if(clock===200){row=warming(ui);row.transport_state='pending';body=row.completion;delete row.completion;}
+    if(clock===400)row.transport_state='finished';
+    if(clock===600)row.completion=body;
+    if(clock===800)warming(ui,10).completion.content_type='application/vnd.disco.trace-f64le.v1';
+  });
+  const proof=await s.mainReady('frozen-return',5);
+  assert.equal(last,1200);
+  assert.deepEqual(proof.global_page_renewal.trace_settlement.traces.map(r=>r.request_id),[8,9]);
+});
+for(const [name,mutate] of [
+  ['aborted after 200 headers',r=>r.transport_state='failed'],['pending',r=>r.transport_state='pending'],
+  ['undecoded',r=>delete r.completion],['failed HTTP',r=>r.completion.status=409],
+  ['foreign session',r=>r.session_id='stale'],['wrong page',r=>r.page={}],['foreign response',r=>r.completion.page={}],
+  ['altered sample',r=>r.completion.value.values[2]++],['source drift',r=>r.completion.value.source_sha256='other'],
+  ['wrong stream',r=>r.completion.value.stream_uuid=uuid(999)],['foreign query',r=>r.url+='&tag=x'],
+  ['late owner change',(_,ui)=>ui.a.session='other'],['late position drift',(_,ui)=>ui.f.dom.epoch_position='Epoch 61 of 63 matching epochs'],
+  ['late page replacement',(_,ui)=>ui.f.requests[5].completion.value.query_revision='stale'],
+  ['late tree drift',(_,ui)=>ui.f.requests[6].completion.value.offset=60],
+  ['late observation failure',(_,ui)=>ui.a.receipt.failures.push({kind:'boundary-response-observation'})]
+])test('Main trace barrier refuses '+name+' before Next',async()=>{
+  const {s,calls}=renewalFixture(undefined,(ui,clock)=>{if(clock===200)mutate(warming(ui),ui);});
+  await assert.rejects(s.mainReady('frozen-return',5));
+  assert.ok(calls.includes('Previous epoch')&&!calls.includes('Next epoch'));
+});
+test('a late trace during Previous revalidation restarts the quiet interval without reclicking',async()=>{
+  let last=0,added=false;
+  const ui=renewalFixture(undefined,(_,clock)=>{last=clock;});
+  ui.a.waitForHierarchyReady=async()=>{
+    if(!added&&last===400){warming(ui);added=true;}
+  };
+  const proof=await ui.s.mainReady('frozen-return',5);
+  assert.equal(last,1000);
+  assert.equal(proof.global_page_renewal.trace_settlement.traces.length,1);
+  assert.deepEqual(ui.calls.filter(x=>x.endsWith(' epoch')),['Previous epoch','Next epoch']);
+});
+test('continuous Main warming stops at the bound and never clicks Next',async()=>{
+  const ui=renewalFixture(undefined,(u,clock)=>warming(u,58-clock/200));
+  await assert.rejects(ui.s.mainReady('frozen-return',5),/Trace settlement timeout/);
+  assert.ok(!ui.calls.includes('Next epoch'));
+});
+test('an outstanding older Main trace cannot be hidden by a cached Previous page',async()=>{
+  const ui=renewalFixture();
+  const read=warming(ui);read.transport_state='pending';delete read.completion;
+  await assert.rejects(ui.s.mainReady('frozen-return',5),/Trace settlement timeout/);
+  assert.ok(!ui.calls.includes('Next epoch'));
+});
 test('after deselection both fresh global pages and hierarchy anchors must be visible before arming',async()=>{
   const {s,calls}=renewalFixture();
   const proof=await s.mainReady('frozen-return',5);
   assert.deepEqual(calls,['inspect','split-tree','tree-page','anchor','Previous epoch','Next epoch','save']);
   assert.deepEqual(proof.global_page_renewal.prior_selection_ids,[4,5]);
+  assert.deepEqual(proof.global_page_renewal.trace_settlement,{after:5,through:7,quiet_ms:400,traces:[]});
   assert.deepEqual(proof.global_page_renewal.steps.map(x=>[x.position,x.offset,x.list_request_id,x.tree_request_id]),[[60,0,6,7],[61,60,8,9]]);
   assert.deepEqual(proof.renderer_reads.map(row=>row.request_id),[1,9,8]);
   assert.equal(s.saved.proof.global_page_renewal,proof.global_page_renewal);

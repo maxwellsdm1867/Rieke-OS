@@ -1100,6 +1100,20 @@ focused A leaf and visible hierarchy page. Record both steps' IDs and
 response hashes with the prior selection IDs. The final pair must remain
 latest at readiness. No selection receipt may stand in for either page.
 No retry, selection or filter change is permitted during this navigation.
+
+After verifying Previous epoch, allow at most five seconds within the existing
+workflow deadline to observe Main trace settlement before Next epoch. Inspector
+delays neighbor warming by 180 ms. Require a stable observed request sequence
+for 400 ms after the last pending transport or body decode. Cache hits may
+produce zero new requests. Require every new renderer trace on this page and
+session to finish with HTTP 200 and a decoded recording A page member, stream,
+source and exact 256 analytic samples. Retain observed trace request IDs,
+epoch IDs and response hashes separately. Failed transports remain failures
+even after HTTP 200 headers. Recheck visible position, selection owner, pin,
+page and tree proofs, button state and sequence before clicking Next once.
+This bounded observation cannot prove that a new request will never start.
+The separate focused trace and visible cursor assertions remain required.
+
 A later auxiliary cell page must
 independently match its exact A cell UUID, offset, limit, total, epoch IDs,
 query revision and binding, with completed transport and HTTP 200. Its request
