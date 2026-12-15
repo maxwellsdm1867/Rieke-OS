@@ -77,6 +77,8 @@
 .incoming-cumulative,.incoming-review,.incoming-browser{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;max-width:100%}
 .incoming-cumulative>:not(.incoming-review),.incoming-review>:not(.incoming-browser){flex-shrink:0}
 .incoming-browser>.inspector{flex:1;height:auto;min-height:240px;width:100%;max-width:100%}
+/* The inspector grid sizes this pane. Skip measuring every incoming row when focus changes. */
+.incoming-browser>.inspector.epoch-inspector-mode>.inspection-layout>.inspection-tree{contain:size}
 .incoming-action-bar,.incoming-selection-tools{max-width:100%;box-sizing:border-box}
 .incoming-bar-actions>button{max-width:100%;white-space:normal}
 
