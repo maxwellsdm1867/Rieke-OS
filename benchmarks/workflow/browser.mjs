@@ -55,7 +55,7 @@ export function predicateSummaryReady({startIndex,expectedCount,actionId=null}){
 
 // Serialized into the page. Observe the product's own response; never issue a
 // warm-up request or start a measured trace while the cell is still loading.
-export function traceCellReady({startIndex,afterAction,root,revision,cell,epochs,label,main=false}){
+export function traceCellReady({startIndex,afterAction,root,revision,cell,epochs,label,main=false,membership}){
   const workflow=window.__workflow;
   const prepared=workflow.incomingSession?.prepared;
   const kind=main?'Main':'Incoming';
@@ -65,11 +65,45 @@ export function traceCellReady({startIndex,afterAction,root,revision,cell,epochs
     throw Error(kind+' trace setup identity mismatch');
   const requests=workflow.requests.slice(startIndex);
   if(requests.some(row=>row.error||row.status>=400))throw Error(kind+' trace setup request failed');
-  const pages=requests.filter(row=>new URL(row.url,'http://fixture').pathname.endsWith('/epochs'));
+  // Main may append a window of cells while opening the date. Its one
+  // unfiltered epoch is never evidence for the selected cell's first page.
+  let pending=false,previousWindow;
+  const pages=[];
+  for(const row of requests){
+    const url=new URL(row.url,'http://fixture'),query=url.searchParams;
+    if(!url.pathname.endsWith('/epochs'))continue;
+    if(!main||!query.has('cells_after')){pages.push(row);continue;}
+    const cursor=query.get('cells_after'),after=Number(cursor);
+    if(!membership||row.method!=='GET'||row.action_id!==null||row.after_action_id!==afterAction||
+        url.pathname!=='/api'+root+'/epochs'||query.size!==5||query.get('offset')!=='0'||query.get('limit')!=='1'||
+        query.get('include_cells')!=='true'||query.get('cells_limit')!=='200'||String(after)!==cursor||
+        !Number.isSafeInteger(after)||after<=0||after>=membership.cells||after%200!==0)
+      throw Error('Main trace setup window request identity mismatch');
+    // Follow the actual cursor, including windows fetched before setup.
+    if(!previousWindow){
+      const prior=workflow.requests.slice(0,startIndex).reverse().find(r=>
+        r.url.split('?')[0]==='/api'+root+'/epochs'&&r.result?.cells_total!==undefined);
+      if(!prior||prior.status!==200||prior.error||prior.end===undefined)
+        throw Error('Main trace setup missing window owner');
+      previousWindow=prior.result;
+    }
+    if(previousWindow.query_revision!==revision||previousWindow.cells_total!==membership.cells||
+        previousWindow.cells_next!==after||!Number.isSafeInteger(previousWindow.expected_binding_version)||previousWindow.expected_binding_version<0)
+      throw Error('Main trace setup window cursor mismatch');
+    if(row.status!==undefined&&row.status!==200)throw Error('Main trace setup window HTTP status mismatch');
+    if(row.end===undefined){pending=true;previousWindow={};continue;}
+    const data=row.result,end=Math.min(after+200,membership.cells);
+    if(row.status!==200||data?.query_revision!==revision||Object.hasOwn(data,'candidate_scope_revision')||
+        data.expected_binding_version!==previousWindow.expected_binding_version||data.offset!==0||data.limit!==1||
+        data.total!==membership.total||!Array.isArray(data.epochs)||data.epochs.length!==1||data.epochs[0]?.epoch_uuid!==epochs[0]||
+        data.epochs[0].cell_uuid!==cell||data.cells_total!==membership.cells||!Array.isArray(data.cells)||
+        data.cells.length!==end-after||data.cells_next!==(end<membership.cells?end:null))
+      throw Error('Main trace setup window response identity mismatch');
+    previousWindow=data;
+  }
   if(!pages.length)return false;
   // IntersectionObserver may already have opened the next page. Validate
   // only the observed prefix, in request order, without soliciting more rows.
-  let pending=false;
   for(const [index,row] of pages.entries()){
     const offset=index*60,url=new URL(row.url,'http://fixture'),query=url.searchParams;
     if(offset>=epochs.length||row.method!=='GET'||row.action_id!==null||row.after_action_id!==afterAction||
@@ -439,7 +473,7 @@ export async function run(config){
         try{
           const mainSetup=await setupTraceCell(page,{main:true,afterAction:lastTree.action_id,
             root:'/protocols/'+meta.protocol,revision:mainView.correctness.query_revision,
-            cell:meta.first_cell,epochs:expected,label:mainLabel},Number(config.setup_timeout_ms||900000));
+            membership:{total:meta.main_count,cells:meta.main_cell_count},cell:meta.first_cell,epochs:expected,label:mainLabel},Number(config.setup_timeout_ms||900000));
           receipt.setup_receipts.push({phase,sample,action:'trace.inspect/main-cell',...mainSetup});
           await fs.appendFile(path.join(output,'setup-receipts.jsonl'),JSON.stringify(receipt.setup_receipts.at(-1))+'\n');
           stage='dispatch';

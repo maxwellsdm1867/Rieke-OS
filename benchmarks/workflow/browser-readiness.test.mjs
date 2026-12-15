@@ -87,6 +87,48 @@ test('Main setup rejects aborts, HTTP errors, stale membership and foreign or du
   assert.throws(()=>traceCellReady(spec),/request identity/);
 });
 
+function mainWindow(t){
+  const {spec,w,request}=mainTraceSetup(t);
+  spec.membership={total:999900,cells:9999};
+  spec.startIndex=1;
+  const windowRequest=after=>({method:'GET',action_id:null,after_action_id:spec.afterAction,
+    url:'/api/protocols/p/epochs?&offset=0&limit=1&include_cells=true&cells_limit=200&cells_after='+after,
+    status:200,end:16000,result:{query_revision:'warm',expected_binding_version:2,offset:0,limit:1,total:999900,
+      epochs:[{epoch_uuid:'epoch-0',cell_uuid:'first'}],cells_total:9999,cells_next:after+200,
+      cells:Array.from({length:200},(_,i)=>({cell_uuid:'cell-'+(after+i)}))}});
+  const prior=windowRequest(200),next=windowRequest(400);
+  prior.after_action_id='warm-resource';
+  w.requests=[prior,next];
+  return {spec,w,request,prior,next};
+}
+
+test('Main automatic membership window cannot satisfy or displace a cell page',t=>{
+  const {spec,w,request,next}=mainWindow(t);
+  assert.equal(traceCellReady(spec),false);
+  w.requests.push(request(0),request(60));
+  next.end=undefined;
+  assert.equal(traceCellReady(spec),false);
+  next.end=18000;
+  assert.equal(traceCellReady(spec).request_id,'page-0');
+  w.requests.push(next);
+  assert.throws(()=>traceCellReady(spec),/cursor mismatch/);
+});
+
+test('Main automatic membership window rejects foreign ownership, HTTP failures and changed cursors',t=>{
+  const {spec,w,request,prior,next}=mainWindow(t);
+  w.requests.push(request(0));
+  for(const [obj,key,value] of [[next,'error','AbortError'],[next,'status',500],[next,'method','POST'],
+    [next,'after_action_id','wrong'],[next,'action_id','other'],[next,'url',next.url.replace('/p/','/q/')],
+    [next,'url',next.url+'&cell_uuid=first'],[next,'url',next.url.replace('limit=1','limit=2')],
+    [next,'url',next.url.replace('after=400','after=600')],[prior.result,'query_revision','stale'],
+    [next.result,'expected_binding_version',3],[next.result,'cells_next',400],[next.result,'cells_total',9998],
+    [next.result,'cells',[]],[next.result,'query_revision','other'],[next.result.epochs[0],'cell_uuid','other']]){
+    const old=obj[key];obj[key]=value;
+    assert.throws(()=>traceCellReady(spec),/Main trace setup/);
+    obj[key]=old;
+  }
+});
+
 test('incoming trace setup waits for its own consumed page and exact enabled visible row',t=>{
   const {spec,row,result,buttons,w}=traceSetup(t);
   assert.equal(traceCellReady(spec),false);
