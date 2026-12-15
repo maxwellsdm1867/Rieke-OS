@@ -408,6 +408,13 @@ foreign descendants, cycles, missing parents and unverifiable live rows
 fail the observation. An already proved maintenance absence cannot own
 a subtree or trigger another lookup during graph closure.
 
+If an ordinary managed work row raises NoSuchProcess (including ZombieProcess)
+during the final inventory pass, fail without partial results. Report only
+fixed image, stage, exception and parent relationship categories plus two
+booleans for prior PID and parent PID membership. These are discovery facts
+only and never establish identity or authorize absence. Do not inspect the
+process again or report arguments, paths, identifiers or exception text.
+
 The census is a bounded sample. New arrivals after enumeration belong to
 a later independent capture. Preserve each completed row and its endpoints
 through final exit checks. A previously owned PID seen again must remain

@@ -1320,6 +1320,22 @@ while changed:
         except psutil.NoSuchProcess:
             if census is not None:
                 raise RuntimeError('Incomplete descendant census') from None
+def census_refusal(item, exe, stage, error):
+    # Discovery labels only. Never consult a disappearing process again or
+    # treat a prior PID match as identity, lineage or proof of absence.
+    pid, parent = item['pid'], item['ppid']
+    images = {'Contents/MacOS/Disco':'electron', 'Contents/Resources/runtime/mysql/bin/mysqld':'mysql',
+              'Contents/Resources/runtime/python/bin/python3.11':'python'}
+    for suffix, role in [('', 'helper'), (' (Renderer)', 'renderer'), (' (GPU)', 'gpu'), (' (Plugin)', 'plugin')]:
+        name = 'Disco Helper' + suffix
+        images['Contents/Frameworks/' + name + '.app/Contents/MacOS/' + name] = role
+    detail = dict(image=images.get(exe[len(bundle)+1:], 'other'), stage=stage,
+        error='zombie' if isinstance(error, psutil.ZombieProcess) else 'missing' if type(error) is psutil.NoSuchProcess else 'other',
+        relationship='root' if pid == root_pid else 'root-child' if parent == root_pid else
+            'owned-parent' if parent in owned else 'unanchored',
+        prior_pid=pid in prior_pids, prior_parent_pid=parent in prior_pids)
+    return 'Incomplete owned process census: ' + json.dumps(detail, sort_keys=True, separators=(',', ':'))
+
 result = []
 for process, item, exe, operation in rows:
     if item['pid'] in python_snapshots:
@@ -1327,24 +1343,34 @@ for process, item, exe, operation in rows:
         continue
     try:
         if census is not None and not operation:
+            census_stage = 'initial-lookup'
             process = psutil.Process(item['pid'])
+            census_stage = 'initial-status'
             assert process.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+        census_stage = 'initial-identity'
         stable(process, item, exe)
+        census_stage = 'environment'
         env = observed_environment(process, item, exe)
         isolation = {key: env.get(key) for key in ('HOME', 'RIEKE_PREFERENCES_DIR')}
+        census_stage = 'endpoints'
         network = endpoints(process)
         refreshed = None
         try:
+            census_stage = 'singleton-proofs'
             proofs = singleton_proofs(process, item, exe, network)
         except SingletonLinkMissing as missing:
+            census_stage = 'singleton-refresh'
             refreshed = refresh_singleton(item, exe, network, missing)
             if refreshed is None: continue
             isolation, network, proofs = refreshed
         if operation:
             assert maintenance_helper(item, exe, owned, prior_operation=operation) == operation, 'Helper provenance changed during observation'
         if census is not None and not operation:
+            census_stage = 'final-lookup'
             process = psutil.Process(item['pid'])
+            census_stage = 'final-status'
             assert process.status() not in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD)
+        census_stage = 'final-identity'
         if refreshed is None: stable(process, item, exe)
         row = dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'],
             executable=exe, isolation=isolation, **network)
@@ -1357,7 +1383,7 @@ for process, item, exe, operation in rows:
         pass
     except psutil.NoSuchProcess as error:
         if census is not None and not operation:
-            raise RuntimeError('Incomplete owned process census') from None
+            raise RuntimeError(census_refusal(item, exe, census_stage, error)) from None
         if operation:
             if isinstance(error, psutil.ZombieProcess):
                 raise RuntimeError('Maintenance row zombie') from None

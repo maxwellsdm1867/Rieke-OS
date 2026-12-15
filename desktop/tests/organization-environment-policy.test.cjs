@@ -159,6 +159,7 @@ class Proc:
         self.info={'pid':pid,'ppid':ppid,'exe':filename,'create_time':pid+1000}
         self.finished=number>=2
     def create_time(self):
+        if self.pid==300 and mode=='leaf-final' and self.finished:raise Gone('secret')
         if self.pid==200:
             if mode=='initial-gone':raise Gone('secret')
             if mode=='initial-zombie':raise Zombie('secret')
@@ -191,6 +192,7 @@ class Proc:
         if self.pid==200 and mode=='status-denied':raise Denied('secret')
         return 'running'
     def environ(self):
+        if self.pid==300 and mode=='leaf-env':raise Gone('secret')
         events.append(('env',self.pid))
         if self.pid==200:
             if mode in ('retry-image','retry-success') and self.number==1:raise Denied('secret')
@@ -213,6 +215,7 @@ class Proc:
             if mode=='preferences':return {'HOME':home,'RIEKE_PREFERENCES_DIR':'/foreign'}
         return {'HOME':home,'SECRET':'secret'}
     def net_connections(self,kind):
+        if self.pid==300 and mode=='leaf-network':raise Zombie('secret')
         events.append(('network',self.pid));self.finished=True
         if self.pid!=200:return []
         if mode=='network-gone':raise Gone('secret')
@@ -223,6 +226,11 @@ class Proc:
 root=Proc(100,50,exe)
 worker=Proc(200,100,worker_exe)
 leaf=Proc(300,200,'/foreign' if mode=='foreign-child' else bundle+'/Contents/Helpers/helper')
+if mode=='leaf-env':leaf=Proc(300,200,bundle+'/Contents/Resources/runtime/mysql/bin/mysqld')
+if mode=='leaf-network':
+    name='Disco Helper (Renderer)'
+    leaf=Proc(300,100,bundle+'/Contents/Frameworks/'+name+'.app/Contents/MacOS/'+name)
+if mode=='leaf-final':leaf=Proc(300,500,bundle+'/secret')
 iteration=0
 def processes(fields):
     global iteration
@@ -268,7 +276,8 @@ psutil=types.ModuleType('psutil');psutil.NoSuchProcess=Gone;psutil.ZombieProcess
 psutil.STATUS_ZOMBIE='zombie';psutil.STATUS_DEAD='dead';psutil.CONN_LISTEN='LISTEN'
 def fresh(pid):
     global fresh_count
-    if pid==300 and mode=='leaf-gone':raise Gone()
+    if pid==300 and mode=='leaf-gone':raise Gone('secret')
+    if pid==300 and mode=='leaf-unknown':raise type('secretException',(Gone,),{})('secret')
     if pid==300 and mode=='leaf-denied':raise Denied()
     if pid==300 and mode=='leaf-zombie':raise Zombie()
     if pid!=200:return {100:root,300:leaf}[pid]
@@ -292,13 +301,28 @@ if mode!='unreviewed':
 if managed:
     os.getppid=lambda:50
     observation['trace_enabled']=True
-    observation['prior_pids']=[500]
+    observation['prior_pids']={'leaf-network':[100,300],'leaf-env':[200]}.get(mode,[500])
 sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1100',json.dumps({'runtime_store_sha256':'1'*64}) if managed else 'null',home+'/state',json.dumps(observation)]
 `;
   const program=mock+'\n'+moduleObject.exports.TestProbe+'\nsys.stderr.write(json.dumps(events))';
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode,managed?'managed':'legacy'],{encoding:'utf8',timeout:10000});
   assert.ifError(result.error);assert.doesNotMatch(result.stdout+result.stderr,/secret/);return result;
 }
+for(const [mode,image,stage,error,relationship,prior_pid,prior_parent_pid] of [
+  ['leaf-gone','other','initial-lookup','missing','owned-parent',false,false],
+  ['leaf-zombie','other','initial-lookup','zombie','owned-parent',false,false],
+  ['leaf-unknown','other','initial-lookup','other','owned-parent',false,false],
+  ['leaf-env','mysql','environment','missing','owned-parent',false,true],
+  ['leaf-network','renderer','endpoints','zombie','root-child',true,true],
+  ['leaf-final','other','final-identity','missing','unanchored',false,true]
+])test('managed ordinary census refusal emits fixed discovery categories only '+mode,()=>{
+  const result=pythonSweep(mode,true);
+  assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+  assert.doesNotMatch(result.stderr,/owned\/home|During handling|direct cause/i);
+  const line=result.stderr.trim().split('\n').at(-1),prefix='RuntimeError: Incomplete owned process census: ';
+  assert.ok(line.startsWith(prefix)&&line.length<256,result.stderr);
+  assert.deepEqual(JSON.parse(line.slice(prefix.length)),{image,stage,error,relationship,prior_pid,prior_parent_pid});
+});
 test('managed work takes one immutable census with child before parent and no worker rediscovery',()=>{
   const result=pythonSweep('rediscovery-missing',true);assert.equal(result.status,0,result.stderr);
   const events=JSON.parse(result.stderr),{rows}=JSON.parse(result.stdout);
