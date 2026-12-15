@@ -1704,3 +1704,23 @@ On ambiguous delivery, ownership, release, completion or shutdown, retain the
 receipt and synthetic fixture. Never signal another process or force-close.
 Review any necessary recovery separately. This covers the committed-child case
 only. An interrupted job alone cannot establish scientific recovery.
+
+### First exit after loss of the monitor
+
+The first ordinary Quit in v8 specifically tests interrupted view persistence.
+The renderer's import queue still awaits the dead monitor. The draft session
+rejects a busy flush. Require an unchanged, project-scoped empty overview draft
+from before submission, no other observed API writes during the fault, the
+exact view-only warning and a services_closed record with drafts_saved false.
+Any warning about accepted writes fails. This exit is explicitly unclean.
+Record it separately after exit zero, full process and admission retirement,
+empty backend registry and clean database checks. Do not remove the marker.
+Require unchanged bytes just before relaunch, then a freshly owned replacement
+registry without a quit marker, a new root process and recovered scientific
+readbacks. Final ordinary Quit must remove its registry. This test cannot
+qualify saving the latest view during monitor loss.
+
+During graceful database retirement, an already verified database may close
+its listener before the process exits. Require the exact shutdown publication,
+absent child and monitor, revalidated helper and process identity and no new
+endpoints. Retain the observed rows and require independent actual absence.

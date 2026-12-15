@@ -1408,6 +1408,27 @@ def census_refusal(item, exe, stage, error):
 
 # D2 only. The separate witness checks the exact application commands.
 # Retain digests inside the observer so no argument or credential is exported.
+def recovery_shutdown_marker():
+    # Production publishes this exact replacement after SQL SHUTDOWN.
+    # A missing, incomplete or already unlinked runtime proves nothing.
+    directory = os.path.join(home, 'projects/synthetic-project/database')
+    filename = os.path.join(directory, 'native-runtime.json')
+    try:
+        parent = os.lstat(directory)
+        assert os.path.realpath(directory) == directory and stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.getuid()
+        with os.fdopen(os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            assert stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600
+            assert info.st_nlink == 1 and 0 < info.st_size <= 65536
+            data = stream.read(65537)
+            assert len(data) == info.st_size and hashlib.sha256(data).hexdigest() == recovery['shutdown_sha256']
+            final = os.fstat(stream.fileno())
+            assert final.st_nlink == 1 and final.st_size == info.st_size and final.st_ctime_ns == info.st_ctime_ns
+            assert os.path.samestat(info, os.lstat(filename)) and os.path.samestat(parent, os.lstat(directory))
+            assert os.path.realpath(filename) == filename
+    except (OSError, AssertionError):
+        raise AssertionError('D2 database shutdown marker unconfirmed') from None
+
 def recovery_inventory(live, anchors):
     assert sys.platform == 'darwin' and psutil.__version__ == '7.2.2'
     prior = recovery.get('seals')
@@ -1424,7 +1445,7 @@ def recovery_inventory(live, anchors):
     monitor = recovery['monitor']['pid']
     orphaned = monitor not in live
     assert prior or not orphaned
-    for role in ('app', 'root', 'monitor', 'database', 'child'):
+    for role in ('app', 'root', 'monitor', 'child', 'database'):
         facts = recovery[role]
         pid = facts['pid']
         if pid not in live:
@@ -1442,8 +1463,19 @@ def recovery_inventory(live, anchors):
         parent = 1 if adopted else facts['ppid']
         assert row['ppid'] == parent and row['created'] == facts['created'] and row['executable'] == facts['executable']
         assert row['isolation']['HOME'] == home and (row['isolation'].get('RIEKE_PREFERENCES_DIR') or os.path.join(home,'.rieke-os')) == preferences
-        if 'port' in facts:
-            assert row['ports'] == [facts['port']] and row['listeners'] == [dict(host='127.0.0.1',port=facts['port'])]
+        closing = role == 'database' and row['ports'] == [] and row['listeners'] == []
+        if closing:
+            assert prior and adopted and 'child' not in seals and 'database' in prior and not version_row, 'D2 database premature listener loss'
+            original = prior['database']
+            assert original[3] == [facts['port']] and original[4]
+            remaining = prior.get('closing', original[4])
+            assert set(row['sockets']) <= set(remaining), 'D2 database socket changed'
+            recovery_shutdown_marker()
+            seals['closing'] = row['sockets']
+        elif 'port' in facts:
+            assert role != 'database' or not prior or 'closing' not in prior, 'D2 database listener returned'
+            exact = row['ports'] == [facts['port']] and row['listeners'] == [dict(host='127.0.0.1',port=facts['port'])]
+            assert exact, 'D2 ' + role + (' listener changed' if row['ports'] or row['listeners'] else ' listener missing')
         if role == 'child':
             assert not row['ports'] and not row['listeners']
         if role in ('child', 'database'):
@@ -1463,6 +1495,11 @@ def recovery_inventory(live, anchors):
         seals[role] = [birth, hashlib.sha256(json.dumps(argv).encode()).hexdigest(), row['isolation'], row['ports']]
         if role in ('child', 'database'):
             seals[role].append(row['sockets'])
+        if closing:
+            # Keep the original identity seal. Actual reduced endpoints stay
+            # in the live row and cannot be restored in a later sample.
+            assert seals[role][:3] == original[:3], 'D2 closing database identity changed'
+            seals[role] = original
         if prior:
             assert prior[role] == seals[role]
         if adopted:
@@ -1471,7 +1508,7 @@ def recovery_inventory(live, anchors):
     # in workspace_mysql_runtime._probe. It never anchors other descendants.
     helper = recovery['helper']
     pid = helper['pid']
-    if not prior or version_row:
+    if not prior or version_row or 'closing' in seals:
         current = psutil.Process(pid)
         discovery, item = census[pid]
         assert current._ident == discovery._ident and current._ident[1] > 0
@@ -1996,6 +2033,17 @@ class OwnedProcesses {
         assert.equal(recovery.helper,permit.seals.helper);
         assert.equal(recovery.reaper,permit.seals.reaper);
       }
+      const db=rows.find(r=>r.pid===permit.database.pid);
+      if(Object.hasOwn(recovery,'closing')){
+        assert.ok(permit.seals?.database&&db&&db.ppid===1&&!recovery.monitor&&!recovery.child&&!this.#retired);
+        assert.ok(!db.ports.length&&!db.listeners.length&&!rows.some(r=>r.ppid===permit.helper.pid));
+        assert.deepEqual(db.sockets,recovery.closing);
+        const remaining=permit.seals.closing??permit.seals.database[4];
+        assert.ok(db.sockets.every(socket=>remaining.includes(socket)));
+      }else if(db){
+        assert.ok(!permit.seals?.closing&&db.ports.length===1&&db.ports[0]===permit.database.port);
+        assert.deepEqual(db.listeners,[{host:'127.0.0.1',port:permit.database.port}]);
+      }
       const versions=rows.filter(r=>r.ppid===permit.helper.pid);
       assert.ok(versions.length<=1);
       for(const row of versions){
@@ -2150,7 +2198,8 @@ class OwnedProcesses {
     assert.equal(digest(binding.session_id),proof.service_session_sha256);
     assert.match(jobUuid,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
     const python=path.join(this.bundle,'Contents/Resources/runtime/python/bin/python3.11');
-    const permit={jobUuid,session:binding.session_id};
+    assert.match(proof.shutdown_sha256,/^[a-f0-9]{64}$/);
+    const permit={jobUuid,session:binding.session_id,shutdown_sha256:proof.shutdown_sha256};
     for(const [role,facts,executable] of [['app',proof.root,path.join(this.bundle,'Contents/MacOS/Disco')],
       ['root',proof.service,python],['monitor',proof.project,python],
       ['database',proof.child,path.join(this.bundle,'Contents/Resources/runtime/mysql/bin/mysqld')]]){

@@ -608,7 +608,9 @@ class Acceptance {
       try{
         if(requireOwnedService)await regularFile(filename,this.userData);
         if(signal?.aborted)return false;
-        return JSON.parse(await fs.readFile(filename,signal?{encoding:'utf8',signal}:'utf8'));
+        const bytes=await fs.readFile(filename,signal?{signal}:undefined);
+        if(this.recovery&&this.pendingFaultExit&&sha(bytes)===this.pendingFaultExit.registry_sha256)return false;
+        return JSON.parse(bytes.toString('utf8'));
       }
       catch(error){if(requireOwnedService&&error.code==='ENOENT')return false;throw error;}
     };
@@ -689,6 +691,10 @@ class Acceptance {
       this.observeInclusion(page,request,url,requests);
       if(this.recovery&&request.method()==='POST'&&/^\/api\/jobs\/[^/]+\/acknowledge$/.test(url.pathname))
         this.receipt.failures.push({kind:'forbidden-recovery-acknowledgement'});
+      if(this.recovery&&this.barrierImportAttempted&&this.session===this.firstSession&&
+          url.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(request.method())&&
+          !(request.method()==='POST'&&url.pathname==='/api/imports'))
+        this.receipt.failures.push({kind:'unexpected-recovery-write'});
       this.observeWriter(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
       if(this.boundary)return; // v5 independently decodes its exact prepared binary trace.
@@ -1174,6 +1180,12 @@ class Acceptance {
     const runtime=JSON.parse(await fs.readFile(await regularFile(path.join(this.projectPath,'database/native-runtime.json'),this.projectPath),'utf8'));
     const binding={app:{pid:this.app.child.pid,created:this.app.rootCreated,executable:path.join(this.bundle,'Contents/MacOS/Disco')},
       root:identity(root),monitor:identity(services[0]),database:identity(runtime),bundle:this.bundle,user_data:this.userData,session_id:this.session};
+    if(this.recovery){
+      const {overviewDraft}=require('./organization-recovery-readback.cjs');
+      this.receipt.initial_view_sha256=await this.poll(async()=>{
+        try{return await overviewDraft(this);}catch(error){if(error.code==='ENOENT')return false;throw error;}
+      },{timeout:12000});
+    }
     const Controller=this.recovery?require('./organization-recovery-control.cjs').RecoveryControl:this.barrierModule.ImportBarrier;
     this.barrierControl=new Controller({gate:this.gate,gatePath:this.args.gate,
       harnessRoot:ROOT,fixtureRoot:this.root,projectPath:this.projectPath,projectUuid:this.project,binding,env:this.env,workDeadline:this.deadline});
@@ -1226,10 +1238,20 @@ class Acceptance {
   }
   async recoveryReopen() {
     assert.ok(this.recovery&&this.barrierSafeToQuit&&this.receipt.recovery_result);
+    const proof=this.receipt.checks.find(x=>x.name==='first-quit');
+    assert.equal(proof.status,'passed');
+    const {faultExit}=require('./organization-recovery-readback.cjs');
+    this.pendingFaultExit=await faultExit(this);
+    assert.deepEqual(this.pendingFaultExit,proof.evidence.fault_exit);
     await this.reopenProject();
+    const [prior,current]=this.receipt.recovery_service_bindings;
+    assert.ok(current.session_id===this.session&&current.pid!==prior.pid&&current.created>prior.created);
+    const consumed=this.pendingFaultExit.registry_sha256;
+    this.pendingFaultExit=null;
     const {verifyRecovery}=require('./organization-recovery-readback.cjs');
     const job={...this.receipt.recovery_job,progress_sha256:this.receipt.recovery_result.retirement.progress_sha256};
-    return verifyRecovery(this,job,this.receipt.barrier_witness.child,verifyManagedLibrary);
+    return {...await verifyRecovery(this,job,this.receipt.barrier_witness.child,verifyManagedLibrary),
+      replaced_fault_registry_sha256:consumed};
   }
   async pages() {
     for(const [name,heading] of [['Project overview',this.projectName],['Data stores','Data stores'],['Logs','Activity']]) {
@@ -1973,14 +1995,14 @@ class Acceptance {
       {env:this.env,timeout:this.budget(60000),maxBuffer:1024*1024});
     const result=JSON.parse(await fs.readFile(output,'utf8'));assert.equal(result.status,'passed');return result;
   }
-  async quit() {
+  async quit(fault=false) {
     assert.ok(this.process&&this.app);
     const exit=this.process.exitCode!==null?Promise.resolve(this.process.exitCode):new Promise(resolve=>this.process.once('exit',resolve));
     const quitDeadline=Date.now()+45000;
     const waitBounded=promise=>Promise.race([promise,delay(Math.max(1,quitDeadline-Date.now())).then(()=>{throw Error('Ordinary quit deadline; fixture retained');})]);
     if(!this.quitRequested) {
       if(this.owner)await this.owner.beginQuitObservation();
-      this.quitRequested=true;this.app.markQuitRequested();
+      this.quitStarted=Date.now();this.quitRequested=true;this.app.markQuitRequested();
       let result, bridgeUnavailable=!this.page;
       if(this.page) {
         try {
@@ -2009,7 +2031,9 @@ class Acceptance {
     assert.ok(this.owner,'Ownership observation never established; quit occurred but cleanup unproven');
     const ownership=await this.owner.assertExited();
     const admission=await this.verifyAdmission(true);
-    await assert.rejects(fs.lstat(path.join(this.userData,'desktop-service.json')),{code:'ENOENT'});
+    let faultExit;
+    if(fault)faultExit=await require('./organization-recovery-readback.cjs').faultExit(this);
+    else await assert.rejects(fs.lstat(path.join(this.userData,'desktop-service.json')),{code:'ENOENT'});
     if(this.project) {
       const native=JSON.parse(await fs.readFile(path.join(this.projectPath,'database/native-owner.json'),'utf8'));
       assert.equal(native.project_uuid,this.project);assert.equal(native.clean_shutdown,true);
@@ -2025,7 +2049,7 @@ class Acceptance {
     const quitTransportErrors=this.app.evidence().provisional_quit_transport_errors;
     this.receipt.process_sessions||=[];this.receipt.process_sessions.push({session_id:this.session,records:this.owner.snapshot(),launcher:this.app.evidence(),exit_code:code});
     this.app=null;this.page=null;this.process=null;
-    return {...ownership,...admission,exit_code:0,root_service_record_removed:true,quit_transport_errors:quitTransportErrors};
+    return {...ownership,...admission,exit_code:0,root_service_record_removed:!fault,...(fault?{fault_exit:faultExit}:{}),quit_transport_errors:quitTransportErrors};
   }
   async reopenProject() {
     await this.launch();assert.notEqual(this.session,this.firstSession);
@@ -2110,7 +2134,7 @@ class Acceptance {
     try {
       for(const [name,fn] of [['preflight',()=>this.preflight()],['clone',()=>this.clone()],['launch',()=>this.launch()],
         ['project',()=>this.createProject()],...(this.recovery?[
-          ['interrupted-import',()=>this.importBarrierFeasibility()],['first-quit',()=>this.quit()],
+          ['interrupted-import',()=>this.importBarrierFeasibility()],['first-quit',()=>this.quit(true)],
           ['recovery-reopen',()=>this.recoveryReopen()]]:[[this.barrier?'import-barrier-feasibility':this.writer?'writer-drain-import':'import',()=>this.importRecording()]]),
         ...(this.boundary?[
           ['pin-main',()=>this.boundary.pin()],['live-selection',()=>this.boundary.live('live-first')],

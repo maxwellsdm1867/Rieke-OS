@@ -179,4 +179,43 @@ async function verifyRecovery(a,job,child,verifyManagedLibrary) {
       hashes:disk.hashes,epochs:63,cells:2,protocols:1,expected_restoration_warning:detail.parser.warnings};
   } finally {page.off('request',observe);}
 }
-module.exports={verifyRecovery};
+// The interrupted renderer cannot flush while it awaits the vanished monitor.
+// A view-only recovery marker is required here and forbidden on final Quit.
+async function overviewDraft(a) {
+  assert.match(a.project,UUID);
+  assert.equal(a.projectPath,await fs.realpath(a.projectPath));
+  const dir=path.join(a.userData,'scoped-views');
+  const key=sha(JSON.stringify([a.project,a.projectPath,'view-v1']));
+  assert.deepEqual(await fs.readdir(dir),[key]);
+  const draft=await onlyJson(path.join(dir,key,'drafts'),a.project+'.json');
+  const route=draft.value.value.route;
+  assert.match(route.key,UUID);
+  assert.deepEqual(draft.value,{format:'rieke-renderer-draft',version:1,projectId:a.project,
+    value:{route:{page:'overview',key:route.key},sessions:[],protocolSessions:[],
+      lastExplorerSession:null,lastStoresSession:null,sourceMerge:null}});
+  return draft.sha256;
+}
+async function faultExit(a) {
+  const bindings=a.receipt.recovery_service_bindings;
+  assert.ok(a.recovery&&a.gate.version===8&&a.barrierSafeToQuit&&bindings.length===1);
+  assert.equal(a.session,a.firstSession);assert.equal(bindings[0].session_id,a.session);
+  assert.equal(a.receipt.recovery_result.retirement.session_id,a.session);
+  assert.equal(a.receipt.recovery_result.retirement.clean_shutdown,true);
+  assert.deepEqual(a.receipt.failures,[]);
+  const saved=await overviewDraft(a);assert.equal(saved,a.receipt.initial_view_sha256);
+  const {value:r,sha256}=await document(path.join(a.userData,'desktop-service.json'));
+  const {pid,port,source_commit,application_version}=bindings[0];
+  const runtime=path.join(a.bundle,'Contents/Resources/runtime');
+  const at=r.quit.requested_at;
+  assert.equal(new Date(at).toISOString(),at);
+  assert.ok(Date.parse(at)>=a.quitStarted&&Date.parse(at)<=Date.now());
+  const reason='The latest view could not be saved. The last saved view is retained.';
+  assert.deepEqual(r,{pid,port,source_commit,application_version,session_id:a.session,
+    executable:path.join(runtime,'python/bin/python3.11'),entry:path.join(runtime,'application/python/workspace_desktop.py'),
+    services:[],bound:true,quit:{requested:true,state:'services_closed',requested_at:at,drafts_saved:false,reason}});
+  const backend=await document(path.join(a.userData,'backend/desktop-services.json'));
+  assert.deepEqual(backend.value,{version:1,services:[],database_operations:[]});
+  return {clean:false,root_service_record_removed:false,services_closed:true,drafts_saved:false,
+    reason,requested_at:at,registry_sha256:sha256,preserved_view_sha256:saved};
+}
+module.exports={verifyRecovery,overviewDraft,faultExit};

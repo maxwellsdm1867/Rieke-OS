@@ -17,6 +17,11 @@ function fixture(enabled=true){
     const seals={reaper:1,helper:3};
     for(const role of ['app','root','monitor','child','database'])
       if(rows.some(row=>row.pid===recovery[role].pid))seals[role]=[role];
+    const db=rows.find(r=>r.pid===recovery.database.pid);
+    if(db){
+      seals.database=['database',1,{},[recovery.database.port],['/mysql.sock']];
+      if(!db.ports.length)seals.closing=db.sockets;
+    }
     return {stdout:JSON.stringify({rows,recovery:seals,singleton_refreshes:[],maintenance_absences:[]})};
   };
   const {OwnedProcesses,policy}=compileFunction(source+
@@ -25,7 +30,7 @@ function fixture(enabled=true){
   const python=bundle+'/Contents/Resources/runtime/python/bin/python3.11';
   const owner=new OwnedProcesses({home,bundle,userData:user_data,preferences,maintenance:{runtime_store_sha256:sha('test')},
     databaseIdentity:enabled?policy:null});
-  const proof={session:owner.observationSession,service_session_sha256:sha(uuid)};
+  const proof={session:owner.observationSession,shutdown_sha256:sha('shutdown'),service_session_sha256:sha(uuid)};
   const binding={session_id:uuid,user_data,bundle};
   rows=[];
   let pid=process.pid+10;
@@ -85,6 +90,21 @@ test('allow only sealed adoption and require full irreversible retirement with r
   await assert.rejects(f.owner.completeRecovery(f.retirement));
   f.rows.push(gone[0]);await assert.rejects(f.owner.capture());
 });
+test('live database drain is monotone, preserves exit inventory and never proves retirement',async()=>{
+  const f=fixture();const db=f.rows[3];db.sockets=['/mysql.sock'];await f.arm();
+  db.ports=[];db.listeners=[];
+  await assert.rejects(f.owner.capture());
+  f.rows.splice(2,1);db.ppid=f.rows[3].ppid=1;
+  await assert.rejects(f.owner.capture());
+  f.rows.pop();await f.owner.capture();
+  db.sockets=[];await f.owner.capture();
+  assert.ok(f.owner.sockets.has('/mysql.sock')&&f.owner.ports.has(8113));
+  db.sockets=['/mysql.sock'];await assert.rejects(f.owner.capture());
+  db.sockets=[];db.ports=[8113];db.listeners=[{host:'127.0.0.1',port:8113}];
+  await assert.rejects(f.owner.capture());
+  db.ports=[];db.listeners=[];
+  await assert.rejects(f.owner.completeRecovery(f.retirement));
+});
 test('only ordered version probes after monitor and importer absence qualify',async()=>{
   const f=fixture();await f.arm();
   const probe={...f.rows[3],ppid:f.control.identity.pid,pid:f.child.pid+10,ports:[],listeners:[]};
@@ -100,11 +120,11 @@ test('only ordered version probes after monitor and importer absence qualify',as
 });
 test('production Darwin proof with controlled kinfo rejects changed roles, nonabsence and reaper drift',()=>{
   const proof=source.slice(source.indexOf('def version_snapshot('),source.indexOf('version_row = None'))+
-    source.slice(source.indexOf('def recovery_inventory('),source.indexOf('result = []\nfor process, item, exe, operation'));
+    source.slice(source.indexOf('def recovery_shutdown_marker('),source.indexOf('result = []\nfor process, item, exe, operation'));
   const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',String.raw`
 from types import SimpleNamespace as NS
 from contextlib import nullcontext
-import hashlib, json, posixpath, socket
+import hashlib, json, posixpath, socket, stat, io
 sys=NS(platform='darwin')
 os=NS(getuid=lambda:501,getppid=lambda:99,path=posixpath)
 home=preferences='/fixture'
@@ -137,10 +157,27 @@ version_row=None
 bundle='/app'
 runtime=bundle+'/Contents/Resources/runtime'
 helper=dict(pid=7,created=7,parent=99,executable='/exact',argv=['original'])
-recovery={'helper':helper}
+marker=b'approved'
+directory=NS(st_mode=stat.S_IFDIR,st_uid=501,st_ino=1,st_dev=1)
+record=NS(st_mode=stat.S_IFREG|0o600,st_uid=501,st_ino=2,st_dev=1,st_ctime_ns=1,st_nlink=1,st_size=len(marker))
+os.lstat=lambda p:record if p.endswith('.json') else directory
+os.path=NS(dirname=posixpath.dirname,join=posixpath.join,realpath=lambda p:p,samestat=posixpath.samestat)
+os.O_RDONLY,os.O_NOFOLLOW,os.O_NONBLOCK=1,2,4
+os.fstat=lambda fd:record
+os.open=lambda p,flags:7 if flags==7 else None
+class Marker(io.BytesIO):
+    def fileno(self):return 7
+os.fdopen=lambda fd,mode:Marker(marker)
+recovery={'helper':helper,'shutdown_sha256':hashlib.sha256(marker).hexdigest()}
 for pid,role,parent in [(2,'app',99),(3,'root',2),(4,'monitor',3),(5,'database',4),(6,'child',4)]:
     recovery[role]=dict(pid=pid,ppid=parent,created=pid,kernel_created=pid,executable='/exact')
     live[pid]=dict(**recovery[role],ports=[],listeners=[],sockets=[],isolation=dict(HOME=home,RIEKE_PREFERENCES_DIR=preferences))
+def listen(pid):
+    recovery[next(role for role in ('root','monitor','database') if recovery[role]['pid']==pid)]['port']=8000+pid
+    live[pid].update(ports=[8000+pid],listeners=[dict(host='127.0.0.1',port=8000+pid)])
+def close(pid):live[pid].update(ports=[],listeners=[])
+for pid in (3,4,5):listen(pid)
+live[5]['sockets']=['/original']
 def check():
     global census
     census={pid:(NS(_ident=(pid,pid)),row) for pid,row in live.items()}
@@ -154,6 +191,10 @@ def refuse():
     raise Exception('unexpected permit')
 recovery['seals'],anchors=check()
 assert not anchors
+for pid in (3,4,5):
+    close(pid)
+    refuse()
+    listen(pid)
 live[5]['ppid']=1
 refuse()
 del live[4]
@@ -163,6 +204,9 @@ missing[4]=Zombie
 refuse()
 missing[4]=Missing
 assert check()[1]=={5,6}
+close(5)
+refuse()
+listen(5)
 name='other'
 refuse()
 name='launchd'
@@ -197,6 +241,40 @@ refuse()
 del live[9]
 helper['argv']=['changed']
 refuse()
+helper['argv']=['original']
+close(5)
+refuse()
+del live[8]
+version_row=None
+marker=b'forged!!'
+refuse()
+marker=b'approved'
+for field,value in [('st_uid',0),('st_mode',stat.S_IFREG|0o644),('st_nlink',2),('st_size',0)]:
+    original=getattr(record,field)
+    setattr(record,field,value)
+    refuse()
+    setattr(record,field,original)
+live[5]['sockets']=['/foreign']
+refuse()
+live[5]['sockets']=['/original']
+live[5]['listeners']=[dict(host='0.0.0.0',port=8005)]
+refuse()
+close(5)
+helper['argv']=['changed']
+refuse()
+helper['argv']=['original']
+recovery['seals'],anchors=check()
+assert anchors=={5} and recovery['seals']['closing']==['/original']
+live[5]['sockets']=[]
+recovery['seals'],anchors=check()
+assert recovery['seals']['closing']==[] and recovery['seals']['database'][3]==[8005]
+live[5]['sockets']=['/original']
+refuse()
+listen(5)
+refuse()
+del live[5]
+missing[5]=Missing
+assert 'database' not in check()[0]
 `],{encoding:'utf8',timeout:5000});
   assert.equal(result.status,0,result.stderr);
 });

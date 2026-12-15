@@ -115,3 +115,42 @@ for(const [label,change] of Object.entries({
   await assert.rejects(verifyRecovery(f.a,f.job,f.child,require('../e2e/organization-acceptance.e2e.cjs').verifyManagedLibrary));
   assert.equal(f.a.page.listenerCount('request'),0);assert.equal(f.a.managedSource,undefined);
 });
+
+test('fault exit requires the preserved overview and only the expected busy-view warning',async t=>{
+  const {overviewDraft,faultExit}=require('../e2e/organization-recovery-readback.cjs');
+  const root=await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()),'disco-d2-view-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const project=randomUUID(),session=randomUUID(),origin={pid:42,port:6200,session_id:session,
+    source_commit:'b'.repeat(40),application_version:'0.2.17'};
+  const a={project,projectPath:root,session,firstSession:session,userData:root,bundle:root,
+    gate:{version:8},recovery:true,barrierSafeToQuit:true,quitStarted:Date.now()-10,
+    receipt:{failures:[],recovery_service_bindings:[origin],recovery_result:{retirement:{session_id:session,clean_shutdown:true}}}};
+  const key=sha(JSON.stringify([project,root,'view-v1']));
+  const file=path.join(root,'scoped-views',key,'drafts',project+'.json');
+  const draft={format:'rieke-renderer-draft',version:1,projectId:project,value:{route:{page:'overview',key:randomUUID()},
+    sessions:[],protocolSessions:[],lastExplorerSession:null,lastStoresSession:null,sourceMerge:null}};
+  await save(file,draft);
+  a.receipt.initial_view_sha256=await overviewDraft(a);
+  const record={...origin,services:[],bound:true,executable:root+'/Contents/Resources/runtime/python/bin/python3.11',
+    entry:root+'/Contents/Resources/runtime/application/python/workspace_desktop.py',
+    quit:{requested:true,state:'services_closed',requested_at:new Date().toISOString(),drafts_saved:false,
+      reason:'The latest view could not be saved. The last saved view is retained.'}};
+  const registry=path.join(root,'desktop-service.json');
+  await save(registry,record);
+  const backend=path.join(root,'backend/desktop-services.json');
+  const empty={version:1,services:[],database_operations:[]};
+  await save(backend,empty);
+  const result=await faultExit(a);
+  assert.equal(result.clean,false);assert.equal(result.drafts_saved,false);
+  assert.equal(result.registry_sha256,sha(JSON.stringify(record)));
+  for(const extra of [{drafts_saved:true},{state:'interrupted'},{reason:'Unconfirmed writes'},{requested:false}]){
+    await save(registry,{...record,quit:{...record.quit,...extra}});
+    await assert.rejects(faultExit(a));
+  }
+  await save(registry,record);
+  await save(backend,{...empty,services:[origin]});await assert.rejects(faultExit(a));
+  await save(backend,empty);
+  a.gate.version=7;await assert.rejects(faultExit(a));a.gate.version=8;
+  draft.value.route.key=randomUUID();await save(file,draft);await assert.rejects(faultExit(a));
+  draft.value.sessions=[{}];await save(file,draft);await assert.rejects(overviewDraft(a));
+});
