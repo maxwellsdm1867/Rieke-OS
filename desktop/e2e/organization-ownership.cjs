@@ -60,12 +60,15 @@ barrier_quit = observation.pop('barrier_quit', False)
 assert type(barrier_quit) is bool
 if barrier_quit:
     assert database and policy and root_pid > 0 and observation['phase'] == 'quitting' and observation['singletons']
+recovery = observation.pop('recovery', None)
 trace_enabled = observation.pop('trace_enabled', False)
 assert type(trace_enabled) is bool
 prior_pids = observation.pop('prior_pids', []) if trace_enabled else []
 assert type(prior_pids) is list and all(type(pid) is int and 0 < pid < 2**31 for pid in prior_pids)
 if trace_enabled:
     assert database and policy and root_pid > 0 and observation['phase'] == 'work'
+if recovery is not None:
+    assert trace_enabled and mysql is None
 if mysql is not None:
     assert database and observation['phase'] == 'quitting' and root_pid > 0
 if database is not None:
@@ -1368,6 +1371,69 @@ def census_refusal(item, exe, stage, error):
         prior_pid=pid in prior_pids, prior_parent_pid=parent in prior_pids)
     return 'Incomplete owned process census: ' + json.dumps(detail, sort_keys=True, separators=(',', ':'))
 
+# D2 only. The separate witness checks the exact application commands.
+# Retain digests inside the observer so no argument or credential is exported.
+def recovery_inventory(live, anchors):
+    assert sys.platform == 'darwin' and psutil.__version__ == '7.2.2'
+    prior = recovery.get('seals')
+    seals = {}
+    reaper = psutil.Process(1)
+    with reaper.oneshot():
+        assert reaper.ppid() == 0 and reaper.name() == 'launchd'
+        assert reaper.uids().real == reaper.uids().effective == 0
+        assert reaper.status() in ('running', 'sleeping', 'idle')
+        seals['reaper'] = reaper._proc.create_time(monotonic=True)
+        assert seals['reaper'] == reaper._ident[1] > 0
+    if prior:
+        assert prior['reaper'] == seals['reaper']
+    monitor = recovery['monitor']['pid']
+    orphaned = monitor not in live
+    assert prior or not orphaned
+    for role in ('app', 'root', 'monitor', 'database', 'child'):
+        facts = recovery[role]
+        pid = facts['pid']
+        if pid not in live:
+            assert orphaned and role in ('monitor', 'database', 'child')
+            assert pid not in census and not any(item['ppid'] == pid for _, item in census.values())
+            try:
+                psutil.Process(pid)
+            except psutil.NoSuchProcess as error:
+                assert type(error) is psutil.NoSuchProcess
+            else:
+                raise AssertionError('Unconfirmed recovery process absence')
+            continue
+        row = live[pid]
+        adopted = orphaned and role in ('database', 'child')
+        parent = 1 if adopted else facts['ppid']
+        assert row['ppid'] == parent and row['created'] == facts['created'] and row['executable'] == facts['executable']
+        assert row['isolation']['HOME'] == home and (row['isolation'].get('RIEKE_PREFERENCES_DIR') or os.path.join(home,'.rieke-os')) == preferences
+        if 'port' in facts:
+            assert row['ports'] == [facts['port']] and row['listeners'] == [dict(host='127.0.0.1',port=facts['port'])]
+        if role == 'child':
+            assert not row['ports'] and not row['listeners']
+        if role in ('child', 'database'):
+            assert not any(item['ppid'] == pid for _, item in census.values())
+        current = psutil.Process(pid)
+        assert current._ident == census[pid][0]._ident
+        assert current.status() in ('running', 'sleeping', 'idle')
+        assert current.uids().real == current.uids().effective == os.getuid()
+        assert current._proc.exe() == facts['executable'] and current.ppid() == parent
+        assert current.create_time() == facts['created']
+        argv = current.cmdline()
+        assert argv and all(type(arg) is str for arg in argv)
+        birth = current._proc.create_time(monotonic=True)
+        assert birth == current._ident[1] > 0
+        if role == 'child':
+            assert birth == facts['kernel_created']
+        seals[role] = [birth, hashlib.sha256(json.dumps(argv).encode()).hexdigest(), row['isolation'], row['ports']]
+        if role in ('child', 'database'):
+            seals[role].append(row['sockets'])
+        if prior:
+            assert prior[role] == seals[role]
+        if adopted:
+            anchors.add(pid)
+    return seals
+
 result = []
 for process, item, exe, operation in rows:
     if item['pid'] in python_snapshots:
@@ -1437,6 +1503,8 @@ if census is not None:
     # The same controller can concurrently own isolated bundled Python
     # readbacks alongside Electron. Only ordinary immediate Python rows qualify.
     anchors = {root_pid}
+    if recovery is not None:
+        recovery_seals = recovery_inventory(live, anchors)
     for pid, row in live.items():
         if row['ppid'] == controller and pid != root_pid:
             assert row['executable'] == python_path == census[pid][1]['exe'] and 'trace_startup' not in row
@@ -1450,6 +1518,8 @@ if census is not None:
 assert not python_snapshots
 assert all(row['ppid'] not in trace_pids for row in result + database_rows)
 output = dict(rows=result + database_rows, singleton_refreshes=singleton_refreshes, maintenance_absences=maintenance_absences)
+if recovery is not None:
+    output['recovery'] = recovery_seals
 if mysql_absences:
     output['mysql_absences'] = mysql_absences
 if project_absences:
@@ -1490,12 +1560,12 @@ for row in records:
         raise RuntimeError('Recorded trace ABI PID remains or was reused')
     try:
         p = psutil.Process(row['pid'])
-        if row.get('mysql_quit') or row.get('project_quit'):
+        if row.get('mysql_quit') or row.get('project_quit') or row.get('recovery_child'):
             raise RuntimeError('Recorded database or project PID remains or was reused')
         if p.create_time() == row['created']:
             alive.append({'pid': row['pid'], 'created': row['created']})
     except psutil.NoSuchProcess as error:
-        if (row.get('mysql_quit') or row.get('project_quit')) and type(error) is not psutil.NoSuchProcess:
+        if (row.get('mysql_quit') or row.get('project_quit') or row.get('recovery_child')) and type(error) is not psutil.NoSuchProcess:
             raise RuntimeError('Recorded database or project PID exit unconfirmed') from None
         if row.get('database_identity') and isinstance(error, psutil.ZombieProcess):
             raise RuntimeError('Database identity helper exit unconfirmed') from None
@@ -1515,16 +1585,27 @@ const DATABASE_SOURCE=Object.freeze({
   mysql_sha256:'8ce6c92193bcb455ed8c2b87b4b24a58eff5256714cd34331abeafcdd9509d0e',
 });
 // Distinct by reference only. Identical discovery and isolation rules.
+const RECOVERY_DATABASE_SOURCE=Object.freeze({...DATABASE_SOURCE});
 const BARRIER_DATABASE_SOURCE=Object.freeze({...DATABASE_SOURCE});
 async function databaseIdentityPolicy(gate,bundle,maskPrerequisites,verifiedRuntime) {
-  const barrier=gate.version===7;
+  const recovery=gate.version===8,barrier=gate.version===7||recovery;
   if(barrier){
     const {source_runtime:pin,driver}=gate.import_barrier||{};
-    if(gate.format!=='disco-organization-execution-gate'||gate.scenario!=='import-barrier-feasibility-v1'||
+    if(gate.format!=='disco-organization-execution-gate'||gate.scenario!==(recovery?'interrupted-import-recovery-v1':'import-barrier-feasibility-v1')||
        gate.parent_review!=='approved'||gate.status!=='passed'||!gate.quiet_window_reference||
        !(Date.parse(gate.valid_until)>Date.now())||!verifiedRuntime||pin?.version!=='3.11.13'||
        pin.psutil_version!=='7.2.2'||driver?.name!=='pymysql'||driver.version!=='1.2.3')return null;
-    assert.deepEqual(gate.control_authority,['owned-import-advisory-lock','scoped-import-wait-observation']);
+    const authority=['owned-import-advisory-lock','scoped-import-wait-observation'];
+    if(recovery){
+      authority.push('single-owned-project-monitor-sigterm','recovery-health-and-drain','owned-native-database-retirement');
+      const refs=gate.recovery_prerequisites;
+      assert.ok(Array.isArray(refs)&&refs.length===2&&refs[0].path!==refs[1].path&&refs[0].sha256!==refs[1].sha256);
+      for(const ref of refs){
+        assert.deepEqual(Object.keys(ref).sort(),['path','sha256']);
+        assert.ok(path.isAbsolute(ref.path));assert.match(ref.sha256,/^[a-f0-9]{64}$/);
+      }
+    }
+    assert.deepEqual(gate.control_authority,authority);
     assert.deepEqual(verifiedRuntime,{python_sha256:pin.python_sha256,driver_version:driver.version,driver_files:driver.files});
   }
   if(gate.version===4){
@@ -1542,7 +1623,7 @@ async function databaseIdentityPolicy(gate,bundle,maskPrerequisites,verifiedRunt
     assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip','ordinary-ui-included-export']);
     assert.deepEqual(maskPrerequisites,gate.evidence.mask_roundtrip_pair);
   }
-  if(![2,3,4,5,6,7].includes(gate.version)||gate.candidate_commit!==DATABASE_SOURCE.source_commit||
+  if(![2,3,4,5,6,7,8].includes(gate.version)||gate.candidate_commit!==DATABASE_SOURCE.source_commit||
     gate.bundle_inventory_sha256!=='216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d')return null;
   const resources=path.join(bundle,'Contents/Resources');
   const check=async(file,hash)=>{
@@ -1559,7 +1640,7 @@ async function databaseIdentityPolicy(gate,bundle,maskPrerequisites,verifiedRunt
   }
   await check(path.join(resources,'runtime/python/bin/python3.11'),TRACE_SOURCE.python_sha256);
   await check(path.join(resources,'runtime/native/libdisco_trace_inflate.dylib'),TRACE_SOURCE.library_sha256);
-  return barrier?BARRIER_DATABASE_SOURCE:DATABASE_SOURCE;
+  return recovery?RECOVERY_DATABASE_SOURCE:barrier?BARRIER_DATABASE_SOURCE:DATABASE_SOURCE;
 }
 async function verifyDatabaseIdentity(row,rows,owner,observation){
   const proof=row.database_identity;
@@ -1633,8 +1714,12 @@ function verifyTraceStartup(row,rows,owner,observation) {
 
 class OwnedProcesses {
   #barrierTiming;
+  #recoveryEnabled;
+  #recovery;
+  #retired=false;
   constructor({python, bundle, home, preferences, userData, env, maintenance=null, databaseIdentity=null}) {
-    this.#barrierTiming=databaseIdentity===BARRIER_DATABASE_SOURCE;
+    this.#recoveryEnabled=databaseIdentity===RECOVERY_DATABASE_SOURCE;
+    this.#barrierTiming=databaseIdentity===BARRIER_DATABASE_SOURCE||this.#recoveryEnabled;
     if(this.#barrierTiming)databaseIdentity=DATABASE_SOURCE;
     assert.ok(databaseIdentity===null||databaseIdentity===DATABASE_SOURCE);this.databaseIdentity=databaseIdentity;
     Object.assign(this, {python, bundle, home, preferences, userData, env, maintenance});
@@ -1661,15 +1746,21 @@ class OwnedProcesses {
     if(this.databaseIdentity)observation.database_identity=this.databaseIdentity;
     if(this.rootPid&&this.maintenance&&this.databaseIdentity&&observation.phase==='work'){
       observation.trace_enabled=true;
+      if(this.#recovery)observation.recovery=this.#recovery;
       observation.prior_pids=[...this.records.values()].map(row=>row.pid);
     }
     if(this.#barrierTiming&&this.maintenance&&this.rootPid&&observation.phase==='quitting'&&observation.singletons.length)
       observation.barrier_quit=true;
-    if(this.rootPid&&this.mysqlInventory&&observation.phase==='quitting')observation.mysql_quit=this.mysqlPermit();
+    if(this.rootPid&&this.mysqlInventory&&!this.#retired&&observation.phase==='quitting')observation.mysql_quit=this.mysqlPermit();
     const {stdout} = await run(this.python, ['-I', '-B', '-c', PROBE, this.bundle, this.home,
       this.preferences, String(this.rootPid),String(this.rootCreated),JSON.stringify(this.maintenance),this.userData||'',
       JSON.stringify(observation)], {env:this.env, timeout:10000, maxBuffer:4*1024*1024});
     const result = JSON.parse(stdout);
+    const recovery=result.recovery;
+    if(observation.recovery){
+      assert.ok(recovery&&recovery.app&&recovery.root);
+      delete result.recovery;
+    }
     let disappearance=null;
     const projectMissing=Object.hasOwn(result,'project_absences');
     if(projectMissing||Object.hasOwn(result,'mysql_absences')){
@@ -1706,6 +1797,11 @@ class OwnedProcesses {
     assert.deepEqual(Object.keys(result).sort(),['maintenance_absences','rows','singleton_refreshes']);
     assert.ok(Array.isArray(result.maintenance_absences)&&result.maintenance_absences.length<=16,'Bounded maintenance absence records required');
     const rows=result.rows;assert.ok(Array.isArray(rows)&&Array.isArray(result.singleton_refreshes));
+    if(this.#retired){
+      const gone=[this.#recovery.monitor.pid,this.#recovery.child.pid,this.#recovery.database.pid];
+      assert.ok(![...rows,...result.maintenance_absences].some(row=>gone.includes(row.pid)||gone.includes(row.ppid)),
+        'Retired recovery PID reappeared');
+    }
     if(this.projectAbsences.length){
       const event=this.projectAbsences[0],gone=new Set([event.pid,event.database_pid]);
       assert.ok(![...rows,...result.maintenance_absences].some(row=>gone.has(row.pid)||gone.has(row.ppid)),'Project or database PID reappeared');
@@ -1775,7 +1871,10 @@ class OwnedProcesses {
       for(const row of rows){
         const previous=prior.get(row.pid);
         if(!previous)continue;
-        assert.ok(previous.created===row.created&&previous.ppid===row.ppid&&previous.executable===row.executable&&
+        const permit=observation.recovery;
+        const adopted=permit?.seals&&!this.#retired&&previous.ppid===permit.monitor.pid&&row.ppid===1&&
+          [permit.child.pid,permit.database.pid].includes(row.pid)&&!rows.some(r=>r.pid===permit.monitor.pid);
+        assert.ok(previous.created===row.created&&(previous.ppid===row.ppid||adopted)&&previous.executable===row.executable&&
           previous.maintenance_operation===row.maintenance_operation&&!!previous.trace_startup===!!row.trace_startup&&
           !!previous.database_identity===!!row.database_identity,'Owned process identity or role changed');
       }
@@ -1817,6 +1916,17 @@ class OwnedProcesses {
       }
       this.records.set(`${row.pid}:${row.created}`, row);
       this.retainEndpoints(row);
+    }
+    if(observation.recovery){
+      const permit=observation.recovery;
+      for(const role of ['app','root','monitor','child','database']){
+        const row=rows.find(r=>r.pid===permit[role].pid);
+        assert.equal(!!row,!!recovery[role]);
+        if(!permit.seals)assert.ok(row);
+        else if(row)assert.deepEqual(recovery[role],permit.seals[role]);
+      }
+      if(permit.seals)assert.equal(recovery.reaper,permit.seals.reaper);
+      permit.seals=recovery; // A missing role can never return.
     }
     this.maintenanceAbsences.push(...result.maintenance_absences);
     if(disappearance)(projectMissing?this.projectAbsences:this.mysqlAbsences).push(disappearance);
@@ -1946,6 +2056,60 @@ class OwnedProcesses {
     if(this.mysqlInventory)assert.deepEqual(this.mysqlInventory,sealed);
     this.mysqlInventory=sealed;
   }
+  async armRecovery(binding,child,jobUuid){
+    if(this.pending)await this.pending;
+    assert.ok(this.#recoveryEnabled&&!this.#recovery&&this.maintenance&&this.observationPhase==='work');
+    assert.deepEqual(this.errors,[]);
+    const {proof}=this.mysqlInventory;
+    assert.equal(proof.session,this.observationSession);
+    assert.equal(proof.root.pid,this.rootPid);assert.equal(proof.root.created,this.rootCreated);
+    assert.equal(binding.bundle,this.bundle);assert.equal(binding.user_data,this.userData);
+    const digest=value=>createHash('sha256').update(value).digest('hex');
+    assert.equal(digest(binding.session_id),proof.service_session_sha256);
+    assert.match(jobUuid,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+    const python=path.join(this.bundle,'Contents/Resources/runtime/python/bin/python3.11');
+    const permit={jobUuid,session:binding.session_id};
+    for(const [role,facts,executable] of [['app',proof.root,path.join(this.bundle,'Contents/MacOS/Disco')],
+      ['root',proof.service,python],['monitor',proof.project,python],
+      ['database',proof.child,path.join(this.bundle,'Contents/Resources/runtime/mysql/bin/mysqld')]]){
+      const {ppid,...identity}=facts;
+      assert.deepEqual(binding[role],{...identity,executable});
+      permit[role]={...facts,executable};
+    }
+    assert.equal(permit.app.ppid,process.pid);
+    assert.equal(permit.root.ppid,permit.app.pid);assert.equal(permit.monitor.ppid,permit.root.pid);
+    assert.equal(permit.database.ppid,permit.monitor.pid);
+    assert.equal(child.executable_path_sha256,digest(python));
+    assert.ok(Number.isInteger(child.pid)&&child.pid>1&&child.pid<2**31&&Number.isFinite(child.created)&&
+      child.created>=permit.database.created&&Number.isFinite(child.kernel_created)&&child.kernel_created>0);
+    permit.child={pid:child.pid,created:child.created,kernel_created:child.kernel_created,ppid:permit.monitor.pid,executable:python};
+    assert.equal(new Set([permit.app,permit.root,permit.monitor,permit.child,permit.database].map(r=>r.pid)).size,5);
+    this.#recovery=permit;
+    try{
+      await this.capture();
+      assert.ok(permit.seals);
+      assert.deepEqual(this.errors,[]);
+    }catch(error){this.observationFailed(error);throw error;}
+  }
+  async completeRecovery(retirement){
+    if(this.pending)await this.pending;
+    const permit=this.#recovery;
+    assert.ok(permit?.seals&&!this.#retired&&this.observationPhase==='work');
+    assert.deepEqual(this.errors,[]);
+    const {progress_sha256,monitor_job_sha256}=retirement;
+    for(const digest of [progress_sha256,monitor_job_sha256])assert.match(digest,/^[a-f0-9]{64}$/);
+    assert.deepEqual(retirement,{job_uuid:permit.jobUuid,progress_sha256,monitor_job_sha256,
+      child_absent:true,lease_acquired:true,authorization_status:409,drain_status:409,
+      database_pid:permit.database.pid,clean_shutdown:true,database_absent:true,stale_service_removed:true,
+      project_uuid:this.mysqlInventory.projectUuid,session_id:permit.session});
+    try{
+      const rows=await this.capture();
+      const gone=[permit.monitor.pid,permit.child.pid,permit.database.pid];
+      assert.ok(!rows.some(row=>gone.includes(row.pid)||gone.includes(row.ppid)));
+      assert.deepEqual(this.errors,[]);
+      this.#retired=true;
+    }catch(error){this.observationFailed(error);throw error;}
+  }
   mysqlPermit(){
     const {proof,sockets,project,projectUuid,projectSockets}=this.mysqlInventory;
     assert.ok(project===path.join(this.home,'projects/synthetic-project')&&typeof projectUuid==='string'&&projectUuid.length===36);
@@ -1986,9 +2150,11 @@ class OwnedProcesses {
   async assertExited() {
     await this.stopObservation();
     assert.deepEqual(this.errors, [], 'Process observation incomplete');
+    assert.ok(!this.#recovery||this.#retired,'Recovery retirement unconfirmed');
     // Pass PID/creation identities and only the stricter exit flag by stdin.
     const input = JSON.stringify([...this.records.values()].map(({pid,created,database_identity,trace_startup}) =>
       ({pid,created,...(trace_startup?{trace_startup:true}:{}),...(database_identity?{database_identity:true}:{}),
+        ...(this.#recovery?.child.pid===pid?{recovery_child:true}:{}),
         ...(this.mysqlInventory?.proof.child.pid===pid?{mysql_quit:true}:{}),
         ...(this.mysqlInventory?.proof.project.pid===pid?{project_quit:true}:{})})));
     const {stdout}=await run(this.python,['-I','-B','-c',EXIT_PROBE],{env:this.env,input});

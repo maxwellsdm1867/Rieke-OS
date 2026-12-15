@@ -68,7 +68,7 @@ test('v1 retains its single clean source requirement',async t=>{
 });
 
 test('unknown versions are refused before any source lookup',async()=>{
-  for(const version of [0,8,'2','3','4','7',null])await assert.rejects(
+  for(const version of [0,9,'2','3','4','7','8',null])await assert.rejects(
     verifySourceBindings({format:'disco-organization-execution-gate',version},'/does-not-exist'),
     /Unsupported organization execution gate version/);
 });
