@@ -1,5 +1,6 @@
 """Inert controls for versioned offline evidence admission."""
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -44,6 +45,38 @@ class Admission(unittest.TestCase):
         with self.assertRaises(ValueError):
             coverage.Evidence(self.root).read('alias')
 
+    def test_duplicate_inode_and_bounds(self):
+        store = coverage.Evidence(self.root)
+        store.read('sample')
+        other = self.root/'other'
+        other.write_bytes(self.raw)
+        with patch.object(store, 'open_regular', return_value=self.file.open('rb')):
+            with self.assertRaisesRegex(ValueError,'inode'):
+                store.read('other')
+        store = coverage.Evidence(self.root)
+        store.total = 128 * 1024 * 1024
+        with self.assertRaisesRegex(ValueError,'byte limit'):
+            store.read('sample')
+        store = coverage.Evidence(self.root)
+        store.paths.update(str(i) for i in range(513))
+        with self.assertRaisesRegex(ValueError,'excessive'):
+            store.read('sample')
+        with patch.object(coverage,'LIMIT',2), self.assertRaisesRegex(ValueError,'artifact'):
+            coverage.Evidence(self.root).read('sample')
+
+    def test_fifo_and_ancestor(self):
+        os.mkfifo(self.root/'pipe')
+        with self.assertRaises((OSError, ValueError)):
+            coverage.Evidence(self.root).read('pipe')
+        (self.root/'alias').symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            coverage.Evidence(self.root).read('alias/sample')
+        with self.assertRaises(OSError):
+            coverage.Evidence.open_regular(self.root/'alias/sample')
+        (self.root/'leaf').symlink_to(self.file)
+        with self.assertRaises(OSError):
+            coverage.Evidence.open_regular(self.root/'leaf')
+
     def test_json_controls(self):
         for value in (b'{"x":2,"x":3}', b'1e999', b'NaN', b'['*55+b']'*55, b'\xff'):
             with self.assertRaises(ValueError):
@@ -65,6 +98,10 @@ class Admission(unittest.TestCase):
                 return coverage.validate(policy,target,validator_sha256='validator',profile=profile)
             with patch.object(coverage,'cohort',return_value=({},[],'')):
                 self.assertEqual(run()['status'],'blocked')
+                doc['version'] = float(version)
+                with self.assertRaisesRegex(ValueError,'policy'):
+                    run()
+                doc['version'] = version
                 doc['units']['unit'] = [self.refs]
                 with self.assertRaises(KeyError):
                     run()

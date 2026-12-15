@@ -111,7 +111,11 @@ The manifest pins each exact set by digesting the logical name to SHA-256 map,
 so moving the archive preserves identity. Common names are inventory, pair,
 first- and second- prefixed fixture-receipt.json, synthetic.h5 and oracle.json,
 and the five package checks with .json suffixes (mapped_checks, source_closure,
-assembled_closure, native_audit, relocated_imports). Run names are receipt, gate,
+assembled_closure, native_audit, relocated_imports). Common references C.1,
+C.2, D1.1 and D1.2 preserve the original writer and barrier receipts used
+to authorize later gates. The scored pairs have their own evidence.
+
+Run names are receipt, gate,
 parent-approval, spec-review, standards-review, scientific-review, controller-exit,
 postexit-audit, cleanup-result and invocation. Use native/ plus the original
 relative names of the remaining non-PNG evidence, excluding the shared inventory.
@@ -121,19 +125,27 @@ Supply every unit key from the selected manifest with its two reference maps.
 A missing or partial pair blocks the profile. A missing unit may use
 `{"missing":"reason"}`. Unrecognized, altered, failed or duplicated evidence
 fails validation. Each file is bounded at 16 MiB. Up to 512 artifacts plus the
-expectation may occupy 128 MiB total. The original v3 cohort contains 351
-artifacts totaling 28,068,663 bytes before the expectation. Exit codes are 0
+expectation may occupy 128 MiB total. The original v3 cohort contains 371
+artifacts totaling 49,997,971 bytes before the expectation. Exit codes are 0
 for the specified coverage, 2 for blocked and 1 for invalid input.
 
 [Coverage](../../tools/scientific_scenario_coverage.py) binds the package,
 fixtures, reviews and selection witnesses. [Lifecycle](../../tools/scientific_scenario_runs.py)
 checks process records. [Readbacks](../../tools/scientific_scenario_readbacks.py)
 checks masks and exports. [Recovery](../../tools/scientific_scenario_recovery.py)
-checks the writer and import evidence. Full exports retain checker results and
-hashes. Included-only exports additionally retain SQLite and MAT bytes. The
+checks the writer and import evidence. Full exports require the original
+native/full.sqlite and native/full.mat bytes alongside checker results and
+hashes. Included-only exports also require both original files. The
 validator performs no numerical replay. The interrupted case requires an
 explicit first-exit warning, previous view retention, successful reopen,
 committed data with follow-up reconciliation pending and a clean final Quit.
+
+During shutdown a historical database process can identify its parent
+monitor after listener retirement. A version probe cannot stand in for
+that process. A singleton refresh requires one recorded exit notification
+with a 100 ms timeout, or 180 ms for barrier and recovery runs with a
+15 ms settle interval. These are observation settings, not latency targets.
+
 A passing report cannot establish latest-view saving during a fault, performance,
 authorship independence or release readiness. Future cohorts require new
 independent evidence selection and review of every changed digest.

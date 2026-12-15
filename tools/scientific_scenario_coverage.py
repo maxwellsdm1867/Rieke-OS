@@ -56,6 +56,7 @@ class Evidence:
     def __init__(self, root):
         self.root = root.absolute()
         self.paths = set()
+        self.files = set()
         self.total = 0
 
     @staticmethod
@@ -83,6 +84,9 @@ class Evidence:
             before = os.fstat(f.fileno())
             require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and
                     0 < before.st_size <= LIMIT, 'invalid artifact')
+            identity = (before.st_dev, before.st_ino)
+            require(identity not in self.files, 'artifact inode already referenced')
+            self.files.add(identity)
             self.total += before.st_size
             require(self.total <= 128 * 1024 * 1024, 'cohort exceeds byte limit')
             raw = f.read(before.st_size + 1)
@@ -125,6 +129,12 @@ def cohort(data, manifest):
         oracles.append(oracle)
     for label in ('uuid', 'stream_uuid'):
         require(len({e[label] for oracle in oracles for e in oracle['epochs']}) == 126, 'identity collision')
+    for prefix, gate_version in [('C.', 4), ('D1.', 7)]:
+        for i in (1,2):
+            prior = decode(data[prefix+str(i)])
+            require(prior['execution_gate_version'] == gate_version and prior['status'] == 'passed'
+                    and prior['failures'] == [] and prior['candidate_commit'] == manifest['candidate_commit']
+                    and prior['bundle_inventory_sha256'] == bundle, 'historical prerequisite')
     return pair, oracles, runtime['sha256']
 
 
@@ -252,8 +262,14 @@ def check_run(unit, data, selected, manifest, common, pair, oracles, identities)
         recovery.validate_recovery(unit, receipt, gate, artifacts)
 
     def previous(prefix, refs):
-        group, = [rows for k, rows in manifest['units'].items() if k.startswith(prefix)]
-        require([x['receipt'] for x in group] == [x['sha256'] for x in refs], 'prerequisite pair')
+        if prefix == 'A.':
+            group = manifest['units']['A.mask-json-roundtrip']
+            pins = [x['receipt'] for x in group]
+        else:
+            # The approved gates cite the original feasibility pair. Fresh
+            # export repetitions never replace those historical references.
+            pins = [sha(common[prefix+str(i)]) for i in (1,2)]
+        require(pins == [x['sha256'] for x in refs], 'prerequisite pair')
 
     if unit.startswith('B.'):
         previous('A.', receipt['mask_prerequisites'])
@@ -276,6 +292,7 @@ def validate(manifest_path, expected, *, validator_sha256, profile):
     manifest = decode(policy)
     require(set(target) == {'format','version','profile','manifest_sha256','validator_sha256','common','units'}
             and target['format'] == 'disco-scientific-scenario-expectation'
+            and type(target['version']) is int and type(manifest['version']) is int
             and target['version'] == version == manifest['version'] and target['profile'] == profile
             and profile in manifest['profiles'] and target['manifest_sha256'] == sha(policy)
             and target['validator_sha256'] == validator_sha256 and set(target['units']) == set(manifest['units']),
@@ -313,6 +330,6 @@ def validate(manifest_path, expected, *, validator_sha256, profile):
                 common_sha256={key:sha(value) for key,value in common.items()},
                 independent_review='not-performed', limits=[
                     'Validates retained assertions and hashes only. No numerical replay or release approval.',
-                    'Full export readbacks retain checker results. Included-only outputs also retain raw bytes.',
+                    'Raw SQLite and MAT files are hashed against checker results. No database or MATLAB loader is invoked.',
                     'Interrupted recovery preserves the previous view. Latest view save and import follow-up remain unconfirmed.'
                 ])

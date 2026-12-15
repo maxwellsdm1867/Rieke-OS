@@ -1,7 +1,7 @@
 {
   "bundle_inventory_sha256": "216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d",
   "candidate_commit": "bb69c7ecc26a7db78d6192bedef2009fa41c051d",
-  "common": "4e17148fff0641c9498ece4b7ee9caddb0f6c5a93c2624341ecf1265f98367b8",
+  "common": "6b5f982b05d8ce124d9eb9d8585823fcd940ba44c030db12dccbe61063ff14fc",
   "format": "disco-scientific-scenarios",
   "profiles": [
     "agent-native-feasibility-v2",
@@ -39,30 +39,30 @@
     ],
     "C.active-writer-drain": [
       {
-        "artifacts": "5a15562495aac0b45d73441412ccf60454af7ecf23c601cab4995b03eccedb51",
-        "gate": "19be66f19ad3d371acf255ac828cb6f93bfc7c335e63fbf78fa16135083a5e66",
-        "harness": "f9a9ff1f708bd0f8be4a0356e557d391389fa030",
-        "receipt": "b4d6651a85b17fd083c10fef2430239872b4078017296c1876211b4b293604ea"
+        "artifacts": "a923b2c862329a4fa8d9bdd014505c7547274a403686e76953d96ae45db3323f",
+        "gate": "c38f7c577b1a0955bfec3ee112be3d0d2a9c2619ed6cbbefe57fae7979e64863",
+        "harness": "7ea1cc40798acbcda079b05ecff60d3b1c5feb27",
+        "receipt": "b620c41a8a4a7fbe1839aefd384a2ee0c8008dc3d45c9fa8d17e11c2df3faeed"
       },
       {
-        "artifacts": "1ad80fe11401cc6b8b898e940b3c923e9e76166a7c62b615cfa8596dc83d0f5c",
-        "gate": "4e840d34522ca4a0bfc78b6e08f74fc5a12ee7cbb6b815212bbc2f4cf375fa82",
-        "harness": "f9a9ff1f708bd0f8be4a0356e557d391389fa030",
-        "receipt": "bb1914dc5d2ad3473f2d64981fe183d813f8ee9509a411723ec4e652ae4ff3ec"
+        "artifacts": "3dee591db9cd7d4f392ad78949a44567788920f142123621da76e93cf1624463",
+        "gate": "c18010a2ffd6b9fbe574e2ac2b93b6e355df022da43cc281c2c2aeebca3df990",
+        "harness": "7ea1cc40798acbcda079b05ecff60d3b1c5feb27",
+        "receipt": "8e3ae1eb5ad1af01b83fb7edac92f40e2921bfca2f89064131ab39ad9e4606d5"
       }
     ],
     "D1.import-barrier-feasibility": [
       {
-        "artifacts": "139740154c4b9deb34eb09399ed5806efc2589bd2bf1f08bb28b19e1583b8621",
-        "gate": "74b93d9dd02b5bc33816ef4366238edb3ee7693dbbff48f13b4566c23a93dd4e",
-        "harness": "7bf31f285c4d81622efea5963c72aa4e271aee5d",
-        "receipt": "957320f718ee4130216f08f5c2b817cb1138567f91af06337e58e4f3b181016a"
+        "artifacts": "2452b889603043ee98783fdc6e327f34fd47f4ec600eedf4d872b5c74b9a6de2",
+        "gate": "d5d8df75c225dc6116f573f91c9002828bf2e3f3432fb1c67436a7fece207476",
+        "harness": "7ea1cc40798acbcda079b05ecff60d3b1c5feb27",
+        "receipt": "385ce966b7aa767d8a72e3ce5f921129e6425b80e0a4f20cc74571b25120b165"
       },
       {
-        "artifacts": "3cc5d3e5446139f7647d3bc486c3ce2c88d1e224413bd03fe3b7a1c78bb28117",
-        "gate": "1a111b097a3fa93874b942db9365d87c3250de161ba3e5fadfd0b11fdc576856",
-        "harness": "7bf31f285c4d81622efea5963c72aa4e271aee5d",
-        "receipt": "32292860658b7451c1c5a9e1f57b41d882a7be6f2fc46a230267124ec45db43b"
+        "artifacts": "eb64dbe12a1d054ad7ea79e1281377917f817a46f8b864c3fe334e4fd85bb39b",
+        "gate": "e241f8409103fdde54876700d9f26ff70727a9baf6b019710000aad485b3b25f",
+        "harness": "7ea1cc40798acbcda079b05ecff60d3b1c5feb27",
+        "receipt": "819b11717d92f7d943555bf8a4a7c7ccc078ce7149a2cb37101fba83f40fd5f9"
       }
     ],
     "Task05.live-selection-frozen-browse": [
@@ -81,16 +81,16 @@
     ],
     "organization-baseline": [
       {
-        "artifacts": "3766d7d5b9a3ca79a8d6b89d45e75e830d7b2247e46359f3a06b9ff71e04a154",
-        "gate": "34262a0205e0201683ec21677fd8ab87eedd2e696f27e57058d84554ac21ba6e",
-        "harness": "d27c5aeea32ed00675fae97dc9d4747d16c2f2ec",
-        "receipt": "aa7addaafb848060fff9858e508c87058a7ca0a71bb2a96efdd1a4acf3fbadd4"
+        "artifacts": "1581056596e103077ee45f392c9be42bf6c772f402daeac0528be7fe59817d9a",
+        "gate": "ee1d30215abad93ef3b2bea0376285d1035c27c24d114e70a60564f7fd4fe1e2",
+        "harness": "7ea1cc40798acbcda079b05ecff60d3b1c5feb27",
+        "receipt": "02753260459c9faec16622427e666918cb1f4260ac09acf5bcbcf564be26f632"
       },
       {
-        "artifacts": "0fcbda73e2a7cb02d3afb72de3f05d1d7a5495d3662cd64c62a304cfd94c72ae",
-        "gate": "8e328ae901b9a64c05c21f1e9ef84aac5d276f71aa46df1e01fcdc624236aec9",
-        "harness": "d27c5aeea32ed00675fae97dc9d4747d16c2f2ec",
-        "receipt": "dd545641307243875be75fb99ca732791ca45ce3b67ca5e4bd63bb5c12871145"
+        "artifacts": "28ca8a4f0e41de9edc496f26c7fefac09e1c857f8148621e0cc39b12e32290e0",
+        "gate": "0c03097454af9bb4eaaed77844df4b9efb2f6311de4d94cc4c4eb83920d23d90",
+        "harness": "7ea1cc40798acbcda079b05ecff60d3b1c5feb27",
+        "receipt": "143bedef2444ef654e4b9024f5fd16abf669627c803ba8a20771ef17e8b28730"
       }
     ]
   },

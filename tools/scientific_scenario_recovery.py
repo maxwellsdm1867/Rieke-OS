@@ -223,7 +223,15 @@ def _witness(r, session, project, step, events, recovery):
     _require(database["executable"].endswith("/mysqld"))
     parent = 1 if recovery else monitor["pid"]
     _match(database, ppid=parent)
-    _match(child, ppid=parent, executable=monitor["executable"])
+    # A periodic inventory can end with the last pre-exit importer row.
+    # Only the synchronous fault witness below can establish adoption.
+    if recovery and child["ppid"] == monitor["pid"]:
+        _match(events[2]["fault"], child_pid=child["pid"], monitor_pid=monitor["pid"],
+               child_reparented=True, monitor_absent=True, descriptor_verified=True)
+        _match(events[2]["retirement"], child_absent=True, lease_acquired=True)
+        _match(child, ppid=monitor["pid"], executable=monitor["executable"])
+    else:
+        _match(child, ppid=parent, executable=monitor["executable"])
     _match(witness["child"], created=child["created"], kernel_created=child["created"],
            executable_path_sha256=_digest(child["executable"].encode()))
     _match(r["import_barrier"], child=witness["child"])

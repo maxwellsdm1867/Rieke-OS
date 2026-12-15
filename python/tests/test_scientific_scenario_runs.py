@@ -122,6 +122,49 @@ class ScenarioRuns(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '^invalid_scenario_run$'):
                     runs.validate_run('organization-baseline', *args)
 
+    def test_version_probe_needs_distinct_owned_supervisor(self):
+        sample = _fixture()
+        r = sample[0]
+        rows = r['process_sessions'][0]['records']
+        extra = dict(rows[3], pid=2400, created=2400, version_probe=True,
+                     executable=r['runtime_generation']['bundle']+runs._DB, ports=[], sockets=[], listeners=[])
+        rows.append(extra)
+        r['checks'][11]['evidence']['recorded_processes'] += 1
+        runs.validate_run('organization-baseline', *sample)
+        for change in (dict(ppid=2000),dict(ppid=2400),dict(version_probe=1),dict(sockets=['unexpected'])):
+            rows[-1] = dict(extra, **change)
+            with self.assertRaises(ValueError):
+                runs.validate_run('organization-baseline', *sample)
+
+    def test_exit_witnesses_require_exact_root_project_and_child(self):
+        sample = _fixture()
+        rows = sample[0]['process_sessions'][0]['records']
+        q = sample[0]['checks'][11]['evidence']
+        root,service,monitor,db = rows[:4]
+        session = _id(777)
+        event = dict(session=session, pid=monitor['pid'], ppid=service['pid'], created=monitor['created'],
+                     parent_created=service['created'], verified_missing=True, timeout_ms=200, elapsed_ms=22,
+                     registry_timing='replacement-notified',database_pid=db['pid'],database_created=db['created'],
+                     database_verified_missing=True)
+        q['project_absences'] = [event]
+        runs.validate_run('organization-baseline', *sample)
+        for key,value in [('database_pid',root['pid']),('database_verified_missing',False),('elapsed_ms',250)]:
+            q['project_absences'] = [{**event,key:value}]
+            with self.assertRaises(ValueError):
+                runs.validate_run('organization-baseline', *sample)
+        del q['project_absences']
+        proof = root['chromium_singleton_sockets'][0]
+        identity = {k:root[k] for k in ('pid','ppid','created','executable')}
+        prior = dict(proof,**identity,session=session)
+        q['singleton_refreshes'] = [dict(identity,profile_link=proof['profile_link'],session=session,
+            prior_singleton=prior,refresh_count=1,exit_notification=dict(result='exit-notified',timeout_ms=100),
+            historical_endpoints={k:root[k] for k in ('ports','listeners','sockets')},
+            refresh_endpoints=None,status='fresh-root-absent')]
+        runs.validate_run('organization-baseline', *sample)
+        q['singleton_refreshes'][0]['exit_notification']['result']='timeout'
+        with self.assertRaises(ValueError):
+            runs.validate_run('organization-baseline', *sample)
+
     def test_other_unit_cannot_relabel_baseline(self):
         for unit in list(runs._UNITS)[1:] + ['unknown']:
             with self.assertRaises(ValueError):
@@ -132,10 +175,10 @@ class ScenarioRuns(unittest.TestCase):
         q = r['checks'][11]['evidence']
         by_pid = {x['pid']: x for x in r['process_sessions'][0]['records']}
         with self.assertRaises(ValueError):
-            runs._shutdown(q, by_pid, set(q['ports']), by_pid[2002], True)
+            runs._shutdown(q, by_pid, set(q['ports']), by_pid[2002], True, by_pid[2000], True)
         q.update(fault_exit={}, root_service_record_removed=False)
         with self.assertRaises(ValueError):
-            runs._shutdown(q, by_pid, set(q['ports']), by_pid[2002], False)
+            runs._shutdown(q, by_pid, set(q['ports']), by_pid[2002], False, by_pid[2000], False)
         q['root_service_record_removed'] = True
         with self.assertRaises(ValueError):
-            runs._shutdown(q, by_pid, set(q['ports']), by_pid[2002], True)
+            runs._shutdown(q, by_pid, set(q['ports']), by_pid[2002], True, by_pid[2000], True)

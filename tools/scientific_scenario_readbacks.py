@@ -1,7 +1,7 @@
 """Verify retained scenario readbacks without opening any recorded filesystem path.
 
-Full63 receipts retain independent checker JSON and export digests only.
-Included-only evidence also retains SQLite/MAT bytes. Neither is re-executed.
+Full63 and included-only exports require retained SQLite/MAT bytes bound to
+the recorded independent checker results. Numerical checks are not re-executed.
 """
 import hashlib
 import json
@@ -123,6 +123,11 @@ def exports(check, included):
     return {suffix + '_sha256': formats[fmt]['sha256'] for fmt, suffix in FORMATS.items()}
 
 
+def verify_export_bytes(raw, item, ext):
+    require(len(raw) == item['size'] and sha(raw) == item['sha256'])
+    require(raw.startswith(b'SQLite format 3\x00' if ext == 'sqlite' else b'MATLAB 5.0 MAT-file'))
+
+
 def full(check, artifacts, imp, recovered):
     expected = dict(status='passed', epochs=63, all_samples_exact=True, sqlite_integrity=True,
                     sqlite_group_tag_membership=True, mat_group_tag_membership=True, mat_plain_file=True,
@@ -143,7 +148,9 @@ def full(check, artifacts, imp, recovered):
         same(page['epoch_ids'], [page['epoch_uuid']])
         positive(page['renderer_request_id'])
         digest(page['revision'])
-    require(set(artifacts) == {n + '.json' for n in names})
+    require(set(artifacts) == {'full.sqlite', 'full.mat'} | {n + '.json' for n in names})
+    for fmt, ext in FORMATS.items():
+        verify_export_bytes(artifacts['full.' + ext], check['export']['formats'][fmt], ext)
     for name in names:
         same(check[name], expected)
         same(decode(artifacts[name + '.json']), expected)
@@ -300,9 +307,7 @@ def inclusion(take, receipt, gate, check, imp, phase, files, expected, result, i
     formats = {}
     for fmt, ext in FORMATS.items():
         item = check['included-export']['formats'][fmt]
-        raw = get(item['filename'])
-        require(sha(raw) == item['sha256'] and len(raw) == item['size'])
-        require(raw.startswith(b'SQLite format 3\x00' if ext == 'sqlite' else b'MATLAB 5.0 MAT-file'))
+        verify_export_bytes(get(item['filename']), item, ext)
         formats[fmt] = dict(format=fmt, dataset_uuid=item['dataset_uuid'], event_uuid=item['event_uuid'],
                             epoch_count=61, artifact_sha256=item['sha256'], filename=item['filename'])
     checker = gate['harness_files']['tools/organization_e2e_readback.py']

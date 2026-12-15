@@ -138,10 +138,11 @@ def _launcher(launcher, shutdown, root):
     _need(sum(line['bytes'] for line in lines) == launcher['output_bytes'])
 
 
-def _shutdown(q, by_pid, ports, monitor, fault):
+def _shutdown(q, by_pid, ports, monitor, fault, root, barrier):
     _keys(q, 'recorded_processes ports listeners sockets_removed pid_creation_time_verified '
           'actual_child_preferences_verified singleton_refreshes maintenance_absences runtime_admission_retired '
           'exit_code root_service_record_removed quit_transport_errors' + (' fault_exit' if fault else '')
+          + (' project_absences' if 'project_absences' in q else '')
           + (' mysql_absences' if 'mysql_absences' in q else ''))
     _true(q, 'pid_creation_time_verified actual_child_preferences_verified runtime_admission_retired')
     _need(q['root_service_record_removed'] is (not fault) and _integer(q['exit_code'], 0, 0))
@@ -150,7 +151,40 @@ def _shutdown(q, by_pid, ports, monitor, fault):
     # Chromium and MySQL each retain their short and canonical socket paths.
     aggregate = _ports(q)
     _need(len(aggregate) == 5 and ports <= aggregate and _integer(q['sockets_removed'], 4, 4))
-    _need(q['singleton_refreshes'] == q['maintenance_absences'] == [])
+    _need(q['maintenance_absences'] == [] and type(q['singleton_refreshes']) is list)
+    if q['singleton_refreshes']:
+        event, = q['singleton_refreshes']
+        _keys(event, 'pid created ppid executable profile_link session prior_singleton historical_endpoints '
+                     'refresh_count exit_notification refresh_endpoints status' +
+              (' settle_ms elapsed_ms' if barrier else ''))
+        if barrier:
+            _need(_integer(event['settle_ms'], 15, 15) and _integer(event['elapsed_ms'],15,249),
+                  'singleton settle')
+        _uuid(event['session'])
+        proof, = root['chromium_singleton_sockets']
+        expected = dict(proof, session=event['session'], **{k:root[k] for k in ('pid','created','ppid','executable')})
+        _need(event['prior_singleton'] == expected and all(event[k] == expected[k] for k in
+              ('pid','created','ppid','executable','profile_link')), 'singleton identity')
+        _need(event['status'] == 'fresh-root-absent' and event['refresh_endpoints'] is None
+              and event['exit_notification'] == dict(result='exit-notified',timeout_ms=180 if barrier else 100)
+              and _integer(event['refresh_count'],1,1), 'singleton exit')
+        endpoints = event['historical_endpoints']
+        _keys(endpoints, 'ports listeners sockets')
+        _need(_ports(endpoints) <= aggregate and endpoints['sockets'] == [proof['socket']])
+    if 'project_absences' in q:
+        _need(not fault and type(q['project_absences']) is list)
+        event, = q['project_absences']
+        _keys(event, 'session pid ppid created parent_created verified_missing timeout_ms elapsed_ms '
+                     'registry_timing database_pid database_created database_verified_missing')
+        _uuid(event['session'])
+        _true(event,'verified_missing database_verified_missing')
+        db = by_pid[event['database_pid']]
+        _need(event['pid'] == monitor['pid'] == db['ppid'] and event['created'] == monitor['created']
+              and event['ppid'] == monitor['ppid'] and event['parent_created'] == by_pid[monitor['ppid']]['created']
+              and db['created'] == event['database_created'] and db['executable'].endswith(_DB)
+              and 'version_probe' not in db and _integer(event['elapsed_ms'],0,249)
+              and (event['registry_timing'],event['timeout_ms']) in
+              (('replacement-notified',200),('already-empty',0),('replaced-at-registration',0)), 'project exit')
     if 'mysql_absences' in q:
         _need(not fault and type(q['mysql_absences']) is list)
         event, = q['mysql_absences']
@@ -177,16 +211,23 @@ def _session(r, s, q, index, binding, fault):
     bundle = r['runtime_generation']['bundle']
     home = r['fixture_root'] + '/home'
     ports, roles = set(), {}
+    probes = set()
     for row in rows:
         _keys(row, 'pid ppid created executable isolation ports listeners sockets'
-              + (' chromium_singleton_sockets' if row is root else ''))
+              + (' chromium_singleton_sockets' if row is root else '')
+              + (' version_probe' if 'version_probe' in row else ''))
         _need(_integer(row['pid'], 2) and _integer(row['ppid']) and _birth(row['created']))
         _keys(row['isolation'], 'HOME RIEKE_PREFERENCES_DIR')
         _need(row['isolation']['HOME'] == home and
               row['isolation']['RIEKE_PREFERENCES_DIR'] in (None, home + '/.rieke-os'), 'run_isolation')
         _need(row['executable'].startswith(bundle))
         role = row['executable'][len(bundle):]
-        _need(role in _HELPERS | {_APP, _PY, _DB} and (role == _APP) == (row is root), 'run_image')
+        if 'version_probe' in row:
+            _need(row['version_probe'] is True and role in {_DB, _DB.removesuffix('d'), _DB.removesuffix('d')+'dump'}
+                  and row['ports'] == row['listeners'] == row['sockets'] == [], 'version probe')
+            probes.add(row['pid'])
+            role = 'version'
+        _need(role in _HELPERS | {_APP, _PY, _DB, 'version'} and (role == _APP) == (row is root), 'run_image')
         roles[row['pid']] = role
         current = _ports(row)
         _need(not current.intersection(ports) and (not current or role in (_APP, _PY, _DB)))
@@ -205,19 +246,46 @@ def _session(r, s, q, index, binding, fault):
         else:
             _need(row['sockets'] == [])
     _launcher(s['launcher'], q, root)
+    # The final monitor row can already have drained its listener. Require
+    # unique project lineage through the database, even when the port is gone.
     services = [row for row in rows if roles[row['pid']] == _PY and row['ports']]
-    _need(len(services) == 2 and all(len(row['ports']) == 1 for row in services))
     service, = [row for row in services if row['ppid'] == root['pid']]
-    monitor, = [row for row in services if row['ppid'] == service['pid']]
+    if fault:
+        monitor = by_pid[r['recovery_result']['fault']['monitor_pid']]
+    else:
+        monitor_pid, = {row['ppid'] for row in rows if roles[row['pid']] == _DB}
+        monitor = by_pid[monitor_pid]
+    _need(roles[monitor['pid']] == _PY and monitor['ppid'] == service['pid']
+          and len(service['ports']) == 1 and len(monitor['ports']) <= 1 and
+          all(row in (service,monitor) for row in services))
     _need(_HELPERS | {_DB} <= set(roles.values()))
     _need(sum(bool(row['ports']) for row in rows if roles[row['pid']] == _DB) <= 1)
     orphan = {r['recovery_result']['fault']['child_pid']: _PY,
               r['recovery_result']['fault']['database_pid']: _DB} if fault else {}
+    # The inventory keeps each process's last sampled row. A fast child
+    # may already be gone by the first periodic poll after monitor exit.
+    # The synchronous witness must still prove adoption before lock release.
+    if fault:
+        proof = r['recovery_result']['fault']
+        _true(proof, 'monitor_absent child_reparented database_reparented descriptor_verified')
+        child = by_pid[proof['child_pid']]
+        _need(roles[child['pid']] == _PY and not child['ports'] and not child['sockets'])
+        if child['ppid'] == monitor['pid']:
+            del orphan[child['pid']]
     _need({row['pid']: roles[row['pid']] for row in rows if row['ppid'] == 1} == orphan)
     for row in rows:
         parent, role = row['ppid'], roles[row['pid']]
         if parent in by_pid:
             _need(by_pid[parent]['created'] <= row['created'])
+        _need(parent not in probes, 'version probe descendant')
+        if row['pid'] in probes:
+            lineage = set()
+            while parent != root['pid']:
+                _need(parent in by_pid and parent not in lineage and roles[parent] == _PY, 'probe lineage')
+                lineage.add(parent)
+                parent = by_pid[parent]['ppid']
+            _need(lineage, 'version probe supervisor')
+            continue
         if row['pid'] in orphan or row is root:
             continue
         allowed = {root['pid']} if role in _HELPERS else {monitor['pid']} if role == _DB else {
@@ -228,7 +296,7 @@ def _session(r, s, q, index, binding, fault):
               root_pid=root['pid'], root_created=root['created'], source_commit=r['candidate_commit'],
               application_version='0.2.17', port=service['ports'][0], owned_loopback_listener=True))
         _true(r[binding][index], 'owned_loopback_listener')
-    _shutdown(q, by_pid, ports, monitor, fault)
+    _shutdown(q, by_pid, ports, monitor, fault, root, r["execution_gate_version"] in (7,8))
     if fault:
         _retirement(r, q, monitor, by_pid)
     return controller, set(by_pid)

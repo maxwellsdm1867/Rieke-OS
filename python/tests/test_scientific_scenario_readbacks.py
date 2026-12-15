@@ -93,32 +93,59 @@ class RetainedReadbacks(unittest.TestCase):
                 reader.exports(changed, True)
 
     def test_cold_result_must_repeat_initial_export_proof(self):
-        formats = {'wheeler-sqlite': dict(epoch_count=63, size=12, automatic_download=True,
-                                         dataset_uuid=uid(10), event_uuid=uid(11), sha256='0'*64),
-                   'matlab-mat': dict(epoch_count=63, size=13, automatic_download=True,
-                                      dataset_uuid=uid(12), event_uuid=uid(13), sha256='1'*64)}
+        files = {'full.sqlite': b'SQLite format 3\x00content', 'full.mat': b'MATLAB 5.0 MAT-file content'}
+        formats = {}
+        for i, (fmt, ext) in enumerate(reader.FORMATS.items()):
+            raw = files['full.' + ext]
+            formats[fmt] = dict(epoch_count=63, size=len(raw), automatic_download=True,
+                                dataset_uuid=uid(10+2*i), event_uuid=uid(11+2*i), sha256=reader.sha(raw))
         result = dict(status='passed', epochs=63, all_samples_exact=True, sqlite_integrity=True,
                       sqlite_group_tag_membership=True, mat_group_tag_membership=True, mat_plain_file=True,
                       exported_identity_time_units_count_source_and_parameters_exact=True,
                       complete_mat_hierarchy_exact=True, zero_stimuli=True, mat_chronological_sequence_exact=True,
                       managed_sources_checked=1, managed_library_uuid=uid(50), project_uuid=uid(51),
-                      sqlite_sha256='0'*64, mat_sha256='1'*64)
+                      sqlite_sha256=reader.sha(files['full.sqlite']), mat_sha256=reader.sha(files['full.mat']))
         imp = dict(managed_library_uuid=uid(50))
         check = {'project': dict(project_uuid=uid(51)), 'readback': result, 'reopened-readback': result,
                  'export': dict(all_protocol_epochs=63, formats=formats), 'trace': dict(epoch_uuid=uid(60)),
                  'reopen': dict(same_project_uuid=True, new_session=True, tags_and_exports_persisted=True,
                                 trace_exact=True, reopened_epoch_page=dict(epoch_uuid=uid(60), offset=60,
                                 epoch_ids=[uid(60)], renderer_request_id=9, revision='b'*64))}
-        artifacts = {'readback.json': encoded(result), 'reopened-readback.json': encoded(result)}
-        reader.full(check, artifacts, imp, False)
+        artifacts = {**files, 'readback.json': encoded(result), 'reopened-readback.json': encoded(result)}
+        check['verify-tags'] = dict(verified=True)
+        for recovered in (False, True):
+            retained = artifacts.copy()
+            if recovered:
+                del retained['reopened-readback.json']
+            reader.full(check, retained, imp, recovered)
+            for fmt, ext in reader.FORMATS.items():
+                name = 'full.' + ext
+                for fault in ('missing', 'changed', 'size', 'header'):
+                    bad = retained.copy()
+                    record = copy.deepcopy(check)
+                    item = record['export']['formats'][fmt]
+                    if fault == 'missing':
+                        del bad[name]
+                    elif fault == 'changed':
+                        bad[name] = bad[name][:-1] + b'!'
+                    elif fault == 'size':
+                        item['size'] += 1
+                    else:
+                        # Rebind every digest to prove the header is independently required.
+                        bad[name] = b'!' + bad[name][1:]
+                        item['sha256'] = reader.sha(bad[name])
+                        for key in ('readback', 'reopened-readback'):
+                            if key + '.json' in bad:
+                                record[key][ext + '_sha256'] = item['sha256']
+                                bad[key + '.json'] = encoded(record[key])
+                    with self.subTest(recovered=recovered, name=name, fault=fault), self.assertRaises(ValueError):
+                        reader.full(record, bad, imp, recovered)
         for change in [dict(all_samples_exact=1), dict(epochs=61), dict(project_uuid=uid(40)),
                        dict(sqlite_sha256='2'*64), dict(mat_group_tag_membership=False)]:
             artifacts['reopened-readback.json'] = encoded(dict(result, **change))
             with self.subTest(change=change), self.assertRaises(ValueError):
                 reader.full(check, artifacts, imp, False)
         del artifacts['reopened-readback.json']
-        check['verify-tags'] = dict(verified=True)
-        reader.full(check, artifacts, imp, True)
         check['verify-tags']['verified'] = False
         with self.assertRaises(ValueError):
             reader.full(check, artifacts, imp, True)
