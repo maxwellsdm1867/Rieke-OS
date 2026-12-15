@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 
-export async function createWorkflowHarness({total=500,baseline=false,delay=0,liveMetadata=true,enableUndo=false,portals=false,realTreePane=false,frozenTraces=false,realProtocolSuggestion=false,baselineRoot:configuredBaselineRoot=process.env.RIEKE_WORKFLOW_BASELINE_ROOT}={}){
+export async function createWorkflowHarness({total=500,baseline=false,delay=0,liveMetadata=true,enableUndo=false,portals=false,realTreePane=false,realEpochViewer=false,frozenTraces=false,realProtocolSuggestion=false,baselineRoot:configuredBaselineRoot=process.env.RIEKE_WORKFLOW_BASELINE_ROOT}={}){
   const rootPath=fileURLToPath(new URL('../..',import.meta.url));
   const key=`__workflow${Math.random().toString(36).slice(2)}`;
   const baselineRoot=configuredBaselineRoot?path.resolve(configuredBaselineRoot):path.resolve(rootPath,'../docs/dev/scale-audit-2026-09-29/frozen-100000-dense-recovery/snapshot/workspace-app/src');
@@ -113,6 +113,7 @@ export async function createWorkflowHarness({total=500,baseline=false,delay=0,li
       }
       if(realTreePane&&importer?.endsWith('/epoch-browser/ui/EpochTreePane.jsx')&&id.endsWith('/PagedTree.jsx'))return '\0workflow-child';
       if(realTreePane&&importer?.endsWith('/epoch-browser/ui/MatchingEpochs.jsx')&&id==='./EpochViewer.jsx')return '\0workflow-viewer';
+      if(realEpochViewer&&importer?.endsWith('/epoch-browser/ui/Inspector.jsx')&&id==='./EpochViewer.jsx')return;
       // Frozen Workbench browsing needs a trace adapter that accepts frozen read contexts.
       if(frozenTraces&&importer?.endsWith('/epoch-browser/ui/Inspector.jsx')&&id==='../../traces/ui/TraceViewer.jsx')return '\0workflow-frozen-trace';
       if(importer?.endsWith('/epoch-browser/ui/Inspector.jsx')&&id.endsWith('.jsx')&&!['../../tree-ancestors/treeBranchReads.jsx','../../annotations/ui/AnnotationTags.jsx','../../annotations/ui/EpochTags.jsx','../../components/Common.jsx','../../components/NavigationLoading.jsx','../../incoming-workbench/ui/IncomingEpochReview.jsx','./EpochBrowserChrome.jsx'].includes(id))return id==='./EpochViewer.jsx'?'\0workflow-viewer':'\0workflow-child';

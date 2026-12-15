@@ -1,3 +1,4 @@
+import {startRowTrace} from '../rowTrace.js';
 import {selectPreparedTraceContext} from '../../traces/traceReadContext.js';
 import {useSemanticReset} from '../../useSemanticReset.js';
 import {RetainedPortal,useRetainedView,useRetainedViewProtection} from '../../retainedWorkspaceViews.js';
@@ -362,8 +363,26 @@ function InspectorContent({protocol,projectId,initialEpochUuid=null,cellScope,fi
     if(focusCell){navigationIntent.current=null;anchorSteps.current=0;setFocusCell(null);setOffset(0);setPendingNavigation(null);}
     selectTargets(update);
   }
-  function focusTreeEpoch(uuid,epochInfo,sourcePage){setCellTagRequest(null);toggleMetadata(true);
+  const rowRead=useRef(null);
+  // The click is a bridge to the next commit only. The shared-read pool
+  // defers final transport cancellation one task so the mounted viewer can
+  // subscribe in its own effect. No click subscription survives a commit.
+  useEffect(()=>{
+    const release=()=>{rowRead.current?.abort();rowRead.current=null;};
+    release();
+    return release;
+  });
+  function focusTreeEpoch(uuid,epochInfo,sourcePage,preference,canvas){setCellTagRequest(null);toggleMetadata(true);
     if(busy||!navigationReady||committedNavigationReadKey.current!==navigationReadKey||committedDisplayLifetime.current!==displayLifetime)return;
+    rowRead.current?.abort();
+    rowRead.current=null;
+    // Overlap the foreground fetch with opening the inspector. The mounted
+    // viewer joins the same exact demand and still owns display admission.
+    if(!readContext&&!incomingReadContext&&!requestScope&&preparedTraceReadContext===undefined&&
+       !readPaused&&!designMode&&!filters?.metadata_predicate&&retainedView?.active!==false&&uuid!==focused&&pageReady){
+      rowRead.current=startRowTrace({uuid,row:epochInfo,page:sourcePage,preference,canvas,mainDisplay:rows.data?.main_trace_display===true,
+        revision:traceRevision,queryRevision:listQueryRevision,bindingVersion:selectionReceipt?.bindingVersion});
+    }
     let displayOffer=null;
     // The clicked cell page already carries a bounded, revision-checked row.
     // Its own exact capability can start display while central navigation and
@@ -608,7 +627,7 @@ function InspectorContent({protocol,projectId,initialEpochUuid=null,cellScope,fi
   const tagEntry=focusedEpoch&&<AnnotationTags composer={{values:annotationDrafts,onChange:rememberAnnotationDraft}} reconcileReceipt={!!onChange} epoch={focusedEpoch} revision={revision} disabled={designBlocked||busy||((readContext||filters?.metadata_predicate)&&!pageReady)||epoch.loading||!!pendingNavigation} onChange={annotationChanged} onFilter={onTagFilter} focusRequest={tagFocus} targetScope={cellTagRequest?'cell':targets.length?'selected':'epoch'} epochFocusRequest={epochTagFocus} onNavigateEpoch={navigateAndTag} selectedEpochs={targets} tools={!cellTagRequest&&!targets.length&&<TagExchangeControls epoch={focusedEpoch} disabled={designBlocked||busy} onChanged={annotationChanged}/>}>{!readContext&&<EpochTags value={tag} onValue={setTag} onAdd={value=>curate({tags_add:[value]})} onRemove={value=>curate({tags_remove:[value]},'focused')} selectedTags={focusedEpoch.curation?.tags||[]} busy={designBlocked||busy||!pageReady} scope={`dataset · ${actionScope}`} revision={revision}/> }</AnnotationTags>;
   const highlightedSelected=new Set(targets);
   const highlightTools=(locked=false)=>readContext&&<EpochHighlightTools count={highlightedEpochs.length} allSelected={highlightedEpochs.length>0&&highlightedEpochs.every(uuid=>highlightedSelected.has(uuid))} disabled={locked||busy||readPaused||!!draftSelection?.disabled||!cellsReady} onSelect={()=>applyHighlighted(true)} onDeselect={()=>applyHighlighted(false)}/>;
-  return <EpochViewer hideFilterControl viewFilters={filters} onViewFilters={onFilterChange} filterRevision={revision} filterDisabled={busy} className={designMode?'tree-design':'epoch-inspector-mode'} ariaLabel={designMode?'Tree overview workspace':'Epoch inspection workspace. Tab next epoch, Shift+Tab previous epoch; Up/Down or W/S also navigate.'} onKeyDown={epochKeys}
+  return <EpochViewer mainDisplay={rows.data?.main_trace_display===true} retainTraceCanvas={!incomingReadContext&&!requestScope&&!readContext&&preparedTraceReadContext===undefined} hideFilterControl viewFilters={filters} onViewFilters={onFilterChange} filterRevision={revision} filterDisabled={busy} className={designMode?'tree-design':'epoch-inspector-mode'} ariaLabel={designMode?'Tree overview workspace':'Epoch inspection workspace. Tab next epoch, Shift+Tab previous epoch; Up/Down or W/S also navigate.'} onKeyDown={epochKeys}
     toolbar={{portalTarget:toolbarTarget,treeControlsInPane:true,designMode:designMode,onBrowse:()=>{setDesignMode(false);setTreeOpen(true);},onDesign:openTreeDesign,onTags:openTagsForSelection,metadataOpen:metadataOpen,onToggleMetadata:()=>toggleMetadata(!metadataOpen),actions:[
         !!onReviewDetails&&{label:'Review details',run:onReviewDetails},
         {label:treeOpen?(designMode?'Hide tree editor':'Hide epoch list'):(designMode?'Show tree editor':'Show epoch list'),icon:GitBranch,run:()=>setTreeOpen(value=>!value)},

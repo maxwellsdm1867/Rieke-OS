@@ -50,3 +50,19 @@ test('geometry shape requires each exact physical bin first and last and no more
  assert.throws(()=>decodeTraceGeometry(frame({physical_width:1.00001,point_count:6},[0,1,2,3,999,1000],[0,2,-3,1,0,1]).buffer),/Invalid trace display/);
  const lastSingleton=frame({physical_width:1.00001,point_count:3},[0,999,1000],[2,-3,1]);assert.equal(decodeTraceGeometry(lastSingleton.buffer).point_count,3);
 });
+
+test('Main display requires explicit source and never accepts a prepared or frozen response',()=>{
+ const main={...identity,main:true,readContext:null};
+ const record=decodeTraceGeometry(frame({read_context:undefined}).buffer);
+ assert.equal(admitTraceGeometry(record,main),record);
+ const url=new URL(traceDisplayPath(main.epochUuid,stream,null,main.physicalWidth,main.sourceSha256),'http://fixture');
+ assert.equal(url.pathname,`/epochs/${main.epochUuid}/display`);
+ assert.equal(url.searchParams.get('source_sha256'),main.sourceSha256);
+ assert.throws(()=>admitTraceGeometry(record,identity));
+ assert.throws(()=>admitTraceGeometry(record,{...main,main:false}));
+ assert.throws(()=>admitTraceGeometry(record,{...main,sourceSha256:'d'.repeat(64)}));
+ assert.throws(()=>admitTraceGeometry({...record,read_context:context},main));
+ assert.throws(()=>admitTraceGeometry({...record,candidate_scope_revision:'other'},main));
+ assert.throws(()=>traceDisplayPath(main.epochUuid,stream,context,1.25,main.sourceSha256));
+ assert.throws(()=>traceDisplayPath(main.epochUuid,stream,null,1.25,'bad'));
+});

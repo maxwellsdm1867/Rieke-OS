@@ -914,6 +914,13 @@ def initialize_before_project_database(args, manifest, initialize):
         raise
 
 
+def prepare_project_trace_reader():
+    """Bind the optional project reader once without opening a recording."""
+    from workspace_trace_native import _load_helper
+    from workspace_trace_chunk_iteration import prepare_project_trace_reader as prepare
+    return prepare(_load_helper())
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--resources', type=Path, required=True)
@@ -1007,6 +1014,7 @@ def main(argv=None):
                 application = create_app(project, retinanalysis, desktop_session_lock=session_lock, on_created=capture)
                 from workspace_process_heap import install as install_project_heap
                 install_project_heap(application)
+                prepare_project_trace_reader()
                 prewarm = application.extensions.get('prewarm_source_signatures')
                 if prewarm is not None:
                     prewarm()  # Background, memory-only first-access hashing off db_lock.

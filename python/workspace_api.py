@@ -2027,6 +2027,12 @@ def create_app(project_dir, retinanalysis_dir, *, service=None, store=None, expl
             return jsonify(layouts.save(protocol_uuid, fields, body['expected_version'],
                                         os.environ.get('USER', 'local-user')))
 
+    def main_trace_display_available():
+        # Consult the current sealed reader identities at use time. A custom
+        # page, serializer, recording reader or source policy cannot opt in.
+        return (type(service) is WorkspaceService and type(app.json) is ExactMetadataJSON
+                and selected_state._native_contract() and app.extensions['trace_views'].canonical_main_reader())
+
     @app.get("/api/protocols/<protocol_uuid>/epochs")
     def epoch_page(protocol_uuid):
         include_cells=request.args.get('include_cells','false')
@@ -2059,6 +2065,9 @@ def create_app(project_dir, retinanalysis_dir, *, service=None, store=None, expl
                 curation=native.selected(identities);revision=native.context['query_revision']
                 binding_version=native.context['binding_version']
             page = copy.deepcopy(page)
+            page.pop('main_trace_display', None)
+            if main_trace_display_available():
+                page['main_trace_display'] = True
             memberships = store.export_memberships
             count_reader = getattr(store, 'export_link_counts', None)
             if (getattr(memberships, '__func__', None) is CurationStore.export_memberships
@@ -2481,6 +2490,57 @@ def create_app(project_dir, retinanalysis_dir, *, service=None, store=None, expl
         worker.start()
         return worker
     app.extensions['prewarm_source_signatures'] = prewarm_source_signatures
+
+    @app.get("/api/epochs/<epoch_uuid>/display")
+    def main_trace_display(epoch_uuid):
+        from workspace_trace_binary import read_trace_batch
+        from workspace_trace_geometry import (ALGORITHM, CONTENT_TYPE, GeometryUnavailable,
+            MAX_SAMPLES, MAX_WIDTH, prepare_display_geometry, encode_main_display_geometry)
+        args = request.args
+        if (request.method != 'GET' or set(args) != {'stream_uuid', 'source_sha256', 'count', 'physical_width', 'algorithm'}
+                or any(len(args.getlist(k)) != 1 for k in args) or args['algorithm'] != ALGORITHM
+                or request.headers.get('X-Disco-Trace-Priority', 'foreground') != 'foreground'
+                or not any(media == CONTENT_TYPE and quality > 0 for media, quality in request.accept_mimetypes)
+                or not re.fullmatch('[1-9][0-9]{0,6}', args['count'])
+                or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?', args['physical_width'])
+                or not re.fullmatch('[a-f0-9]{64}', args['source_sha256'])):
+            raise ValueError('Main display requires explicit foreground whole-view options')
+        stream, source = args['stream_uuid'], args['source_sha256']
+        count, width = int(args['count']), float(args['physical_width'])
+        if (str(uuid.UUID(epoch_uuid)) != epoch_uuid or str(uuid.UUID(stream)) != stream
+                or count > MAX_SAMPLES or not 0 < width <= MAX_WIDTH or not main_trace_display_available()):
+            raise ValueError('Invalid Main display identity, reader or extent')
+
+        # As on the global raw route, the first source hash runs off the DB lock.
+        # The outer witness remains live through reduction and serialization.
+        service.preverify_epoch_source(epoch_uuid)
+        with db_lock:
+            if not main_trace_display_available():
+                raise ValueError('Main display reader changed')
+            size = min(count, 100000)
+            plan, witness = service.capture_trace_read(epoch_uuid, stream, 0, size)
+            if (plan['row']['epoch_uuid'] != epoch_uuid or plan['row']['source_sha256'] != source
+                    or service.manifests[source]['source_sha256'] != source
+                    or plan['stream']['uuid'] != stream or plan['stream']['sample_count'] != count):
+                raise ValueError('Main display recording identity changed')
+            batch = read_trace_batch(service, epoch_uuid, stream, 0, size,
+                                     (count + 99999) // 100000, binary=True, foreground=True)
+            if (batch['epoch_uuid'] != epoch_uuid or batch['stream_uuid'] != stream
+                    or batch['source_sha256'] != source or batch['total_samples'] != count
+                    or any(batch[k] != plan['stream'][k] for k in ('sample_rate', 'units'))):
+                raise ValueError('Main display sample identity changed')
+            try:
+                geometry = prepare_display_geometry(batch, width)
+            except GeometryUnavailable as error:
+                response = jsonify(error=str(error), code='trace_geometry_unavailable'), 409
+            else:
+                body = encode_main_display_geometry(geometry, dumps=app.json.dumps)
+                response = app.response_class(body, mimetype=CONTENT_TYPE)
+                response.vary.add('Accept')
+            if not main_trace_display_available():
+                raise ValueError('Main display reader changed')
+            service.validate_trace_read(witness)
+            return response
 
     @app.get("/api/epochs/<epoch_uuid>/trace")
     def trace(epoch_uuid):

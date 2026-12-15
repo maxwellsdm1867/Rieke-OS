@@ -920,3 +920,9 @@ successful page, and preparation must report ready. Old sources keep the inline
 first-page contract. Publication and layout preparation are visible costs, not
 GET warmups. Owned route directories are recorded and removed after worker,
 reader, and fixture shutdown, including failure paths.
+
+## Real recording epoch clicks
+
+Run the [epoch click diagnostic](../../benchmarks/epoch-click/README.md) in
+Electron and Chromium for first draw, preloading and rapid navigation in Main
+and Workbench. Keep those receipts separate from the registered suite.

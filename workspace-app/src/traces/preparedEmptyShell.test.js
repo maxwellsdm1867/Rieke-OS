@@ -9,7 +9,7 @@ import {traceSampleStatistics} from './traceStatistics.js';
 const uid=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const context={kind:'prepared_display',token:uid(1),project_uuid:uid(2),publication_revision:uid(3),view_kind:'workbench_pending',protocol_uuid:uid(4),candidate_revision_uuid:uid(5),membership_sha256:'a'.repeat(64)};
 const epoch={epoch_uuid:uid(6),source_sha256:'b'.repeat(64),cell_label:'Cell',streams:[{kind:'responses',uuid:uid(7),sample_count:10000,sample_rate:10000,units:'pA'}]};
-async function harness({sample=false,generic=false,detailOnly=false,trailingOnly=false}={}){
+async function harness({sample=false,generic=false,detailOnly=false,trailingOnly=false,main=false}={}){
  const names=['window','document','getComputedStyle','ResizeObserver','requestAnimationFrame','cancelAnimationFrame'],previous=Object.fromEntries(names.map(name=>[name,globalThis[name]]));
  globalThis.window={devicePixelRatio:1,addEventListener(){},removeEventListener(){},matchMedia(){return {addEventListener(){},removeEventListener(){}};}};
  globalThis.document={activeElement:null};globalThis.getComputedStyle=()=>({getPropertyValue:name=>name==='--plot-trace'?'trace':name});
@@ -31,7 +31,7 @@ async function harness({sample=false,generic=false,detailOnly=false,trailingOnly
    const props={epoch:record,traceEpoch:record,traceReadContext:captured,readContext:{root:`/protocols/${uid(4)}/workbench/candidates/${uid(5)}`},traceRevision:1,
     resource:{data:record,loading:!record},layout:{treeOpen:false,metadataOpen:false,sizes:{columns:'1fr'},onResize(){}},treePane:{},
     tracePreference:sample?{kind:'sample',start:0,count:200}:{kind:'whole'},onTracePreference(){if(sample)throw Error('Clearing must not change global preference');},tags:record?React.createElement('button',{'aria-label':'current mutation','data-source':record.source_sha256},'Tag'):null,...overrides};
-   const node=React.createElement(WorkspaceRequestProvider,{port},generic?React.createElement(GenericTrace,{epoch:record,readContext:captured,viewPreference:props.tracePreference,onViewPreference(){throw Error('Clearing must not change global preference');}}):React.createElement(Viewer,props));if(renderer)renderer.update(node);else renderer=TestRenderer.create(node,{createNodeMock:nodeMock});
+   const node=main?React.createElement(GenericTrace,{epoch:record,mainDisplay:true,viewPreference:props.tracePreference,onViewPreference(){}}):React.createElement(WorkspaceRequestProvider,{port},generic?React.createElement(GenericTrace,{epoch:record,readContext:captured,viewPreference:props.tracePreference,onViewPreference(){throw Error('Clearing must not change global preference');}}):React.createElement(Viewer,props));if(renderer)renderer.update(node);else renderer=TestRenderer.create(node,{createNodeMock:nodeMock});
   });},
   async finish(index){const request=requests[index],physicalWidth=Number(new URL(request.path,'http://fixture').searchParams.get('physical_width')),indices=Uint32Array.from(traceDisplaySegments(values,physicalWidth)[0]);await act(async()=>request.resolve({representation:'m4_geometry',algorithm:'first-last-extrema-v1',epoch_uuid:request.epoch.epoch_uuid,stream_uuid:request.epoch.streams[0].uuid,source_sha256:request.epoch.source_sha256,sample_rate:10000,units:'pA',read_context:request.context,raw_start:0,raw_count:10000,total_samples:10000,physical_width:physicalWidth,point_count:indices.length,indices,point_values:Float64Array.from(indices,i=>values[i]),statistics:traceSampleStatistics(values)}));},
   async close(){await act(async()=>renderer?.unmount());await server.close();for(const name of names){if(previous[name]===undefined)delete globalThis[name];else globalThis[name]=previous[name];}}
@@ -158,4 +158,44 @@ test('cleared focus leaves an idle prepared shell rather than a perpetual naviga
   await h.render(null,context,{resource:{loading:true},traceRequested:true});
   assert.equal(h.root.find(node=>node.type==='div'&&String(node.props.className).includes('prepared-trace-detail')).props['aria-busy'],true,'real pending focus still reports navigation loading');
  }finally{await h.close();}
+});
+
+test('Main keeps the empty canvas hidden without reading until a real row is selected',async()=>{
+  const h=await harness();
+  const main={retainTraceCanvas:true,traceReadContext:undefined,readContext:null};
+  try{
+    await h.render(null,null,{...main,resource:{loading:false}});
+    assert.equal(h.bases.length,1);
+    assert.equal(h.requests.length,0);
+    const viewer=()=>h.root.findByProps({'aria-label':'Recorded response viewer'});
+    assert.equal(viewer().props.inert,true);
+    await h.render(epoch,null,main);
+    assert.equal(viewer().props.inert,false);
+    assert.equal(h.bases.length,1);
+    assert.equal(h.requests.length,1);
+    await h.render(null,null,{...main,resource:{loading:false}});
+    assert.equal(h.requests[0].signal.aborted,true);
+    assert.equal(viewer().props.inert,true);
+    assert.equal(h.bases.length,1);
+  }finally{await h.close();}
+});
+
+test('Main Sample mode rejects a scoped 200-sample window from a long global stream',async()=>{
+ const previous=globalThis.fetch,h=await harness({main:true,sample:true}),paths=[];
+ const stream={...epoch.streams[0],sample_count:300000};
+ globalThis.fetch=async path=>{
+  paths.push(path);
+  return {ok:true,status:200,headers:new Map(),json:async()=>({
+   epoch_uuid:epoch.epoch_uuid,stream_uuid:stream.uuid,source_sha256:epoch.source_sha256,
+   sample_rate:10000,units:'pA',decimated:false,total_samples:300000,start:0,count:200,
+   values:Array(200).fill(42),candidate_scope_revision:'foreign',
+  })};
+ };
+ try{
+  await h.render({...epoch,streams:[stream]},null);
+  assert.equal(paths.length,1);
+  assert.match(paths[0],/start=0&count=200$/);
+  assert.match(h.root.findByProps({role:'alert'}).children[0],/does not match/);
+  assert.equal(h.strokes.length,0);
+ }finally{globalThis.fetch=previous;await h.close();}
 });

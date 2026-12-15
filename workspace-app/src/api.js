@@ -27,6 +27,11 @@ export const api=createApiRequest();
 // Canonical global trace identity: exact epoch, stream, source hash, rate,
 // units and count under the caller's trace revision (structure/source events,
 // never annotation or curation). Scoped/imported/prepared reads never use it.
+export function hasWholeTrace(revision,epoch,stream){
+  const id=wholeTraceIdentity(revision,epoch,stream);
+  return !!id&&!!epochResourceCache.peekWholeTrace(id);
+}
+
 export function wholeTraceIdentity(revision,epoch,stream){
   return JSON.stringify([revision,epoch?.epoch_uuid??null,epoch?.source_sha256??null,stream?.uuid??null,stream?.sample_count??null,stream?.sample_rate??null,stream?.units??null]);
 }
@@ -71,39 +76,76 @@ export async function requestTraceWindow(path,{revision=0,signal,epoch,stream,wi
   return fresh;
 }
 
+// One speculative stream at a time. Keep its transport outside the shared
+// foreground pool: a click must never inherit a worker error or queued warm.
+export const WHOLE_TRACE_WARM_MAX_SAMPLES=1000000;
+let activeWarm=null;
+
+// A Main display read may start during the click. The viewer measures its
+// current width again at commit and joins only the same in-flight transport.
+// Geometry never enters the raw cache. Each consumer checks its own payload.
+export function requestMainDisplay(path,options,revision){
+  activeWarm?.abort();
+  const key=JSON.stringify(['main-display',path,revision]);
+  return epochResourceCache.pendingWholeTrace(key,
+    signal=>api(path,{...options,signal}),{signal:options.signal});
+}
+function warmEligible(epoch,stream){
+  return !!epoch?.epoch_uuid&&!!epoch.source_sha256&&!!stream?.uuid&&stream.kind==='responses'&&
+    Number.isSafeInteger(stream.sample_count)&&stream.sample_count>MAX_TRACE_SAMPLES&&stream.sample_count<=WHOLE_TRACE_WARM_MAX_SAMPLES&&
+    Number.isFinite(stream.sample_rate)&&stream.sample_rate>0&&(typeof stream.units==='string'||stream.units===null);
+}
+
 // Canonical global whole-stream (>20k) demand. A complete validated stream is
 // retained in the bounded decoded cache and answers later windows inside it.
 // Partial windows outside a retained stream read exactly their own window.
 export async function requestWholeTrace({revision=0,signal,epoch,stream,window={start:0,count:stream.sample_count},background=false}){
+  signal?.throwIfAborted();
   const retained=retainedWindow(revision,epoch,stream,window.start,window.count);
   if(retained)return retained;
   const complete=window.start===0&&window.count===stream.sample_count;
-  const request=background?(path,options)=>api(path,{...options,background:true}):api;
-  const read=readSignal=>readWholeTrace({request,epochUuid:epoch.epoch_uuid,sourceSha256:epoch.source_sha256,stream,readContext:null,signal:readSignal,window,
-    maxChunkSamples:complete?MAX_WHOLE_TRACE_CHUNK_SAMPLES:MAX_TRACE_SAMPLES});
-  if(!complete)return read(signal);
   const id=wholeTraceIdentity(revision,epoch,stream),admission=epochResourceCache.token();
+  const generation=epochResourceCache.traceToken();
+  const ensureIdle=()=>{
+    if(epochResourceCache.hasDemand()||generation!==epochResourceCache.traceToken()||wholeTraceIdentity(revision,epoch,stream)!==id)
+      throw new DOMException('Trace warm superseded','AbortError');
+  };
+  const request=background?(path,options)=>{ensureIdle();return api(path,options);}:api;
+  const read=readSignal=>readWholeTrace({request,epochUuid:epoch.epoch_uuid,sourceSha256:epoch.source_sha256,stream,readContext:null,signal:readSignal,window,background,
+    maxChunkSamples:complete?MAX_WHOLE_TRACE_CHUNK_SAMPLES:MAX_TRACE_SAMPLES});
+  if(!background)activeWarm?.abort();
+  if(!complete&&!background)return read(signal);
+  if(background&&(activeWarm||!complete||!warmEligible(epoch,stream)))throw new DOMException('Trace warm unavailable','AbortError');
+  const warm=background?new AbortController():null;
+  const cancel=()=>warm.abort();
+  if(warm){
+    activeWarm=warm;
+    signal?.addEventListener('abort',cancel,{once:true});
+  }
   const end=background?()=>{}:epochResourceCache.beginDemand();
   try{
-    const trace=await epochResourceCache.pendingWholeTrace(id,read,{signal});
+    const trace=warm?await read(warm.signal):await epochResourceCache.pendingWholeTrace(id,read,{signal});
     signal?.throwIfAborted();
+    if(warm){warm.signal.throwIfAborted();ensureIdle();}
     if(!traceMatches(trace,epoch,stream,0,stream.sample_count))throw Error('Trace source or descriptor does not match the selected recording. Refresh and retry.');
     epochResourceCache.putWholeTrace(id,epoch.epoch_uuid,trace,admission);
     return trace;
-  }finally{end();}
+  }finally{
+    if(warm){signal?.removeEventListener('abort',cancel);activeWarm=null;}
+    end();
+  }
 }
 
-// Warm only the next epoch's first response stream (20k < count <= 1M samples)
-// in the background, after the delay and while no demand read is running.
-export const WHOLE_TRACE_WARM_MAX_SAMPLES=1000000;
+// Warm only the next epoch's first response stream after the delay.
 export function warmNextWholeTrace(epoch,{revision=0,delayMs=180}={}){
   const stream=epoch?.streams?.find(item=>item.kind==='responses'&&Number.isSafeInteger(item.sample_count)&&item.sample_count>0);
-  if(!epoch?.epoch_uuid||!stream?.uuid||stream.sample_count<=MAX_TRACE_SAMPLES||stream.sample_count>WHOLE_TRACE_WARM_MAX_SAMPLES)return()=>{};
-  if(epochResourceCache.peekWholeTrace(wholeTraceIdentity(revision,epoch,stream)))return()=>{};
+  if(!warmEligible(epoch,stream))return()=>{};
+  const id=wholeTraceIdentity(revision,epoch,stream),generation=epochResourceCache.traceToken();
+  if(epochResourceCache.peekWholeTrace(id))return()=>{};
   const controller=new AbortController();
   const timer=setTimeout(async()=>{
-    while(!controller.signal.aborted&&epochResourceCache.hasDemand())await new Promise(resolve=>setTimeout(resolve,8));
-    if(controller.signal.aborted)return;
+    while(!controller.signal.aborted&&generation===epochResourceCache.traceToken()&&epochResourceCache.hasDemand())await new Promise(resolve=>setTimeout(resolve,8));
+    if(controller.signal.aborted||generation!==epochResourceCache.traceToken()||wholeTraceIdentity(revision,epoch,stream)!==id)return;
     try{await requestWholeTrace({revision,signal:controller.signal,epoch,stream,background:true});}catch{/* demand owns errors */}
   },Math.max(0,delayMs));
   return()=>{clearTimeout(timer);controller.abort();};

@@ -314,7 +314,12 @@ no stream over half the budget). Windows inside a retained stream (whole or
 <=20k snapshot) are exact `subarray`/`slice` views: nothing is resampled and every
 transport read keeps its <=100k window. `useWholeTraceWarm` warms only the next
 row's first response stream when 20k < count <= 1,000,000, in the background, after
-the prefetch delay and while no demand read runs; it aborts on change. Global
+the prefetch delay and while no demand read runs. One warm may run at a time,
+using up to ten sequential ordinary JSON windows of at most 100,000 samples
+with background priority. The foreground-only batch option is omitted. Whole
+trace demand cancels a pending warm and shares its own foreground read with
+other demand consumers. Only complete verified warms enter the decoded store.
+An invalidation or cancellation prevents further windows and admission. Global
 `invalidate()` clears the store (source deletion, undo); a related epoch
 invalidation drops that epoch's streams; annotation receipts leave it untouched.
 `#15`: a manual response range is stored with the units and device it was chosen
@@ -322,3 +327,14 @@ on and applies only to a stream with equal units and device; older unbound range
 are dropped. Evidence: `traces/traceCacheIdentity.test.js` (Inspector request
 ledger), `traces/wholeTraceCache.test.js`, `resourceCache.test.js`,
 `traces/traceDisplayLifecycle.test.js`, `traces/traceViewPreference.test.js`.
+
+Dense finite Float64 display locates the first sample of each screen column
+once, correcting rounding with the original pixel formula. It retains the
+same ordered first, last, minimum and maximum indices. Nonfinite gaps return
+to the segment scan, and clipped views still draw the full polyline.
+`traceGeometry.test.js` compares the index sequences at fractional widths.
+
+Main uses width-specific display geometry only on explicitly eligible global
+pages. Its cursor and zoom use exact samples. Verify source, rate, units and
+absence of scoped authority before admitting global tiles or preloads. Keep
+Workbench display requests bound to the prepared token.

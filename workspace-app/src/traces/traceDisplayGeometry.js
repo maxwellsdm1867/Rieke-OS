@@ -64,13 +64,23 @@ export function decodeTraceGeometry(buffer){
  if(!littleEndian)for(let i=0;i<header.point_count;i++){indices[i]=view.getUint32(indicesStart+i*4,true);point_values[i]=view.getFloat64(valuesStart+i*8,true);}
  return validate({...header,indices,point_values});
 }
-export function traceDisplayPath(epochUuid,stream,readContext,physicalWidth){
+export function traceDisplayPath(epochUuid,stream,readContext,physicalWidth,mainSource){
+ if(mainSource!==undefined){
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  if(readContext!=null||!uuid.test(epochUuid)||!uuid.test(stream?.uuid)||
+     !/^[0-9a-f]{64}$/.test(mainSource)||!geometryEligible(stream.sample_count,physicalWidth))invalid();
+  const query=new URLSearchParams({stream_uuid:stream.uuid,count:String(stream.sample_count),
+    physical_width:String(physicalWidth),algorithm:TRACE_GEOMETRY_ALGORITHM,source_sha256:mainSource});
+  return `/epochs/${epochUuid}/display?${query}`;
+ }
  if(readContext?.kind!=='prepared_display'||!geometryEligible(stream?.sample_count,physicalWidth))invalid();
  traceRequestPath(epochUuid,stream,{start:0,count:Math.min(100000,stream.sample_count)},readContext);
  return `/trace-views/${readContext.token}/epochs/${epochUuid}/display?${new URLSearchParams({stream_uuid:stream.uuid,count:String(stream.sample_count),physical_width:String(physicalWidth),algorithm:TRACE_GEOMETRY_ALGORITHM})}`;
 }
-export function admitTraceGeometry(value,{epochUuid,sourceSha256,stream,readContext,physicalWidth}){
+export function admitTraceGeometry(value,{epochUuid,sourceSha256,stream,readContext,physicalWidth,main=false}){
  validate(value);
+ if(main?(readContext!=null||Object.hasOwn(value,'read_context')||Object.hasOwn(value,'candidate_scope_revision')):
+     readContext?.kind!=='prepared_display')invalid();
  if(!traceResponseMatches(value,readContext)||value.epoch_uuid!==epochUuid||value.stream_uuid!==stream.uuid||
   value.source_sha256!==sourceSha256||!/^[0-9a-f]{64}$/.test(value.source_sha256)||
   value.sample_rate!==stream.sample_rate||!Number.isFinite(value.sample_rate)||value.sample_rate<=0||

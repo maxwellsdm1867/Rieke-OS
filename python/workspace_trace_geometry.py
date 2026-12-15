@@ -129,11 +129,23 @@ def prepare_display_geometry(batch, physical_width):
 
 
 def encode_display_geometry(geometry, *, dumps=json.dumps):
+    """Prepared display frames always require the complete historical context."""
+    return _encode_geometry(geometry, prepared=True, dumps=dumps)
+
+
+def encode_main_display_geometry(geometry, *, dumps=json.dumps):
+    """Canonical global frames never carry a historical scope or token."""
+    return _encode_geometry(geometry, prepared=False, dumps=dumps)
+
+
+def _encode_geometry(geometry, *, prepared, dumps):
     """DTM1 + JSON length/header/pad8 + u32 indices/pad8 + exact f64 values."""
     import numpy as np
     g = geometry
     expected = set(_IDENTITY) | {'representation', 'algorithm', 'raw_start', 'raw_count',
-        'physical_width', 'point_count', 'indices', 'point_values', 'statistics', 'read_context'}
+        'physical_width', 'point_count', 'indices', 'point_values', 'statistics'}
+    if prepared:
+        expected.add('read_context')
     if not isinstance(g, dict) or set(g) != expected:
         raise ValueError('Malformed display geometry')
     indices, values, stats, context = (g.get(key) for key in ('indices', 'point_values', 'statistics', 'read_context'))
@@ -154,10 +166,12 @@ def encode_display_geometry(geometry, *, dumps=json.dumps):
             stats['min'] != float(values.min()) or stats['max'] != float(values.max()) or
             not _uuid(g.get('epoch_uuid')) or not _uuid(g.get('stream_uuid')) or not _sha(g.get('source_sha256')) or
             type(g.get('sample_rate')) not in (int, float) or not math.isfinite(g['sample_rate']) or g['sample_rate'] <= 0 or
-            not isinstance(g.get('units'), str) or not isinstance(context, dict) or set(context) != _CONTEXT or
+            not isinstance(g.get('units'), str)):
+        raise ValueError('Malformed display geometry')
+    if prepared and (not isinstance(context, dict) or set(context) != _CONTEXT or
             context['kind'] != 'prepared_display' or context['view_kind'] not in ('workbench_pending', 'workbench_selected') or
             not all(_uuid(context[key]) for key in ('token', 'project_uuid', 'publication_revision', 'protocol_uuid', 'candidate_revision_uuid')) or
-            not _sha(context['membership_sha256']) or 'decimated' in g or 'values' in g):
+            not _sha(context['membership_sha256'])):
         raise ValueError('Malformed display geometry')
     if not _complete_bin_shape(indices, count, width):
         raise ValueError('Display geometry omits required screen-column endpoints')
