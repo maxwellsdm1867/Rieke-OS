@@ -24,6 +24,9 @@ const STEPS = ['preflight','clone','launch','project','import','pages','tree-sel
   'trace','group-save','export','readback','first-quit','reopen','reopened-readback','final-quit','immutability'];
 const MASK='mask-json-roundtrip-v1';
 const CHECKER='tools/organization_mask_readback.py';
+const WRITER='writer-drain-v1';
+const WRITER_FILES=['tools/organization_fault_controls.py','desktop/e2e/organization-writer-control.cjs'];
+const WRITER_STEPS=STEPS.map(name=>name==='import'?'writer-drain-import':name);
 const BOUNDARY='live-complete-selection-frozen-browse-v1';
 const BOUNDARY_SOURCE='desktop/e2e/organization-source-boundary.cjs';
 const MASK_STEPS=[...STEPS.slice(0,9),'mask-roundtrip','mask-readback','first-quit',
@@ -39,10 +42,14 @@ const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 
 function gateVersion(gate) {
   assert.equal(gate.format,'disco-organization-execution-gate');
-  assert.ok([1,2,3,5,6].includes(gate.version),'Unsupported organization execution gate version');
+  assert.ok([1,2,3,4,5,6].includes(gate.version),'Unsupported organization execution gate version');
   if(gate.version===3) {
     assert.equal(gate.scenario,MASK,'Explicit mask gate required');
     assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip']);
+  }
+  if(gate.version===4) {
+    assert.equal(gate.scenario,WRITER,'Explicit writer-drain gate required');
+    assert.deepEqual(gate.control_authority,['owned-recording-flock','strict-root-drain-once']);
   }
   if(gate.version===5)require('./organization-source-boundary.cjs').gateFields(gate);
   if(gate.version===6) {
@@ -167,6 +174,7 @@ async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   gateVersion(gate);
   const reviewedFiles=gate.version>=2?[...SOURCE_FILES,...RUNTIME_FILES]:SOURCE_FILES;
   if([3,6].includes(gate.version))reviewedFiles.push(CHECKER);
+  if(gate.version===4)reviewedFiles.push(...WRITER_FILES);
   if(gate.version===5)reviewedFiles.push(BOUNDARY_SOURCE);
   if(gate.version===1) {
     const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
@@ -224,7 +232,7 @@ function argumentsFrom(argv) {
   for (let i=0;i<argv.length;i+=2) {
     const key=argv[i]?.replace(/^--/,'');
     if(argv[i]==='--scenario') {
-      assert.ok(!values.scenario&&[MASK,BOUNDARY,INCLUSION].includes(argv[i+1]),'One supported explicit scenario is required');
+      assert.ok(!values.scenario&&[MASK,WRITER,BOUNDARY,INCLUSION].includes(argv[i+1]),'One supported explicit scenario is required');
       values.scenario=argv[i+1];continue;
     }
     assert.ok(argv[i]?.startsWith('--')&&allowed.has(key)&&argv[i+1]&&!values[key], 'Explicit unique path arguments required');
@@ -283,6 +291,10 @@ class Acceptance {
       this.inclusion=args.scenario===INCLUSION;
       Object.assign(this.receipt,{format:this.inclusion?'disco-organization-inclusion-export':'disco-organization-mask-roundtrip',scenario:args.scenario,
         checks:(this.inclusion?INCLUSION_STEPS:MASK_STEPS).map(name=>({name,status:'unrun'}))});
+    } else if(args.scenario===WRITER) {
+      this.writer=true;
+      Object.assign(this.receipt,{format:'disco-organization-writer-drain',scenario:WRITER,
+        checks:WRITER_STEPS.map(name=>({name,status:'unrun'}))});
     } else if(args.scenario!==undefined) {
       assert.equal(args.scenario,BOUNDARY);
       const {SourceBoundary,STEPS:boundarySteps}=require('./organization-source-boundary.cjs');
@@ -324,6 +336,8 @@ class Acceptance {
     await this.recheckSources();
     const manifest=JSON.parse(await fs.readFile(path.join(this.gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
     verifyCandidateManifest(this.gate,manifest);
+    if(this.writer)assert.deepEqual(await this.writerModule.verifySourceRuntime(this.gate.writer_control.source_runtime,
+      [this.gate.candidate_bundle,...(this.root?[this.root]:[])]),this.receipt.writer_source_runtime);
     if(this.boundary)await this.boundary.fixture();
   }
   async recheckSources() {
@@ -364,6 +378,7 @@ class Acceptance {
     assert.equal(gate.version===6,!!this.inclusion,'Selector and v6 gate must agree');
     gateVersion(gate);
     assert.equal(gate.version===3,!!this.mask&&!this.inclusion,'Selector and v3 gate must agree');
+    assert.equal(gate.version===4,!!this.writer,'Selector and v4 gate must agree');
     assert.equal(gate.version===5,!!this.boundary,'Selector and v5 gate must agree');
     if(gate.version>=2)await regularFile(this.args.gate);
     await this.verifyLauncherDependencies();
@@ -402,6 +417,15 @@ class Acceptance {
     Object.assign(this.receipt,sources); this.receipt.execution_gate_version=gate.version;
     this.receipt.gate_sha256=await fileSha(this.args.gate);
     this.receipt.bundle_inventory_sha256=this.initial.sha256; this.receipt.fixture_receipt_sha256=gate.fixture_receipt_sha256;
+    if(this.writer) {
+      assert.deepEqual(Object.keys(gate.writer_control||{}).sort(),['source_runtime','source_sha256']);
+      assert.equal(gate.writer_control.source_sha256,this.fixtureReceipt.h5_sha256);
+      this.writerModule=require('./organization-writer-control.cjs');
+      this.receipt.writer_source_runtime=await this.writerModule.verifySourceRuntime(
+        gate.writer_control.source_runtime,[gate.candidate_bundle]);
+      assert.ok(await databaseIdentityPolicy(gate,gate.candidate_bundle,undefined,this.receipt.writer_source_runtime),
+        'Writer control requires the sealed managed candidate');
+    }
     return {source_clean:true,source_package_fixture_bound:true,prerequisite_evidence_verified:true};
   }
   async clone() {
@@ -472,7 +496,8 @@ class Acceptance {
     this.responses=[];this.pending=[];
     const preparedRuntime=await this.reserveRuntime();
     assert.equal(require('playwright/package.json').version,'1.63.0');
-    const databaseIdentity=this.runtimeStore?await databaseIdentityPolicy(this.gate,this.bundle,this.receipt.mask_prerequisites):null;
+    const databaseIdentity=this.runtimeStore?await databaseIdentityPolicy(this.gate,this.bundle,this.receipt.mask_prerequisites,this.receipt.writer_source_runtime):null;
+    if(this.writer)assert.ok(databaseIdentity,'Writer control requires the sealed managed candidate');
     if(this.inclusion)assert.ok(databaseIdentity,'Included export requires the sealed managed candidate');
     this.owner=new OwnedProcesses({python:this.python,bundle:this.bundle,home:this.home,preferences:this.preferences,userData:this.userData,env:this.env,
       databaseIdentity,
@@ -483,7 +508,7 @@ class Acceptance {
     // Bind the new service before restored renderers can issue observed reads.
     // Captured initiation identities are never relabeled after attachment.
     if(this.mask||this.boundary)await this.bindLaunchSession();
-    const baselineReopen=this.gate.version===2&&!!this.firstSession&&!this.mask&&!this.boundary;
+    const baselineReopen=(this.gate.version===2||(this.writer&&this.gate.version===4))&&!!this.firstSession&&!this.mask&&!this.boundary;
     if(baselineReopen)await this.bindRenderer(undefined,true);
     else await this.bindRenderer();
     await this.owner.capture();
@@ -587,6 +612,7 @@ class Acceptance {
       if(this.reopenTraces?.page===page&&request.isNavigationRequest())this.reopenTraces.documentRequest=true;
       this.observeMask(page,request,url,requests);
       this.observeInclusion(page,request,url,requests);
+      this.observeWriter(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
       if(this.boundary)return; // v5 independently decodes its exact prepared binary trace.
       if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
@@ -629,7 +655,7 @@ class Acceptance {
       Object.assign(provenance,{status:response.status(),response_order:++this.observationOrder});
       if(state)state.response_order=provenance.response_order;
       const body=(async()=>{
-        if(!provenance.mask_lifecycle)return response.json();
+        if(!provenance.mask_lifecycle&&!provenance.writer_page)return response.json();
         const bytes=await response.body();
         assert.ok(bytes.length<=2*1024*1024,'Mask observation exceeds the evidence bound');
         return JSON.parse(bytes);
@@ -817,6 +843,16 @@ class Acceptance {
       return row;
     }finally{this.maskAction=null;}
   }
+  observeWriter(page,request,url,requests) {
+    if(!this.writer||request.method()!=='POST'||url.pathname!=='/api/imports')return;
+    const expected=this.writerSubmission;
+    if(!expected||page!==this.page||request.url()!==expected.url||expected.write) {
+      this.receipt.failures.push({kind:'unexpected-writer-import'});return;
+    }
+    const row={url:request.url(),path:url.pathname,session_id:this.session,
+      request_id:++this.requestSequence,writer_page:page,controller_read:false};
+    expected.write=row;requests.set(request,row);
+  }
   async bindRenderer(projectName,baselineReopen=false) {
     this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
     if(baselineReopen)await this.bindLaunchSession();
@@ -923,15 +959,37 @@ class Acceptance {
     this.firstSession=this.session;
     return {project_uuid:this.project,project_path:this.projectPath,existing_default_author_selected:true};
   }
-  async importRecording() {
+  async submitRecording() {
     await this.page.getByRole('button',{name:'Data stores',exact:true}).click();
     await this.page.getByRole('button',{name:'Import H5s',exact:true}).click();
     const chooser=this.page.waitForEvent('filechooser');await this.page.getByRole('button',{name:'Browse H5 files',exact:true}).click();
     this.assertActive();
-    await (await chooser).setFiles(this.input);
+    if(!this.writer) {await (await chooser).setFiles(this.input);return null;}
+    const start=this.requestSequence;
+    this.writerSubmission={url:new URL('/api/imports',this.page.url()).href};
+    try {
+      await (await chooser).setFiles(this.input);
+      const accepted=await this.poll(async()=>{
+        assert.deepEqual(this.receipt.failures,[]);
+        return this.responses.find(row=>row.writer_page===this.page&&row.session_id===this.session&&
+          row.request_id>start&&row.url===this.writerSubmission.url);
+      },{timeout:10000});
+      assert.equal(accepted.status,202);assert.equal(accepted.value.status,'queued');
+      assert.match(accepted.value.job_uuid||'',/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+      assert.equal(accepted.request_id,this.writerSubmission.write?.request_id);
+      return {job_uuid:accepted.value.job_uuid,request_id:accepted.request_id,session_id:this.session,status:202};
+    }finally{this.writerSubmission=null;}
+  }
+  async importRecording() {
+    if(this.writer)return this.writerDrainImport();
+    await this.submitRecording();
+    return this.completeRecordingImport();
+  }
+  async completeRecordingImport(expectedJob) {
     const job=await this.poll(async()=>{
       const jobs=(await this.api('/api/jobs')).jobs; assert.ok(jobs.length<=1,'Unexpected import history');
       const row=jobs[0]; if(!row)return false;
+      if(expectedJob)assert.equal(row.job_uuid,expectedJob);
       if(['failed','interrupted','duplicate','complete_with_warnings'].includes(row.status))throw Error(`Import terminal state ${row.status}`);
       return row.status==='complete'?row:false;
     },{timeout:120000});
@@ -961,6 +1019,67 @@ class Acceptance {
     await review.waitFor({state:'hidden'});
     return {source_sha256:job.source_sha256,epochs:63,cells:2,protocols:1,
       managed_library_uuid:managed.library_uuid,expected_restoration_warning:detail.parser.warnings};
+  }
+  async writerBinding() {
+    await this.projectOwnership();
+    const processes=await this.owner.capture();
+    const read=async name=>JSON.parse(await fs.readFile(await regularFile(path.join(this.userData,name),this.userData),'utf8'));
+    const root=await read('desktop-service.json'),services=(await read('backend/desktop-services.json')).services;
+    assert.equal(services.length,1);
+    const child=services[0];
+    assert.equal(root.session_id,this.session);assert.equal(root.source_commit,this.gate.candidate_commit);
+    const identity=record=>{
+      const actual=processes.find(row=>row.pid===record.pid&&row.executable===record.executable);
+      assert.ok(actual,'Exact service process must be observed');
+      if(record.created_at!==undefined)assert.equal(actual.created,record.created_at);
+      return {pid:actual.pid,created:actual.created,executable:actual.executable,port:record.port};
+    };
+    return {app:{pid:this.app.child.pid,created:this.app.rootCreated,
+      executable:path.join(this.bundle,'Contents/MacOS/Disco')},root:identity(root),child:identity(child),
+      bundle:this.bundle,user_data:this.userData,session_id:this.session};
+  }
+  async writerDrainImport() {
+    assert.deepEqual((await this.api('/api/jobs')).jobs,[],'Fresh project must have no import history');
+    const binding=await this.writerBinding();
+    this.writerControl=new this.writerModule.WriterControl({gate:this.gate,gatePath:this.args.gate,
+      harnessRoot:ROOT,fixtureRoot:this.root,projectPath:this.projectPath,projectUuid:this.project,binding,env:this.env,workDeadline:this.deadline});
+    try {
+      const held=await this.writerControl.start();
+      this.receipt.writer_control=this.writerControl.evidence();await this.write();
+      const accepted=await this.submitRecording();
+      this.receipt.writer_accepted=accepted;await this.write();
+      const job=await this.poll(async()=>{
+        assert.deepEqual(this.receipt.failures,[]);
+        const jobs=(await this.api('/api/jobs')).jobs;assert.equal(jobs.length,1);
+        const row=jobs[0];assert.equal(row.job_uuid,accepted.job_uuid);
+        assert.equal(row.monitor_alive,true);assert.equal(row.catalog_committed,false);
+        assert.deepEqual(row.warnings||[],[]);assert.equal(row.requires_reconciliation||false,false);
+        assert.ok(['queued','checking_duplicates'].includes(row.status),'Import advanced or failed while held');
+        return row.status==='checking_duplicates'?row:false;
+      },{timeout:10000});
+      assert.equal(job.managed_upload,true);
+      assert.match(job.upload_directory_uuid||'',/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+      assert.ok(typeof job.owner_run_id==='string'&&job.owner_run_id);
+      const staged=path.join(this.projectPath,'raw-uploads',job.upload_directory_uuid,'synthetic.h5');
+      assert.equal(job.source,staged);await regularFile(staged,this.projectPath);
+      const info=await fs.stat(staged);assert.equal(info.nlink,1);assert.ok(info.size<=16*1024*1024);
+      assert.equal(await fileSha(staged),this.fixtureReceipt.h5_sha256);
+      const expected={job_uuid:job.job_uuid,owner_run_id:job.owner_run_id,upload_directory_uuid:job.upload_directory_uuid,
+        source:staged,source_sha256:this.fixtureReceipt.h5_sha256};
+      const stillHeld=await this.writerControl.status();
+      assert.deepEqual(stillHeld.lock,held.lock);assert.ok(stillHeld.remaining_seconds>=25);
+      const refusal=await this.writerControl.drainOnce(expected);
+      this.receipt.writer_refusal=refusal;await this.write();
+      await this.projectOwnership();
+      const after=await this.writerControl.status();assert.deepEqual(after.lock,held.lock);
+      this.receipt.writer_control=await this.writerControl.release();await this.write();
+      const complete=await this.completeRecordingImport(accepted.job_uuid);
+      return {...complete,accepted,strict_drain:{status:409,ready:false,busy:true},
+        lock_held_before_import_and_through_refusal:true,commanded_release:true,
+        limit:'Accepted asynchronous monitor only; no scientific-child lease or interruption claim.'};
+    }finally{
+      this.receipt.writer_control=this.writerControl.evidence();await this.write();
+    }
   }
   async pages() {
     for(const [name,heading] of [['Project overview',this.projectName],['Data stores','Data stores'],['Logs','Activity']]) {
@@ -1840,7 +1959,7 @@ class Acceptance {
     },660000);
     try {
       for(const [name,fn] of [['preflight',()=>this.preflight()],['clone',()=>this.clone()],['launch',()=>this.launch()],
-        ['project',()=>this.createProject()],['import',()=>this.importRecording()],
+        ['project',()=>this.createProject()],[this.writer?'writer-drain-import':'import',()=>this.importRecording()],
         ...(this.boundary?[
           ['pin-main',()=>this.boundary.pin()],['live-selection',()=>this.boundary.live('live-first')],
           ['second-import',()=>this.boundary.importSecond()],['unchanged-main',()=>this.boundary.mainSnapshot()],
@@ -1977,12 +2096,19 @@ class Acceptance {
     this.abort=true;
     this.finishing=(async()=>{
       this.receipt.status='failed';this.receipt.failures.push({kind:'workflow',message:error.message});await this.write();
+      if(this.writerControl) {
+        try {this.receipt.writer_helper_cleanup={status:'passed',evidence:await this.writerControl.abort()};}
+        catch(cleanup){this.receipt.writer_helper_cleanup={status:'failed',message:safeMessage(cleanup),fixture_retained:this.root};}
+        this.receipt.writer_control=this.writerControl.evidence();await this.write();
+      }
       try {this.receipt.failure_diagnostics=await this.captureFailureDiagnostics();}
       catch(diagnostic) {this.receipt.failure_diagnostics={status:'unavailable',message:safeMessage(diagnostic)};}
       if(this.app) {
         try {this.receipt.failure_cleanup={status:'passed',evidence:await this.quit()};}
         catch(cleanup) {this.receipt.failure_cleanup={status:'failed',message:safeMessage(cleanup),fixture_retained:this.root};}
         if(this.app){this.receipt.launcher_failure=this.app.evidence();this.receipt.instrumentation_cleanup=await this.app.disconnect();}
+        if(this.receipt.writer_helper_cleanup?.status==='failed'&&this.receipt.failure_cleanup?.status==='passed')
+          this.receipt.failure_cleanup={status:'failed',application:this.receipt.failure_cleanup.evidence,reason:'Writer helper cleanup unconfirmed',fixture_retained:this.root};
       }
       try {await this.owner?.stopObservation();}
       catch(observation){this.receipt.failures.push({kind:'observer-stop',message:observation.message});}

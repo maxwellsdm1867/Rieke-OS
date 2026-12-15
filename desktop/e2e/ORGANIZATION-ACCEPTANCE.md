@@ -248,7 +248,7 @@ membership expectations remain unchanged.
 ## Managed database identity observation
 
 For the reviewed bb69c7ecc26a7db78d6192bedef2009fa41c051d package only,
-managed organization gates 2, 3, 5 and 6 may observe the production database
+managed organization gates 2, 3, 4, 5 and 6 may observe the production database
 identity read. The opt-in requires the pinned inventory, supervisor source
 and reviewed app.asar, plus matching candidate and packaged bytes of
 workspace_desktop.py and workspace_native_mysql.py. This rule grants no
@@ -395,7 +395,7 @@ environment values, argv or raw exception text. The inert
 `organization-environment-policy.test.cjs` controls exercise these distinctions;
 they do not establish the cause of an earlier failed native observation.
 
-During work on managed bb69c7ec gates 2, 3, 5 and 6, each ownership probe
+During work on managed bb69c7ec gates 2, 3, 4, 5 and 6, each ownership probe
 enumerates the process list once. Keep a private frozen copy of each
 discovery record, including records seen before their parents. Resolve
 descendants against that same census until the graph stops growing.
@@ -456,7 +456,7 @@ or helper admission.
 
 The one observation exception to ordinary Python HOME and preferences
 applies only during work in the pinned managed bb69c7ec generation on gates
-2, 3, 5 and 6. The startup ABI check in workspace_trace_native.py uses an empty
+2, 3, 4, 5 and 6. The startup ABI check in workspace_trace_native.py uses an empty
 environment. Require an empty dictionary on the first successful syscall
 without a preceding denial, plus exactly the empty raw Darwin psutil
 environment string. A missing HOME alone is insufficient. An ordinarily
@@ -492,7 +492,7 @@ temporary-directory prefix. It reads only owned service/runtime descriptors, not
 native-credentials.json. Socket files must disappear on normal shutdown; the
 empty private socket directory may remain as production normally leaves it.
 
-For the hash-pinned bb69c7ec package and managed gates 2, 3, 5 and 6 only,
+For the hash-pinned bb69c7ec package and managed gates 2, 3, 4, 5 and 6 only,
 successful live native socket verification also seals a same-sweep inventory
 of bundled mysqld, its project Python, the root Python service and anchored
 Electron. Verify both active service registries, the single bound deferred
@@ -657,7 +657,7 @@ restored hidden project rail is exposed only through its visible Show sidebar
 control before checking that name. Exact project/session readiness and native
 socket ownership still precede subsequent navigation and scientific reads.
 
-Only on version 2 baseline reopen, bind the new service session before attaching
+On version 2 baseline and version 4 writer reopen, bind the new service session before attaching
 the first renderer observer. Before Project overview, protocol, Inspect, Split
 tree, Next Epochs page and epoch focus, and again after painting, require 400 ms
 of stable observed request sequence after all initiated renderer traces finish
@@ -1054,6 +1054,128 @@ the completed download and unchanged state before closing or proceeding.
 Both successful Quits use the fenced wrapper. Cleanup after failure still
 uses ordinary Quit directly.
 
+## Optional causally active writer drain
+
+`--scenario writer-drain-v1` is separate from the baseline and JSON mask scenario.
+It requires gate version 4 with exactly
+`control_authority: ["owned-recording-flock", "strict-root-drain-once"]`, the
+matching scenario, all version-2 package/source/runtime prerequisites, and two
+additional harness hashes: `tools/organization_fault_controls.py` and
+`desktop/e2e/organization-writer-control.cjs`. Version 3 never grants this
+control. Source review and a fresh exact parent-approved gate precede execution.
+Before cloning and on both launches, the v4 gate must also pass the sealed
+bb69c7ec managed process policy. The verified source-runtime receipt must match
+the reviewed pin. No new process exception, launcher or controller HTTP route
+is admitted. Reopen uses the same full63 root, trace and quiet checks as v2.
+
+The v4 gate additionally has a closed `writer_control` object:
+
+```json
+{
+  "source_sha256": "original sealed synthetic H5 SHA256",
+  "source_runtime": {
+    "python": "/exact/source-venv/bin/python",
+    "python_realpath": "/exact/source-python/bin/python3.11",
+    "python_sha256": "SHA256 of the resolved executable",
+    "prefix": "/exact/source-venv",
+    "pyvenv_sha256": "SHA256 of source-venv/pyvenv.cfg",
+    "version": "3.11.13",
+    "psutil_root": "/exact/source-venv/lib/python3.11/site-packages/psutil",
+    "psutil_version": "exact reviewed version",
+    "psutil_files": {"relative.py": "SHA256 of every Python/native package file"}
+  }
+}
+```
+
+These are independently reviewed pins, not values the controller fills in to
+make admission pass. The source environment must remain outside all app bundles
+and the new fixture. There is no installed-app, bundled-Python or PATH fallback.
+The helper verifies interpreter version, executable, venv and complete psutil
+source/native-file hashes. Its isolated `-I -B` invocation uses a fresh absent
+`pycache_prefix`, so existing package bytecode cannot bypass those source pins.
+The parent separately anchors the helper's PID, creation time, executable and
+parent and actual HOME read from the owned process. Spawn environment intent alone
+is insufficient. Its lifecycle is separate from the app-only observer; a helper is never
+silently admitted as an app descendant.
+
+The helper owns only the fresh project's parent `.disco-recordings.lock`.
+It opens descriptor-bound nonsymlink ancestors and a same-UID, single-link,
+non-group/world-writable regular lock, with exclusive creation if absent and no
+truncation. It retains device/inode proofs for the parent, project and lock;
+replacement fails even for a byte-identical project.json. The manifest binds its
+original device/inode/UID/link count; owned fixture/home/project parents and staged
+upload directories must retain the current UID, and manifests, registries and
+staged files must be regular same-UID single-link files. A separate nonblocking descriptor must observe actual flock
+contention before a held acknowledgement. No registry, source recording or
+application data is edited. Release unlocks/closes only the helper's own file
+descriptor and never deletes the lock path.
+
+The controller uses private bounded NDJSON pipes with a random per-run nonce,
+monotonic message sequence and an exact operation set: bind, status,
+root-drain-once, release or abort. Receipts retain the nonce digest, not the nonce.
+Both endpoints reject malformed UTF-8, duplicate JSON keys, nonfinite numbers and
+unknown fields. The controller validates the complete state-specific ACK schema,
+including nested evidence, before retaining it or accepting a release witness.
+Only one drain may be attempted. The helper has an absolute maximum 45-second
+hold, and an independent deadline thread releases its own flock even if a local
+observation stalls. This grants no process-signal authority. EOF, invalid messages,
+expired deadlines or uncertain controls release the lock and remain failures.
+
+Before the actual file-chooser submission, the controller requires the held
+acknowledgement. It captures the real renderer import initiation and matching 202
+job UUID, then the same active `checking_duplicates` job with `monitor_alive:true`,
+`catalog_committed:false` and no job warnings. A held job does not yet persist
+`source_sha256`: the controller/helper instead hash the exact owned staged upload
+named by that job and compare it to the sealed H5. The eventual terminal job must
+bind that same source hash. This proves an accepted asynchronous monitor, not a
+scientific importer child, child lease or import transaction barrier.
+
+The strict control targets only the proved root service's
+`POST /api/desktop/drain`, with empty JSON. It does not invoke
+`ServiceSupervisor.drain()`, which adds stop/resume operations and hides raw error
+responses. Before reading a private capability, the source helper proves the
+owned root and child PID/creation-time/executable/parent/UID, exact startup
+arguments, session and the exact singleton 127.0.0.1 listener set against the
+run's registries. Additional or nonloopback listeners fail admission. It checks
+actual HOME and effective preferences (explicit RIEKE_PREFERENCES_DIR or the
+HOME/.rieke-os default). psutil materializes an environment mapping for these
+checks; only the two isolation fields are extracted and that mapping is discarded.
+After identity admission, a separate transient read extracts only
+RIEKE_DESKTOP_CAPABILITY. Neither mapping is iterated, logged or returned, and the
+capability stays solely in helper memory.
+Fixed authenticated health reads bind the project through the child health; the
+root health correctly has a null project identity. Only root/child health and
+child job reads accompany the one root drain. No proxy, redirects, alternate
+host, generic URL, pause, resume, stop or child drain operation is supported.
+
+At least 25 seconds of held time must remain before sending drain. The raw HTTP
+response has one absolute client deadline of at most 10 seconds and bounded
+headers/body; a peer dripping bytes cannot extend it. Success requires HTTP 409,
+`ready:false`, `busy:true` and exactly the known active-scientific-operations error.
+At least 10 seconds remain for postproof and release. A generic 409, missing busy
+flag, successful drain, changed service/job/lock, early release or timeout fails.
+A client timeout **does not mean server cancellation**. Never retry an uncertain
+drain. Preserve that uncertainty, release the owned lock and attempt the existing
+single ordinary-Quit cleanup. Missing helper release/exit or app cleanup proof
+retains failed receipts and owned resources; no force-stop fallback exists.
+
+After the refusal, the same job, lock, project services and native ownership must
+remain present. Commanded release is acknowledged and the helper exits normally
+before import completion is accepted. The existing all-63-epoch import,
+selection/trace, group tags, SQLite/MAT downloads and independent readback then
+run unchanged, followed by ordinary Quit, cold reopen and final cleanup.
+Empty import-job warnings remain distinct from the one expected data-store parser
+`experiment_identity_restored` warning. Both assertions remain intact.
+
+The distinct `disco-organization-writer-drain` v1 receipt replaces only the
+baseline import step name with `writer-drain-import`, retaining its control and
+helper evidence separately. It does not satisfy the old coverage adapter or
+qualify interrupted import, included-only export, performance or release. Two
+fresh reviewed repetitions are required for scenario acceptance. The source-only
+controls are `desktop/tests/organization-writer-drain.test.cjs` and
+`python/tests/test_organization_fault_controls.py`; they use owned fake native
+surfaces, files, pipes and loopback HTTP servers, never a real app or database.
+
 ## Task05 live selection and frozen browsing: gate version 5
 
 `--scenario live-complete-selection-frozen-browse-v1` selects the inert
@@ -1061,7 +1183,7 @@ uses ordinary Quit directly.
 owned staged-generation launcher. It never creates another launcher. The receipt
 is `disco-organization-source-boundary` version 1, with its own 16 named steps;
 it cannot satisfy the organization baseline or mask coverage adapters. Version 4
-is reserved and remains unsupported here. Baseline v1/v2 and mask v3 behavior
+requires the separate writer gate and selector. Baseline v1/v2 and mask v3 behavior
 remain unchanged. The ten-minute work and eleven-minute controller caps remain.
 
 On first launch and cold reopen, v5 binds the current owned service before

@@ -345,6 +345,19 @@ specific local bundle/fixture/Playwright paths. Do not launch them as generic sm
 checks or substitute a live user project. The
 [sampler test](diagnose_lazy_sampler.test.cjs) exercises its isolated lifecycle.
 
+## Owned writer-drain control
+
+[organization_fault_controls.py](organization_fault_controls.py) is an inert,
+separately gated native test control, not a general process or HTTP tool. Its only
+operation holds the new synthetic project's recording-registry flock and admits
+one exact owned-root strict drain. The [acceptance contract](../desktop/e2e/ORGANIZATION-ACCEPTANCE.md#optional-causally-active-writer-drain)
+owns the v4 authority, source-interpreter pins, private pipe protocol, timing,
+identity, failure and cleanup rules. Do not run it against an app from its filename
+or parser alone. Version-3 mask approval does not authorize it. Its
+[source controls](../python/tests/test_organization_fault_controls.py) use only
+owned temporary files/processes and fixed loopback HTTP doubles; they do not
+establish native/scientific qualification.
+
 ## Metadata qualification tooling
 
 Start with the existing [README](metadata_qualification/README.md),

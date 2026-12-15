@@ -68,7 +68,7 @@ test('v1 retains its single clean source requirement',async t=>{
 });
 
 test('unknown versions are refused before any source lookup',async()=>{
-  for(const version of [0,4,'2','3',null])await assert.rejects(
+  for(const version of [0,7,'2','3','4',null])await assert.rejects(
     verifySourceBindings({format:'disco-organization-execution-gate',version},'/does-not-exist'),
     /Unsupported organization execution gate version/);
 });
@@ -231,4 +231,21 @@ test('v5 seals its scenario helper while retaining exact candidate/runtime parit
   delete gate.harness_files['tools/organization_mask_readback.py'];
   await fs.writeFile(path.join(f.candidate,'desktop/runtime-store.py'),'changed');
   await assert.rejects(verifySourceBindings(gate,f.harness),/Candidate source must be committed and clean/);
+});
+
+test('v4 preserves candidate parity and binds both dedicated writer-control owners',async t=>{
+  const f=await fixture(t);
+  const helpers=['tools/organization_fault_controls.py','desktop/e2e/organization-writer-control.cjs'];
+  const gate={...f.gate,version:4,scenario:'writer-drain-v1',control_authority:['owned-recording-flock','strict-root-drain-once']};
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  for(const name of helpers) {
+    await fs.writeFile(path.join(f.harness,name),'owned helper');
+    git(f.harness,'add',name);gate.harness_files[name]=hash('owned helper');
+  }
+  git(f.harness,'commit','--quiet','-m','Writer helper bindings');
+  gate.harness_commit=git(f.harness,'rev-parse','HEAD');
+  await verifySourceBindings(gate,f.harness);
+  await assert.rejects(verifySourceBindings({...gate,control_authority:['ordinary-ui-mask-roundtrip']},f.harness));
+  gate.harness_files[helpers[0]]=hash('drift');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Harness hash differs/);
 });
