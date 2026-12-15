@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 import uuid
 
 import workspace_trace_native as native
+from workspace_trace_chunk_iteration import prepare_project_trace_reader
 
 
 class PendingChild:
@@ -269,13 +270,13 @@ class ProjectTraceReaderTests(unittest.TestCase):
                 patch('workspace_trace_chunk_iteration._binding', return_value=object()) as bind, \
                 patch.object(native, '_read_native', side_effect=AssertionError('No sample read')), \
                 patch('h5py.File', side_effect=AssertionError('No recording opens')):
-            self.assertTrue(native.prepare_project_trace_reader())
+            self.assertTrue(prepare_project_trace_reader())
             bind.assert_called_once_with(helper)
 
     def test_unavailable_helper_and_unsupported_chunk_abi_remain_optional(self):
         with patch.object(native, '_load_helper', side_effect=[None, object()]), \
                 patch('workspace_trace_chunk_iteration._binding', return_value=None) as bind:
-            self.assertFalse(native.prepare_project_trace_reader())
+            self.assertFalse(prepare_project_trace_reader())
             bind.assert_not_called()
-            self.assertFalse(native.prepare_project_trace_reader())
+            self.assertFalse(prepare_project_trace_reader())
             bind.assert_called_once()
