@@ -53,6 +53,9 @@ export async function readWholeTrace({request,epochUuid,stream,readContext,sourc
       const expectedCount=Math.min(chunkSize,end-start);
       if(!matchesHeader(chunk)||chunk.start!==start||chunk.count!==expectedCount||
         !(Array.isArray(chunk.values)||!imported&&chunk.values instanceof Float64Array)||chunk.values.length!==expectedCount)invalid();
+      if(Array.isArray(chunk.values)){
+        for(const value of chunk.values)if(value!==null&&!Number.isFinite(value))invalid();
+      }
       if(batch&&(chunk.sample_rate!==response.sample_rate||chunk.units!==response.units||chunk.source_sha256!==response.source_sha256))invalid();
       if(!first)first={...chunk,values:undefined};
       parts.push(chunk.values);
@@ -67,10 +70,7 @@ export async function readWholeTrace({request,epochUuid,stream,readContext,sourc
     else{values=new Float64Array(window.count);let at=0;for(const part of parts){values.set(part,at);at+=part.length;}}
   }else{
     // JSON fallback retains null gaps and exact existing values, without coercion.
-    values=new Array(window.count);let at=0;for(const part of parts)for(const value of part){
-      if(value!==null&&!Number.isFinite(value))invalid();
-      values[at++]=value;
-    }
+    values=new Array(window.count);let at=0;for(const part of parts)for(const value of part)values[at++]=value;
   }
   combineDecodedTraceStatistics(values,parts);
   return {...first,start:window.start,count:window.count,values};

@@ -128,11 +128,13 @@ function TraceViewer({epoch,mainCanvas,mainDisplay,revision,readContext,viewPref
   const requestPort=useMemo(()=>{
     // Canonical global streams use the bounded decoded cache; scoped, imported
     // and prepared reads keep their own owner and never enter it.
-    if(chunked&&canonical&&stream)return {request:(_path,{signal})=>requestWholeTrace({revision:contextKey,signal,epoch,stream,window:{start:readWindow.start,count:readWindow.count}})};
+    // Small zoom windows after a Main display must pass the same full
+    // descriptor, scope and value checks as its cursor tiles.
+    if(canonical&&stream&&(chunked||mainDisplay&&stream.sample_count>=100000))return {request:(_path,{signal})=>requestWholeTrace({revision:contextKey,signal,epoch,stream,window:{start:readWindow.start,count:readWindow.count}})};
     if(chunked||prepared)return {request:(_path,{signal})=>readWholeTrace({request:owner?.request??api,epochUuid:epoch.epoch_uuid,sourceSha256:epoch.source_sha256,stream,readContext,signal,window:{start:readWindow.start,count:readWindow.count},maxChunkSamples:readWindow.start===0&&readWindow.count===stream.sample_count?MAX_WHOLE_TRACE_CHUNK_SAMPLES:MAX_TRACE_SAMPLES})};
     if(owner||imported||!stream)return undefined;
     return {request:(path,{signal})=>requestTraceWindow(path,{revision:contextKey,signal,epoch,stream,window:readWindow})};
-  },[chunked,owner,canonical,epoch?.epoch_uuid,epoch?.source_sha256,stream?.uuid,stream?.sample_count,stream?.sample_rate,stream?.units,contextKey,readWindow.start,readWindow.count,imported,prepared]);
+  },[chunked,mainDisplay,owner,canonical,epoch?.epoch_uuid,epoch?.source_sha256,stream?.uuid,stream?.sample_count,stream?.sample_rate,stream?.units,contextKey,readWindow.start,readWindow.count,imported,prepared]);
   const ordinaryResource=useResource(prepared||!rawEnabled?null:requestPath,identity,0,{cache:false,requestPort});
   const preparedResource=usePreparedTraceRead(prepared&&rawEnabled?requestPath:null,identity,requestPort);
   const rawResource=prepared?preparedResource:ordinaryResource;

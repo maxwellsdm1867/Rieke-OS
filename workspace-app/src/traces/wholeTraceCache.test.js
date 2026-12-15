@@ -153,12 +153,16 @@ test('invalidated queued warm and simultaneous speculation cannot start extra re
 
 for(const [name,change] of Object.entries({
  rate:d=>d.sample_rate++,units:d=>d.units='mV',scope:d=>d.candidate_scope_revision='other',
+ total:d=>d.total_samples++,decimated:d=>d.decimated=true,
  snapshot:d=>d.read_context={kind:'imported_snapshot'},value:d=>d.values[0]='5',
 }))test('Main rejects mismatched '+name+' on zoom and later preload windows',async()=>{
  const epoch=epochOf(200000),stream=epoch.streams[0];
  const http=serve(undefined,d=>{if(d.start>0)change(d);});
  try{
-  await assert.rejects(requestWholeTrace({epoch,stream,window:{start:2,count:30000}}),/does not match/);
+  for(const count of [200,30000]){
+   await assert.rejects(requestWholeTrace({epoch,stream,window:{start:2,count}}),/does not match/);
+   assert.match(http.requests.at(-1).path,new RegExp('start=2&count='+Math.min(count,20000)+'$'));
+  }
   await assert.rejects(requestWholeTrace({epoch,stream,background:true}),/does not match/);
   assert.equal(http.requests.filter(r=>r.background).length,2);
   assert.equal(epochResourceCache.stats().wholeTraces,0);

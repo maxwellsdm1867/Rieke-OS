@@ -3569,7 +3569,7 @@
       ]
     },
     "src/traces/readWholeTrace.js": {
-      "fingerprint": "0f5fdd94489e9d7b7f46c659c69d53b3df9b6c6b94f493a26fc7078c7dfe8920",
+      "fingerprint": "2ff21a03cf13c06822db138d5907e90a30b5336f8d54087757fdb497eecd728e",
       "sites": [],
       "lifetime": "bounded-request-composition",
       "reason": "Binary batches retain cancellation and exact identity/count admission; partial arrays never publish as complete. Request-decoupling review (2026-10-17): whole-stream reads also opt into a one-window binary batch; identity/count admission, cancellation and legacy JSON fallback unchanged. Speculation uses serial background windows. Each response is checked before assembly.",
@@ -3634,7 +3634,7 @@
       ]
     },
     "src/traces/ui/TraceViewer.jsx": {
-      "fingerprint": "815ea5351f4663a63e3e95cb44aed1eeda324d38bf7688bc033ea746fcfb39c2",
+      "fingerprint": "e3cd71f5f54ac329dbbe958123ab6e274f1670940eda4bbec68b957110ddef46",
       "sites": [
         {
           "owner": "TraceViewer",
@@ -3678,7 +3678,7 @@
         }
       ],
       "lifetime": "exact-presentation-and-read-lifetime",
-      "reason": "Whole geometry uses one committed measurement/request owner; raw windows and exact cursor tiles remain separate. Source/context/width and live signal fences reject stale display; first mount dispatch precedes following sibling layout and no raw prefetch occurs. Only the prepared empty-shell opt-in resets interaction to Zoom and releases captured pointers during the empty committed layout; global Sample/window preference and generic Trace null behavior remain unchanged. F1 review (2026-10-18): canonical whole-stream demand uses requestWholeTrace; amplitude applies only on matching units/device; effect lifetimes unchanged. Only unscoped Main may use the global geometry route. Prepared reads retain their token. Cached raw and zoom keep exact samples.",
+      "reason": "Whole geometry uses one committed measurement/request owner; raw windows and exact cursor tiles remain separate. Source/context/width and live signal fences reject stale display; first mount dispatch precedes following sibling layout and no raw prefetch occurs. The prepared and Main empty-shell opt-ins reset interaction to Zoom and release captured pointers during the empty committed layout; global Sample/window preference and generic Trace null behavior remain unchanged. F1 review (2026-10-18): canonical whole-stream demand uses requestWholeTrace; amplitude applies only on matching units/device; effect lifetimes unchanged. Only unscoped Main may use the global geometry route. Prepared reads retain their token. Cached raw and zoom keep exact samples. Small Main zoom reads validate the same scope and values as cursor tiles.",
       "tests": [
         "src/retainedControls.test.js",
         "src/traces/responsePreferenceRetention.test.js",
