@@ -968,6 +968,17 @@ for(const [name,change] of [
   const result=observe(f);assert.notEqual(result.status,0,name);assert.equal(result.stdout,'');
   assert.doesNotMatch(result.stderr,/ctypes|must never|secret argv|During handling|direct cause/);
 });
+for(const extended of [false,true])for(const deferred of [false,undefined,1,'true']){
+  test('trace ABI bound project rejects data_deferred='+String(deferred)+' extended='+extended,async t=>{
+    const f=await traceFixture(t);
+    const services=[{...f.children.services[0],data_deferred:deferred}];
+    const registry={...f.record,services:extended?services:undefined};
+    await fs.writeFile(f.registry,JSON.stringify(registry));
+    await fs.writeFile(f.backendFile,JSON.stringify({...f.children,services}));
+    const result=observe(f);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+    assert.match(result.stderr,/Bundled trace ABI proof unconfirmed: registry/);
+  });
+}
 test('trace ABI observer refuses Quit, missing policy and unconfirmed process evidence',async t=>{
   const f=await traceFixture(t);
   for(const options of [{policy:null},{mode:'database-quit'},{mode:'cmdline-gone-only'},{mode:'zombie'},

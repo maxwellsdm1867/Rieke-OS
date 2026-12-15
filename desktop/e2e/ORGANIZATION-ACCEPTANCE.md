@@ -441,8 +441,10 @@ working directories, ordinary isolation and matching inventory. The service
 may precede initial publication only while both registries are absent.
 Require the exact root registry for a project, its exact single project
 record in the backend registry including kernel birth, and matching project
-identity. Distinguish an unbound launch record from a subsequently bound
-one. No contradictory record, recovery, operation or additional service
+identity. An unbound project record omits `data_deferred`. A bound project
+record requires the literal boolean `data_deferred: true` in the backend and
+in the root services list whenever present. This matches the packaged
+project startup identity. No contradictory record, recovery, operation or additional service
 qualifies. The helper provides no readiness, availability or scientific
 evidence. Keep the closed trace_startup proof and empty isolation separate
 from ordinary isolation. At normal Quit require exact PID absence even on

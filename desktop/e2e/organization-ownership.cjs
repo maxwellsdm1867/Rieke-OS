@@ -1004,9 +1004,8 @@ def trace_startup(current, item, verify):
                 database_compatibility=1,project_uuid=identity['project_uuid'],project_path=project,
                 created_at=chain[parent_pid][1][0][1],bound=False)
             if children['services'][0]['bound'] is True:
-                deferred = children['services'][0]['data_deferred']
-                assert type(deferred) is bool
-                service_row.update(bound=True,data_deferred=deferred)
+                assert children['services'][0]['data_deferred'] is True
+                service_row.update(bound=True,data_deferred=True)
             services.append(service_row)
             if 'services' in registry:
                 assert service_row['bound']
