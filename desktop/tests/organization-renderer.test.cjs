@@ -858,15 +858,35 @@ async function baselineTraceFixture(mode) {
   let now=0;
   const a=acceptance({clock:class extends Date {static now(){return now;}}}),page=observedPage(),origin='http://127.0.0.1:5000',actions=[];
   const epoch={uuid:'epoch',ordinal:62,stream_uuid:'stream'};
-  Object.assign(a,{project:'project',projectPath:'/project',firstSession:'first',session:'first',
+  Object.assign(a,{protocol:'p:1',project:'project',projectPath:'/project',firstSession:'first',session:'first',
     oracle:{epochs:[epoch]},fixtureReceipt:{h5_sha256:'source'},app:{firstWindow:async()=>page,verifyRendererSecurity:async()=>{}}});
   a.bindLaunchSession=async()=>{assert.equal(page.listenerCount('request'),0);a.session=mode==='old'?'first':'second';};
-  page.url=()=>origin;page.isClosed=()=>false;page.mainFrame=()=>page;
-  const button=name=>({click:async()=>actions.push([name,now]),waitFor:async()=>{}});
-  page.getByRole=(_role,{name})=>button(name);page.locator=()=>({first:()=>button('protocol')});
+  const base=origin+'/?opaque=private',protocol=base+'#/protocol/p%3A1';
+  let current=protocol,root={},disposed=false;
+  page.url=()=>current;page.isClosed=()=>false;page.mainFrame=()=>page;
+  const history=url=>{current=url;page.emit('framenavigated',page);};
+  const button=name=>({click:async()=>{
+    actions.push([name,now]);
+    if(name==='Project overview'){
+      if(mode==='foreign')history(base+'#/activity');
+      if(mode==='document')page.emit('request',{url:()=>current,method:()=>'GET',isNavigationRequest:()=>true});
+      if(mode==='reload')root={};
+      if(mode!=='wrong')history(base+'#/overview');
+    }
+    if(name==='protocol')history(mode==='query-change'?origin+'/#/protocol/p%3A1':protocol);
+  },waitFor:async()=>{}});
+  page.getByRole=(_role,{name})=>button(name);
+  page.locator=selector=>selector===':root'?{
+    elementHandle:async()=>Object.assign(root,{dispose:async()=>{disposed=true;}}),
+    evaluate:async(fn,prior,{timeout})=>{
+      assert.ok(timeout>0&&timeout<=5000);
+      if(mode==='unavailable'&&actions.length)throw Error('private URL');
+      return fn(root,prior);
+    }
+  }:{first:()=>button('protocol')};
   await a.bindRenderer(undefined,true);
-  Object.assign(a.reopenTraces,{page,owner:a.observerOwners.get(page),origin});
-  const request={method:()=>'GET',url:()=>(mode==='origin'?origin+'1':origin)+
+  await a.bindReopenDocument();
+  const request={method:()=>'GET',isNavigationRequest:()=>false,url:()=>(mode==='origin'?origin+'1':origin)+
     '/api/epochs/epoch/trace?stream_uuid=stream&start=0&count='+(mode==='query'?255:256)};
   const value={epoch_uuid:'epoch',stream_uuid:'stream',source_sha256:'source',start:0,count:256,total_samples:256,sample_rate:10000,
     units:'pA',decimated:false,values:Array.from({length:256},(_,i)=>epoch.ordinal+i/256)};
@@ -888,7 +908,7 @@ async function baselineTraceFixture(mode) {
       if(now===600&&finish&&mode!=='no-terminal'){
         page.emit(mode==='failed'?'requestfailed':'requestfinished',request);
         if(mode==='page')a.page=observedPage();
-        if(mode==='navigation')page.emit('framenavigated',page);
+        if(mode==='navigation'){root={};history(current);}
         if(mode==='project')a.project='other';
         if(mode==='session')a.session='other';
       }
@@ -897,7 +917,7 @@ async function baselineTraceFixture(mode) {
     }
     throw Error('unsettled');
   };
-  return {a,actions};
+  return {a,actions,disposed:()=>disposed};
 }
 for(const mode of ['cache','delayed','late-body'])test('baseline v2 guards reopened transitions '+mode,async()=>{
   const {a,actions}=await baselineTraceFixture(mode);
@@ -911,4 +931,15 @@ for(const mode of ['samples','total','stream','source','origin','query','page','
   test('baseline v2 refuses reopened trace '+mode+' before clicking',async()=>{
     const {a,actions}=await baselineTraceFixture(mode);
     await assert.rejects(a.openInspection());assert.deepEqual(actions,[]);
+  });
+
+for(const [mode,reason] of [['document','document navigation requested'],['reload','document replaced'],
+  ['foreign','unexpected history route'],['query-change','unexpected history route'],
+  ['wrong','destination differs from action'],['unavailable','document identity unavailable']])
+  test('reopened document refuses '+mode+' after overview without exposing addresses',async()=>{
+    const {a,actions,disposed}=await baselineTraceFixture(mode);
+    a.reopenProject=a.verifyTags=async()=>{};a.api=async()=>({exports:[{},{}]});
+    await assert.rejects(a.reopen(),error=>error.message==='Reopened '+reason);
+    assert.equal(actions.length,mode==='query-change'?2:1);
+    assert.ok(disposed());
   });

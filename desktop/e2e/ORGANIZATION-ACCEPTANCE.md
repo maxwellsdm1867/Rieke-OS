@@ -656,6 +656,14 @@ exact epoch and stream, source SHA-256 and all 256 analytic samples at 10 kHz
 in pA without decimation. Retain action and request sequence stamps. Headers
 alone cannot qualify. No refetch, controller substitution or failure waiver.
 
+Pin the project document root before confirming reopened project identity.
+Workspace history changes can emit main-frame navigation events. Admit only
+the original base address with its unchanged query and the ordinary
+\`#/overview\` and \`#/protocol/<encoded original protocol UUID>\` transitions.
+Check the expected destination and the same live document root within each
+trace deadline. A document request, reload at the same address, inaccessible
+root or foreign history route fails with a fixed reason that omits URLs.
+
 Inspect tab reselection resets display modes, not saved tree authority. On cold
 reopen only, the controller observes one visible hierarchy owner. The exact
 retained stale-root message may invoke its own ordinary Show tree control once;

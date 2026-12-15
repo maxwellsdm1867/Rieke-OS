@@ -523,6 +523,7 @@ class Acceptance {
     page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
     page.on('request',request=>{
       const url=new URL(request.url());
+      if(this.reopenTraces?.page===page&&request.isNavigationRequest())this.reopenTraces.documentRequest=true;
       this.observeMask(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
       if(this.boundary)return; // v5 independently decodes its exact prepared binary trace.
@@ -603,7 +604,10 @@ class Acceptance {
     page.on('close',()=>this.invalidateMaskPage(page,'page-closed'));
     page.on('framenavigated',frame=>{
       if(page.mainFrame?.()!==frame)return;
-      if(this.reopenTraces?.page===page)this.reopenTraces.navigated=true;
+      // pushState/replaceState also report main-frame navigation. Only the
+      // two ordinary workspace destinations may change this document's URL.
+      const run=this.reopenTraces;
+      if(run?.page===page&&!run.routes.includes(frame.url()))run.foreignRoute=true;
       const pending=[...this.maskRequestStates.values()].filter(state=>state.row.observer_page===page&&!this.maskReadComplete(state));
       if(!pending.length)return;
       this.receipt.mask_navigation_observations||=[];
@@ -880,6 +884,16 @@ class Acceptance {
     assert.equal(value.units,'pA');assert.equal(value.decimated,false);
     assert.deepEqual(value.values,Array.from({length:256},(_,i)=>epoch.ordinal+i/256));
   }
+  async bindReopenDocument() {
+    const page=this.page,url=new URL(page.url()),base=url.href.split('#')[0];
+    assert.ok(this.protocol&&this.observerOwners.has(page),'Reopened project binding missing');
+    const routes=[base+'#/overview',base+'#/protocol/'+encodeURIComponent(this.protocol)];
+    const run=this.reopenTraces;
+    Object.assign(run,{page,owner:this.observerOwners.get(page),origin:url.origin,protocol:this.protocol,initial:url.href,routes});
+    try{run.root=await page.locator(':root').elementHandle({timeout:this.budget(5000)});}
+    catch{throw Error('Reopened document root unavailable');}
+    assert.ok(run.root,'Reopened document root missing');
+  }
   async settleReopenTraces(action,timeout=5000) {
     // Inspector schedules neighbor reads after 180 ms. Cache hits need no request.
     const run=this.reopenTraces,limit=this.budget(Math.min(timeout,5000)),end=performance.now()+limit;
@@ -887,11 +901,17 @@ class Acceptance {
     const checkOwner=()=>{
       assert.ok(performance.now()<end,'Reopened trace deadline');
       assert.deepEqual(this.receipt.failures,[]);
-      assert.ok(this.reopenTraces===run&&!run.navigated&&this.project===run.project&&this.projectPath===run.path&&
-        this.session===run.session&&this.page===run.page&&!run.page.isClosed()&&
-        this.observerOwners.get(run.page)===run.owner&&new URL(run.page.url()).origin===run.origin);
+      assert.ok(this.reopenTraces===run&&this.session===run.session,'Reopened session changed');
+      assert.ok(this.project===run.project&&this.projectPath===run.path,'Reopened project changed');
+      assert.ok(this.protocol===run.protocol,'Reopened protocol changed');
+      assert.ok(this.page===run.page&&!run.page.isClosed(),'Reopened page changed');
+      assert.ok(this.observerOwners.get(run.page)===run.owner,'Reopened observer changed');
+      assert.ok(!run.documentRequest,'Reopened document navigation requested');
+      assert.ok(!run.foreignRoute,'Reopened unexpected history route');
+      const url=run.page.url();
+      assert.ok(url===run.initial||run.routes.includes(url),'Reopened document address changed');
     };
-    await this.poll(()=>{
+    await this.poll(async()=>{
       checkOwner();
       let pending=false;
       for(const row of run.rows){
@@ -901,7 +921,17 @@ class Acceptance {
       }
       if(pending){sequence=undefined;return false;}
       if(sequence!==this.requestSequence){sequence=this.requestSequence;settled=performance.now();return false;}
-      return performance.now()-settled>=400;
+      if(performance.now()-settled<400)return false;
+      const remaining=Math.floor(end-performance.now());
+      assert.ok(remaining>0,'Reopened trace deadline');
+      let same;
+      try{same=await run.page.locator(':root').evaluate((root,prior)=>root===prior,run.root,{timeout:remaining});}
+      catch{throw Error('Reopened document identity unavailable');}
+      assert.ok(same,'Reopened document replaced');
+      checkOwner();
+      if(run.action!=='restore')assert.ok(run.page.url()===run.routes[run.action==='overview'?0:1],
+        'Reopened destination differs from action');
+      return sequence===this.requestSequence;
     },{timeout:limit});
     checkOwner();
     assert.equal(sequence,this.requestSequence);
@@ -1475,8 +1505,7 @@ class Acceptance {
       return false;
     },{timeout:90000});
     await this.bindRenderer(this.projectName);
-    if(this.reopenTraces)Object.assign(this.reopenTraces,{page:this.page,owner:this.observerOwners.get(this.page),
-      origin:new URL(this.page.url()).origin});
+    if(this.reopenTraces)await this.bindReopenDocument();
     assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
     await this.projectReady();
     await this.projectOwnership();
@@ -1485,11 +1514,15 @@ class Acceptance {
     const profiles=await this.api('/api/annotation-profiles');assert.equal(profiles.selected_profile_uuid,this.profile);
   }
   async reopen() {
-    await this.reopenProject();
-    await this.verifyTags();const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
-    this.reopened=true;await this.openInspection();
-    const reopened_epoch_page=await this.restoreReopenedEpochPage();
-    await this.trace();await this.projectOwnership();return {same_project_uuid:true,new_session:true,tags_and_exports_persisted:true,trace_exact:true,reopened_epoch_page};
+    try{
+      await this.reopenProject();
+      await this.verifyTags();const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
+      this.reopened=true;await this.openInspection();
+      const reopened_epoch_page=await this.restoreReopenedEpochPage();
+      await this.trace();await this.projectOwnership();return {same_project_uuid:true,new_session:true,tags_and_exports_persisted:true,trace_exact:true,reopened_epoch_page};
+    }finally{
+      if(this.reopenTraces?.root)await this.reopenTraces.root.dispose();
+    }
   }
   async projectOwnership() {
     const processes=await this.owner.capture();
