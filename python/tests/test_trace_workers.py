@@ -227,7 +227,10 @@ class TraceWorkerTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200)
         self.assertFalse(pool.stats()['started'])
         headers = {'X-Disco-Trace-Priority': 'background'}
-        warmup = client.get(url, headers=headers)
+        with patch.object(pool, 'execute', wraps=pool.execute) as dispatched:
+            warmup = client.get(url, headers=headers)
+            dispatched.assert_called_once()
+            self.assertTrue(dispatched.call_args.kwargs['background'])
         self.assertEqual(warmup.data, first.data)
         ready(pool)
         second = client.get(url, headers=headers)
@@ -246,6 +249,88 @@ class TraceWorkerTests(unittest.TestCase):
         self.assertEqual(stale.status_code, 400)
         self.assertIn('generation changed', stale.json['error'])
         self.assertNotIn('values', stale.json)
+
+    def test_cold_background_wait_releases_database_for_foreground(self):
+        app, _, epoch, stream = self.http_app()
+        pool = app.extensions['trace_workers']
+        url = f'/api/epochs/{epoch}/trace?stream_uuid={stream}&start=13&count=17'
+        entered, release, completed = threading.Event(), threading.Event(), threading.Event()
+        responses = {}
+        def hold():
+            entered.set()
+            release.wait(5)
+            raise TraceWorkerUnavailable('Startup unavailable')
+        def request(background):
+            headers = {'X-Disco-Trace-Priority': 'background'} if background else {}
+            responses[background] = app.test_client().get(url, headers=headers)
+            if not background:
+                completed.set()
+        cold = threading.Thread(target=request, args=(True,))
+        demand = threading.Thread(target=request, args=(False,))
+        with patch.object(pool, 'ensure_background_ready', side_effect=hold):
+            cold.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                demand.start()
+                self.assertTrue(completed.wait(2), 'Foreground blocked by worker handshake')
+            finally:
+                release.set()
+                cold.join(5)
+                if demand.ident is not None:
+                    demand.join(5)
+        self.assertEqual(responses[False].status_code, 200)
+        self.assertEqual(responses[True].status_code, 503)
+        self.assertEqual(responses[True].json['code'], 'trace_worker_unavailable')
+        self.assertNotIn('values', responses[True].json)
+
+    def test_cold_start_reserves_capacity_and_close_wakes_waiters(self):
+        pool = TraceWorkers(workers=1, queue_limit=2, context=ThreadContext())
+        self.addCleanup(pool.close)
+        waiting = threading.Event()
+        failures = []
+        def unready():
+            if pool.started:
+                waiting.set()
+            return False
+        def background():
+            try:
+                pool.ensure_background_ready(timeout=10)
+            except TraceWorkerUnavailable as error:
+                failures.append(str(error))
+        with patch.object(pool, '_check_ready_locked', side_effect=unready):
+            thread = threading.Thread(target=background)
+            thread.start()
+            try:
+                self.assertTrue(waiting.wait(2))
+                self.assertEqual(pool.stats()['waiting'], 1)
+                with self.assertRaises(TraceWorkerBusy):
+                    pool.ensure_background_ready()
+            finally:
+                pool.close()
+                thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(failures, ['Trace worker admission is closed'])
+        self.assertEqual(pool.stats()['waiting'], 0)
+
+    def test_readiness_timeout_retires_waiter_and_later_read_can_use_pool(self):
+        pool = TraceWorkers(workers=1, context=ThreadContext())
+        self.addCleanup(pool.close)
+        with self.assertRaisesRegex(TraceWorkerUnavailable, 'timed out'):
+            pool.ensure_background_ready(timeout=0)
+        self.assertEqual(pool.stats()['waiting'], 0)
+        pool.ensure_background_ready()
+        self.assertTrue(pool.ready())
+
+    def test_spawn_failure_stays_unavailable(self):
+        pool = TraceWorkers(workers=1, context=ThreadContext())
+        self.addCleanup(pool.close)
+        with patch.object(pool.context, 'Pipe', side_effect=OSError('No pipe')):
+            with self.assertRaisesRegex(TraceWorkerUnavailable, 'startup failed'):
+                pool.ensure_background_ready()
+        self.assertTrue(pool.stats()['broken'])
+        self.assertEqual(pool.stats()['waiting'], 0)
+        with self.assertRaisesRegex(TraceWorkerUnavailable, 'closed'):
+            pool.ensure_background_ready()
 
     def test_http_custom_serializer_stays_inline_without_starting_workers(self):
         app, _, epoch, stream = self.http_app()

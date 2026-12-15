@@ -10,10 +10,13 @@ service/JSON owners retain their existing read paths.
 
 Selected foreground reads stay inline. Detached JSON encoding occurs outside the
 shared DB lock. Background HTTP reads carry `X-Disco-Trace-Priority: background`;
-this is scheduling information, never authorization. The first successful background
-read starts two workers lazily. Requests remain inline until both acknowledge
-readiness. Failed dispatched work is not transparently resubmitted; later requests
-can use the inline path after a broken pool is observed.
+this is scheduling information, never authorization. The first admitted background
+plan starts two workers lazily. Background callers wait for both handshakes
+outside the DB lock, within the existing queue bound and a five-second readiness
+budget. A timeout retires that caller while the pool remains owned. A full queue,
+startup failure, shutdown or broken pool yields a retryable 503. No background
+read falls back to inline H5 decoding or JSON encoding during startup. A failed
+dispatched read is never automatically resubmitted.
 
 Plans are limited to 64 KiB and responses to 4 MiB. At most two physical jobs and
 four waiting jobs exist; background waiters leave one queue slot for foreground
