@@ -1,7 +1,7 @@
 /** Readiness fault tests. Fake DOM only; no browser/server/large fixtures. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {TREE_VIEW_SELECTOR,predicateEditorMode,predicateSummaryReady,readiness,snapshotAction,assertFinalizedRequests,resetPreparation,options,phasePlan,moduleTimingEnabled,armAction,observationFinished} from './browser.mjs';
+import {incomingTraceReady,setupIncomingTrace,TREE_VIEW_SELECTOR,predicateEditorMode,predicateSummaryReady,readiness,snapshotAction,assertFinalizedRequests,resetPreparation,options,phasePlan,moduleTimingEnabled,armAction,observationFinished} from './browser.mjs';
 import {installObserver,installTraceControlReader,installBinaryTraceOracle} from './fixture-app.mjs';
 
 function element(text='', attributes={}) {
@@ -20,6 +20,84 @@ function setup(t, selectors={}, streams=[{uuid:'response',device:'Amp1',units:'p
   t.after(()=>{for(const [key,value] of Object.entries(previous)){if(value===undefined)delete globalThis[key];else globalThis[key]=value;}});
   return w;
 }
+
+function traceSetup(t){
+  const spec={startIndex:1,afterAction:'prepared-return',root:'/protocols/p/workbench/candidates/c',
+    revision:'scope',cell:'cell',epochs:['first','second'],label:'Inspect date · Cell 9 epoch 1'};
+  const buttons=[element('',{'aria-label':spec.label})];
+  const w=setup(t,{'.incoming-browser .cell-tree-epoch button':buttons});
+  w.active=null;
+  w.incomingSession={prepared:{root:spec.root,candidate_scope_revision:spec.revision}};
+  const row={method:'GET',action_id:null,after_action_id:spec.afterAction,request_id:'page',
+    url:'/api'+spec.root+'/epochs?candidate_scope_revision=scope&cell_uuid=cell&limit=60&offset=0'};
+  w.requests.push({...row,status:200,end:1},row);
+  const result={query_revision:'scope',candidate_scope_revision:'scope',offset:0,total:2,
+    epochs:spec.epochs.map(epoch_uuid=>({epoch_uuid,cell_uuid:'cell'}))};
+  return {spec,row,result,w,buttons};
+}
+
+test('incoming trace setup waits for its own consumed page and exact enabled visible row',t=>{
+  const {spec,row,result,buttons,w}=traceSetup(t);
+  assert.equal(incomingTraceReady(spec),false);
+  Object.assign(row,{status:200,result});
+  assert.equal(incomingTraceReady(spec),false);
+  row.end=61000;
+  buttons[0].disabled=true;
+  assert.equal(incomingTraceReady(spec),false);
+  buttons[0]=element('',{'aria-label':spec.label+'0'});
+  assert.equal(incomingTraceReady(spec),false);
+  buttons[0]=element('',{'aria-label':spec.label});
+  buttons[0].getBoundingClientRect=()=>({width:0,height:0});
+  assert.equal(incomingTraceReady(spec),false);
+  buttons[0]=element('',{'aria-label':spec.label});
+  assert.deepEqual(incomingTraceReady(spec),{request_id:'page',cell_uuid:'cell',epoch_uuid:'first',candidate_scope_revision:'scope'});
+  assert.equal(w.active,null);
+  buttons.push(buttons[0]);
+  assert.throws(()=>incomingTraceReady(spec),/Ambiguous/);
+});
+
+test('incoming trace setup rejects request failures and wrong scope, cell, or membership',t=>{
+  const {spec,row,result,w}=traceSetup(t);
+  row.status=409;
+  assert.throws(()=>incomingTraceReady(spec),/request failed/);
+  Object.assign(row,{status:200,end:5,result});
+  for(const [object,key,value] of [[row,'error','AbortError'],[row,'after_action_id','other'],
+    [row,'url',row.url.replace('/c/','/other/')],[row,'url',row.url.replace('cell_uuid=cell','cell_uuid=wrong')],
+    [row,'url',row.url+'&offset=0'],[row,'url',row.url.replace('revision=scope','revision=bad')],
+    [w.incomingSession.prepared,'candidate_scope_revision','stale'],[result,'candidate_scope_revision','bad'],
+    [result,'query_revision','bad'],[result,'total',3],[result,'offset',60],
+    [result.epochs[0],'cell_uuid','other'],[result.epochs[1],'epoch_uuid','first']]){
+    const saved=object[key];object[key]=value;
+    assert.throws(()=>incomingTraceReady(spec),/Incoming trace setup/);
+    object[key]=saved;
+  }
+  w.requests.push({...row});
+  assert.throws(()=>incomingTraceReady(spec),/request identity mismatch/);
+});
+
+test('incoming tree opening and row readiness share one bounded setup budget',async t=>{
+  const {spec}=traceSetup(t);
+  const timeouts=[],branches=[];
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const page={
+    locator(selector){return {first(){return {evaluate(fn,arg,{timeout}){
+      timeouts.push(timeout);now+=8000;const el={};branches.push([selector,el]);return fn(el,arg);
+    }};}};},
+    waitForFunction(fn,args,{timeout}){
+      assert.equal(fn,incomingTraceReady);assert.equal(args.startIndex,2);
+      timeouts.push(timeout);return {jsonValue:()=>({request_id:'page'})};
+    },
+  };
+  for(const invalid of [0,-1,Infinity,NaN])await assert.rejects(setupIncomingTrace(page,spec,invalid),/timeout/);
+  const receipt=await setupIncomingTrace(page,spec,30000);
+  assert.deepEqual(branches,[['.incoming-browser .cell-tree-date',{open:true}],['.incoming-browser .cell-tree-cell',{open:true}]]);
+  assert.deepEqual(timeouts,[30000,22000,14000]);
+  assert.equal(receipt.setup_wait_ms,16000);
+  await assert.rejects(setupIncomingTrace(page,spec,15000),/setup timed out/);
+  assert.equal(receipt.included_in_headline,false);
+  assert.equal(receipt.request_id,'page');
+});
 
 for(const label of ['Edit Tree','View tree']){
  test(`disabled ${label} cannot borrow enabled state from shell button`,t=>{

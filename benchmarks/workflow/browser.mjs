@@ -53,6 +53,58 @@ export function predicateSummaryReady({startIndex,expectedCount,actionId=null}){
   return {request_id:id,generation:result.generation,summary_fields:fields,matched_count:result.result.matched_count,status:'ready',ownership:actionId?'after-query':'legacy-before-query'};
 }
 
+// Serialized into the page. Observe the product's own response; never issue a
+// warm-up request or start a measured trace while the cell is still loading.
+export function incomingTraceReady({startIndex,afterAction,root,revision,cell,epochs,label}){
+  const workflow=window.__workflow;
+  const prepared=workflow.incomingSession?.prepared;
+  if(!revision||prepared?.candidate_scope_revision!==revision||prepared.root!==root||
+      !cell||!Array.isArray(epochs)||epochs.length<2)throw Error('Incoming trace setup identity mismatch');
+  const requests=workflow.requests.slice(startIndex);
+  if(requests.some(row=>row.error||row.status>=400))throw Error('Incoming trace setup request failed');
+  const pages=requests.filter(row=>new URL(row.url,'http://fixture').pathname.endsWith('/epochs'));
+  if(!pages.length)return false;
+  const [row]=pages,url=new URL(row.url,'http://fixture'),query=url.searchParams;
+  if(pages.length!==1||row.method!=='GET'||row.action_id!==null||row.after_action_id!==afterAction||
+      url.pathname!=='/api'+root+'/epochs'||query.size!==4||query.get('candidate_scope_revision')!==revision||
+      query.get('cell_uuid')!==cell||query.get('offset')!=='0'||query.get('limit')!=='60')
+    throw Error('Incoming trace setup request identity mismatch');
+  if(row.status!==undefined&&row.status!==200)throw Error('Incoming trace setup HTTP status mismatch');
+  if(row.end===undefined)return false;
+  const page=row.result;
+  if(row.status!==200||page?.candidate_scope_revision!==revision||page.query_revision!==revision||
+      page.offset!==0||page.total!==epochs.length||!Array.isArray(page.epochs)||
+      page.epochs.length!==Math.min(60,epochs.length)||
+      page.epochs.some((epoch,i)=>epoch.cell_uuid!==cell||epoch.epoch_uuid!==epochs[i]))
+    throw Error('Incoming trace setup page identity mismatch');
+  const rows=[...document.querySelectorAll('.incoming-browser .cell-tree-epoch button')]
+    .filter(button=>button.getAttribute('aria-label')===label);
+  if(rows.length>1)throw Error('Ambiguous incoming trace row');
+  const button=rows[0];
+  if(!button||button.disabled||getComputedStyle(button).visibility!=='visible')return false;
+  const bounds=button.getBoundingClientRect();
+  if(!bounds.width||!bounds.height)return false;
+  return {request_id:row.request_id,cell_uuid:cell,epoch_uuid:epochs[0],candidate_scope_revision:revision};
+}
+
+export async function setupIncomingTrace(page,spec,timeoutMs){
+  if(!Number.isFinite(timeoutMs)||timeoutMs<=0)throw Error('Invalid incoming trace setup timeout');
+  const start=performance.now();
+  const remaining=()=>{
+    const ms=Math.floor(timeoutMs-(performance.now()-start));
+    if(ms<=0)throw Error('Incoming trace setup timed out');
+    return ms;
+  };
+  const startIndex=await page.locator('.incoming-browser .cell-tree-date').first().evaluate(el=>{
+    const index=window.__workflow.requests.length;
+    el.open=true;
+    return index;
+  },null,{timeout:remaining()});
+  await page.locator('.incoming-browser .cell-tree-cell').first().evaluate(el=>{el.open=true;},null,{timeout:remaining()});
+  const ready=await page.waitForFunction(incomingTraceReady,{...spec,startIndex},{timeout:remaining()});
+  return {...await ready.jsonValue(),setup_wait_ms:performance.now()-start,included_in_headline:false};
+}
+
 export function options(argv){const value={samples:3,profile:false,module_timing:false,runtime:'production',suite:'core'};for(let i=0;i<argv.length;i+=2){if(!argv[i].startsWith('--')||argv[i+1]===undefined)throw Error('Expected --key value');value[argv[i].slice(2).replaceAll('-','_')]=argv[i+1];}for(const key of ['source_root','server_json','output'])if(!value[key])throw Error(`Missing --${key.replaceAll('_','-')}`);value.samples=Number(value.samples);if(!Number.isInteger(value.samples)||value.samples<1)throw Error('samples must be positive');value.profile=profileEnabled(value.profile);value.module_timing=moduleTimingEnabled(value.module_timing);value.runtime=runtimeOption(value.runtime,value.profile);if(!['core','app'].includes(value.suite))throw Error('suite must be core or app');return value;}
 
 
@@ -397,11 +449,16 @@ export async function run(config){
         await button('Benchmark Away').click();
         await page.evaluate(()=>{delete window.__workflow.incomingSession;});
         const replay=await measure('workbench.prepare','receipt-replay',button('Benchmark Workbench'),{selector:'button',text:'Select all',enabled:true,requestPath:'/prepare',prepared:true,preparedUuids:meta.incoming_epochs,expectedReused:false,expectedPrepareStatus:200,expectedCandidate:preparation.correctness.prepared.candidate_revision_uuid,expectedOperation:preparation.correctness.prepared.operation_uuid});
-        await button('Benchmark Away').click();await measure('workbench.open','prepared-return',button('Benchmark Workbench'),{selector:'button',text:'Select all',enabled:true,savedPrepared:replay.correctness.prepared,preparedUuids:meta.incoming_epochs});
-        await page.locator('.incoming-browser .cell-tree-date').first().evaluate(el=>{el.open=true;});
-        await page.locator('.incoming-browser .cell-tree-cell').first().evaluate(el=>{el.open=true;});
-        const incomingRow=page.getByRole('button',{name:`Inspect ${meta.date_label} · ${meta.incoming_cell_label} epoch 1`,exact:true});
+        await button('Benchmark Away').click();
+        const returned=await measure('workbench.open','prepared-return',button('Benchmark Workbench'),{selector:'button',text:'Select all',enabled:true,savedPrepared:replay.correctness.prepared,preparedUuids:meta.incoming_epochs});
+        const label=`Inspect ${meta.date_label} · ${meta.incoming_cell_label} epoch 1`;
+        const incomingRow=page.getByRole('button',{name:label,exact:true});
         const traceRoot='/protocols/'+meta.protocol+'/workbench/candidates/'+replay.correctness.prepared.candidate_revision_uuid;
+        const setup=await setupIncomingTrace(page,{afterAction:returned.action_id,root:traceRoot,label,
+          revision:replay.correctness.prepared.candidate_scope_revision,cell:meta.incoming_cell,
+          epochs:meta.incoming_cell_epochs},Number(config.setup_timeout_ms||900000));
+        receipt.setup_receipts.push({phase,sample,action:'trace.inspect/incoming-cell',...setup});
+        await fs.appendFile(path.join(output,'setup-receipts.jsonl'),JSON.stringify(receipt.setup_receipts.at(-1))+'\n');
         await measure('trace.inspect','frozen-workbench-300k',incomingRow,{selector:'.tv-base',trace:meta.incoming_trace_expected,traceRoot,traceRevision:replay.correctness.prepared.candidate_scope_revision});
         await measure('trace.inspect','frozen-workbench-1m',page.getByRole('button',{name:`Inspect ${meta.date_label} · ${meta.incoming_cell_label} epoch 2`,exact:true}),{selector:'.tv-base',trace:meta.million_trace_expected,traceRoot,traceRevision:replay.correctness.prepared.candidate_scope_revision});
       if(production)receipt.production_attestations.push({phase,sample,stage:'completed',...await attestProductionPage(page,production,`http://127.0.0.1:${receipt.frontend_port}`)});

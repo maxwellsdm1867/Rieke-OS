@@ -284,6 +284,9 @@ def build(source, output, epochs, protocol_epochs=None, suite='core', retain_res
             'first_epoch': uid(0), 'first_cell': service.cell_ids[0], 'first_incoming': uid(incoming_start),
             'first_cell_epochs': [uid(i) for i in range(min(100, main_count))],
             'incoming_epochs': [uid(i) for i in range(incoming_start, epochs)],
+            'incoming_cell': service.cell_ids[incoming_start // 100],
+            'incoming_cell_epochs': [uid(i) for i in range(incoming_start, epochs)
+                                     if i // 100 == incoming_start // 100],
             'date_label': original['date'], 'cell_label': 'Cell 0', 'incoming_cell_label': f'Cell {incoming_start // 100}',
             'trace_expected': {'epoch_uuid': uid(0), 'stream_uuid': stream, 'start': 0, 'count': 10000, 'sample_rate': 10000, 'units': 'pA', 'values_first': 0, 'values_last': 9999},
             'incoming_trace_expected': {'epoch_uuid': uid(incoming_start), 'stream_uuid': stream, 'start': 0, 'count': 300000, 'sample_rate': 10000, 'units': 'pA', 'values_first': 0, 'values_last': 299999, 'ramp': True, 'source_sha256': fixture.source_sha},
