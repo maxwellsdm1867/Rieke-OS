@@ -278,3 +278,95 @@ assert 'database' not in check()[0]
 `],{encoding:'utf8',timeout:5000});
   assert.equal(result.status,0,result.stderr);
 });
+
+// Feed the complete observer a single child-first census. A version query is
+// inaccessible as soon as iteration advances, even to an earlier handle.
+function mysqlSweep(mode){
+  const probe=compileFunction(source+'\nreturn PROBE',['require','module'])(require,{});
+  const mock=String.raw`
+import json,os,sys,socket,types
+mode=sys.argv[1]
+home='/isolated/home'
+bundle=home+'/Disco.app'
+runtime=bundle+'/Contents/Resources/runtime'
+binary='mysql' if mode=='client' else mode if mode in ('mysql','mysqldump') else 'mysqld'
+images={100:bundle+'/Contents/MacOS/Disco',200:runtime+'/python/bin/python3.11',300:runtime+'/mysql/bin/'+binary,400:runtime+'/other'}
+parents={100:50,200:50 if mode=='controller' else 100,300:100 if mode=='root' else 200,400:300}
+class Gone(Exception):pass
+class Zombie(Gone):pass
+class Denied(Exception):pass
+past=False
+lookups=0
+class Proc:
+    def __init__(self,pid,fresh=False):
+        global lookups
+        self.pid=pid
+        if fresh and pid==300:
+            lookups+=1
+            if (past and mode not in ('ordinary','client')) or mode=='gone':raise Gone('secret')
+            if mode=='zombie':raise Zombie('secret')
+        self.last=pid==300 and lookups==2
+        self._ident=(pid,pid+int(self.last and mode=='reuse'))
+        self._proc=self
+        self.info=dict(pid=pid,ppid=parents[pid],create_time=pid,exe=images[pid])
+    def ppid(self):return 1 if self.last and mode=='changed-parent' else parents[self.pid]
+    def create_time(self):return self.pid
+    def exe(self):return 'secret' if self.last and mode=='changed-image' else images[self.pid]
+    def status(self):return 'running'
+    def uids(self):return types.SimpleNamespace(real=os.getuid(),effective=os.getuid()+int(self.last and mode=='uid'))
+    def cmdline(self):
+        if mode=='denied':raise Denied('secret')
+        if mode=='client':return [self.exe(),'--no-defaults','--help']
+        if mode in ('ordinary','ordinary-gone'):return [self.exe(),'--no-defaults','--basedir='+runtime+'/mysql','--datadir=/db']
+        return [self.exe(),'--no-defaults','secret' if mode=='unknown' or self.last and mode=='changed-argv' else '--version']
+    def environ(self):
+        return dict(HOME='secret' if self.last and mode=='home' else home,
+            RIEKE_DESKTOP_RUNTIME='secret' if mode=='runtime' else runtime)
+    def net_connections(self,kind):
+        if self.pid==300 and mode=='socket':return [types.SimpleNamespace(family=socket.AF_UNIX,laddr='/named')]
+        if self.pid==300 and mode=='tcp':return [types.SimpleNamespace(family=socket.AF_INET)]
+        return []
+def scan_mock(attrs):
+    global past
+    yield Proc(300)
+    past=True
+    yield Proc(200)
+    yield Proc(100)
+    if mode=='descendant':yield Proc(400)
+sys.modules['psutil']=types.SimpleNamespace(__version__='7.2.2',NoSuchProcess=Gone,ZombieProcess=Zombie,AccessDenied=Denied,
+    STATUS_DEAD='dead',STATUS_ZOMBIE='zombie',CONN_LISTEN='LISTEN',Process=lambda pid:Proc(pid,True),process_iter=scan_mock)
+os.getppid=lambda:50
+sys.platform='darwin'
+observation=dict(phase='work',session='00000000-0000-4000-8000-000000000000',singletons=[],trace_enabled=True,
+    database_identity=dict(source_commit='bb69c7ecc26a7db78d6192bedef2009fa41c051d',desktop_sha256='1'*64,mysql_sha256='2'*64))
+sys.argv=['probe',bundle,home,home+'/.rieke-os','100','100',json.dumps(dict(runtime_store_sha256='1'*64)),home+'/state',json.dumps(observation)]
+`;
+  return spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',mock+'\n'+probe+'\nassert lookups==2',mode],
+    {timeout:5000,encoding:'utf8'});
+}
+test('managed MySQL queries must finish verification during discovery and retain their own role',()=>{
+  for(const mode of ['mysql','mysqld','mysqldump','ordinary','client']){
+    const result=mysqlSweep(mode);
+    assert.equal(result.status,0,result.stderr);
+    const row=JSON.parse(result.stdout).rows.find(r=>r.pid===300);
+    assert.equal(row.version_probe,['ordinary','client'].includes(mode)?undefined:true);
+    assert.deepEqual(row.isolation,{HOME:'/isolated/home',RIEKE_PREFERENCES_DIR:null});
+    assert.equal(row.ppid,200);assert.equal(row.created,300);
+  }
+});
+test('managed MySQL discovery refuses partial identity, foreign lineage, endpoint or ambiguous command',()=>{
+  for(const mode of ['unknown','changed-argv','changed-image','reuse','home','runtime','uid','tcp','socket',
+    'changed-parent','descendant','controller','root','denied','gone','zombie','ordinary-gone']){
+    const result=mysqlSweep(mode);assert.ifError(result.error);
+    assert.notEqual(result.status,0,mode);assert.equal(result.stdout,'');assert.doesNotMatch(result.stderr,/secret/);
+    if(mode==='ordinary-gone')assert.match(result.stderr,/initial-lookup/);
+    if(mode==='gone'||mode==='zombie')assert.match(result.stderr,/mysql-version/);
+  }
+});
+test('JS rejects reclassification and forged endpoints on version rows',async()=>{
+  const f=fixture();await f.arm();
+  const version={...f.rows[3],pid:f.child.pid+5,version_probe:true,ports:[],listeners:[]};
+  f.rows.push(version);await f.owner.capture();
+  version.ports=[4200];await assert.rejects(f.owner.capture());
+  version.ports=[];delete version.version_probe;await assert.rejects(f.owner.capture(),/identity or role/);
+});

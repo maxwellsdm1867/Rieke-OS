@@ -1286,36 +1286,94 @@ def require_metadata(process, item, ancestors=None):
             prior_pid=item['pid'] in prior_pids, prior_parent_pid=item['ppid'] in prior_pids)
         raise AssertionError('Missing owned executable: ' + json.dumps(detail, sort_keys=True, separators=(',', ':')))
 
-# Capture the short-lived bundled version query immediately. This is only
-# a candidate until the same census proves retirement lineage and absence.
-def version_snapshot(discovery, item, exe):
-    helper = recovery['helper']
-    assert recovery.get('seals') and item['exe'] == exe
+# Capture the short-lived bundled version query immediately. It is only a
+# candidate until the same census proves supervised or D2 retirement lineage.
+def version_snapshot(discovery, item, exe, managed=False):
+    assert item['exe'] == exe
+    if managed:
+        assert census is not None and trace_enabled and python_path
+        assert discovery._ident[0] == item['pid'] and 0 < discovery._ident[1] < 253402300800
+    else:
+        helper = recovery['helper']
+        assert recovery.get('seals') and item['create_time'] >= helper['created'] and item['ppid'] == helper['pid']
     runtime = os.path.join(bundle, 'Contents/Resources/runtime')
     assert exe in [os.path.join(runtime, 'mysql/bin', name) for name in ('mysqld', 'mysql', 'mysqldump')]
-    assert item['create_time'] >= helper['created'] and item['ppid'] == helper['pid']
     def fresh():
         proc = psutil.Process(item['pid'])
         assert proc._ident == discovery._ident and proc.create_time() == item['create_time']
-        assert proc.ppid() == helper['pid'] and proc._proc.exe() == exe
+        assert proc.ppid() == item['ppid'] and proc._proc.exe() == exe
         assert proc.uids().real == proc.uids().effective == os.getuid()
         assert proc.status() in ('running','sleeping','idle')
         assert proc.cmdline() == [exe, '--no-defaults', '--version']
         return proc
     current = fresh()
     env = current.environ()
-    assert env.get('HOME') == home and env.get('RIEKE_PREFERENCES_DIR') == preferences
+    if managed:
+        isolation = checked_isolation(env)
+    else:
+        assert env.get('HOME') == home and env.get('RIEKE_PREFERENCES_DIR') == preferences
+        isolation = dict(HOME=home, RIEKE_PREFERENCES_DIR=preferences)
     assert env.get('RIEKE_DESKTOP_RUNTIME') == runtime
     # subprocess.run inherits the source helper's anonymous stdin socketpair.
     import socket
     for connection in current.net_connections(kind='all'):
         assert connection.family == socket.AF_UNIX and not connection.laddr and not connection.raddr
         assert connection.status != psutil.CONN_LISTEN
-    fresh()
-    return dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'], executable=exe,
-        isolation=dict(HOME=home, RIEKE_PREFERENCES_DIR=preferences), ports=[], listeners=[], sockets=[])
+    final = fresh()
+    row = dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'], executable=exe,
+        isolation=isolation, ports=[], listeners=[], sockets=[])
+    if managed:
+        assert final is not current and final is not discovery and current is not discovery
+        again = final.environ()
+        assert checked_isolation(again) == isolation and again.get('RIEKE_DESKTOP_RUNTIME') == runtime
+        row['version_probe'] = True
+    return row
 
+def managed_mysql_snapshot(process, item, exe):
+    # A real server or initialization command stays on the original full
+    # observation path. Failure to read a candidate is never a classification.
+    stage = 'environment'
+    try:
+        env = process.environ()
+        stage = 'mysql-command'
+        argv = process.cmdline()
+        assert type(argv) is list and argv
+        if argv != [exe, '--no-defaults', '--version']:
+            return
+        stage = 'mysql-version'
+        row = version_snapshot(process, item, exe, managed=True)
+        assert checked_isolation(env) == row['isolation']
+        assert env.get('RIEKE_DESKTOP_RUNTIME') == os.path.join(bundle, 'Contents/Resources/runtime')
+        mysql_versions[item['pid']] = row
+    except Exception as error:
+        # Retain only the fixed diagnostic category until parent discovery.
+        mysql_failures.append((item, exe, stage, type(error)))
+
+def verify_mysql_versions(live):
+    for pid, row in mysql_versions.items():
+        assert live[pid] == row and not any(item['ppid'] == pid for _, item in census.values()), 'MySQL version descendant'
+        assert pid != root_pid and census[pid][1]['ppid'] == row['ppid']
+        child = pid
+        seen = set()
+        while child != root_pid:
+            parent = live[child]['ppid']
+            if parent == root_pid:
+                assert seen, 'MySQL version missing Python supervisor'
+                break
+            assert parent in live and parent not in seen, 'MySQL version lineage'
+            seen.add(parent)
+            ancestor = live[parent]
+            assert ancestor['executable'] == census[parent][1]['exe'] == python_path and 'trace_startup' not in ancestor
+            assert ancestor['created'] == census[parent][1]['create_time'] <= live[child]['created']
+            assert ancestor['ppid'] == census[parent][1]['ppid']
+            assert census[parent][0]._ident[1] <= census[child][0]._ident[1]
+            child = parent
+
+mysql_versions = {}
+mysql_failures = []
 version_row = None
+mysql_images = {os.path.join(bundle, 'Contents/Resources/runtime/mysql/bin', name)
+                for name in ('mysqld','mysql','mysqldump')}
 rows = []
 missing_quit_row = None
 project_child_seen = False
@@ -1336,6 +1394,8 @@ for process, item in scan():
             if recovery and item['ppid'] == recovery['helper']['pid']:
                 assert version_row is None
                 version_row = version_snapshot(process, item, exe)
+            elif census is not None and exe in mysql_images:
+                managed_mysql_snapshot(process, item, exe)
             rows.append(discovered_row(process, item, exe))
     except psutil.NoSuchProcess:
         if census is not None:
@@ -1399,8 +1459,8 @@ def census_refusal(item, exe, stage, error):
     # Discovery labels only. Never consult a disappearing process again or
     # treat a prior PID match as identity, lineage or proof of absence.
     pid, parent = item['pid'], item['ppid']
-    detail = dict(image=census_image(exe), stage=stage,
-        error='zombie' if isinstance(error, psutil.ZombieProcess) else 'missing' if type(error) is psutil.NoSuchProcess else 'other',
+    detail = dict(image='mysql' if exe in mysql_images else census_image(exe), stage=stage,
+        error='zombie' if issubclass(error, psutil.ZombieProcess) else 'missing' if error is psutil.NoSuchProcess else 'other',
         relationship='root' if pid == root_pid else 'root-child' if parent == root_pid else
             'owned-parent' if parent in owned else 'unanchored',
         prior_pid=pid in prior_pids, prior_parent_pid=parent in prior_pids)
@@ -1533,8 +1593,14 @@ def recovery_inventory(live, anchors):
         anchors.add(probe)
     return seals
 
+if mysql_failures:
+    raise RuntimeError(census_refusal(*mysql_failures[0])) from None
 result = []
 for process, item, exe, operation in rows:
+    if item['pid'] in mysql_versions:
+        assert not operation
+        result.append(mysql_versions[item['pid']])
+        continue
     if version_row and item['pid'] == version_row['pid']:
         assert not operation
         result.append(version_row)
@@ -1584,7 +1650,7 @@ for process, item, exe, operation in rows:
         pass
     except psutil.NoSuchProcess as error:
         if census is not None and not operation:
-            raise RuntimeError(census_refusal(item, exe, census_stage, error)) from None
+            raise RuntimeError(census_refusal(item, exe, census_stage, type(error))) from None
         if operation:
             if isinstance(error, psutil.ZombieProcess):
                 raise RuntimeError('Maintenance row zombie') from None
@@ -1606,6 +1672,7 @@ if census is not None:
     # The same controller can concurrently own isolated bundled Python
     # readbacks alongside Electron. Only ordinary immediate Python rows qualify.
     anchors = {root_pid}
+    verify_mysql_versions(live)
     if recovery is not None:
         recovery_seals = recovery_inventory(live, anchors)
     for pid, row in live.items():
@@ -1653,14 +1720,14 @@ import json, sys, psutil
 records = json.load(sys.stdin)
 alive = []
 for row in records:
-    if row.get('trace_startup'):
+    if row.get('trace_startup') or row.get('version_probe'):
         try:
             psutil.Process(row['pid'])
         except Exception as error:
             if type(error) is psutil.NoSuchProcess:
                 continue
-            raise RuntimeError('Trace ABI helper exit unconfirmed') from None
-        raise RuntimeError('Recorded trace ABI PID remains or was reused')
+            raise RuntimeError('MySQL version exit unconfirmed' if row.get('version_probe') else 'Trace ABI helper exit unconfirmed') from None
+        raise RuntimeError('Recorded version probe PID remains or was reused' if row.get('version_probe') else 'Recorded trace ABI PID remains or was reused')
     try:
         p = psutil.Process(row['pid'])
         if row.get('mysql_quit') or row.get('project_quit') or row.get('recovery_child'):
@@ -1813,6 +1880,26 @@ function verifyTraceStartup(row,rows,owner,observation) {
     if(prior.pid===row.pid)assert.ok(require('node:util').isDeepStrictEqual(prior,row),'Trace helper identity changed');
     if(prior.trace_startup&&prior.ppid===row.ppid)assert.ok(prior.pid===row.pid,'Repeated trace helper');
   }
+}
+
+function verifyMysqlVersion(row,rows,owner,observation) {
+  assert.ok(observation.trace_enabled&&observation.phase==='work'&&row.version_probe===true);
+  assert.deepEqual(Object.keys(row).sort(),['created','executable','isolation','listeners','pid','ports','ppid','sockets','version_probe']);
+  const runtime=path.join(owner.bundle,'Contents/Resources/runtime');
+  assert.ok(['mysql','mysqld','mysqldump'].some(name=>row.executable===path.join(runtime,'mysql/bin',name)));
+  assert.ok(Number.isFinite(row.created)&&row.created>0&&Number.isInteger(row.pid)&&row.pid>1);
+  for(const key of ['ports','listeners','sockets'])assert.deepEqual(row[key],[]);
+  assert.ok(!rows.some(r=>r.ppid===row.pid)&&row.ppid!==owner.rootPid);
+  const seen=new Set([row.pid]);
+  let child=row;
+  while(child.ppid!==owner.rootPid){
+    const parent=rows.find(r=>r.pid===child.ppid);
+    assert.ok(parent&&!seen.has(parent.pid)&&parent.executable===path.join(runtime,'python/bin/python3.11')&&
+      !parent.trace_startup&&parent.created<=child.created,'MySQL version supervisor unconfirmed');
+    seen.add(parent.pid);child=parent;
+  }
+  assert.ok(rows.some(r=>r.pid===owner.rootPid&&r.created===owner.rootCreated&&r.created<=child.created&&
+    r.executable===path.join(owner.bundle,'Contents/MacOS/Disco')&&r.ppid===process.pid));
 }
 
 class OwnedProcesses {
@@ -1978,13 +2065,17 @@ class OwnedProcesses {
         const adopted=permit?.seals&&!this.#retired&&previous.ppid===permit.monitor.pid&&row.ppid===1&&
           [permit.child.pid,permit.database.pid].includes(row.pid)&&!rows.some(r=>r.pid===permit.monitor.pid);
         assert.ok(previous.created===row.created&&(previous.ppid===row.ppid||adopted)&&previous.executable===row.executable&&
-          previous.maintenance_operation===row.maintenance_operation&&!!previous.trace_startup===!!row.trace_startup&&
+          previous.maintenance_operation===row.maintenance_operation&&previous.version_probe===row.version_probe&&!!previous.trace_startup===!!row.trace_startup&&
           !!previous.database_identity===!!row.database_identity,'Owned process identity or role changed');
       }
     }
+    for(const prior of this.records.values())if(prior.version_probe)
+      assert.ok(!rows.some(row=>row.ppid===prior.pid||(row.pid===prior.pid&&!row.version_probe)),
+        'Prior MySQL version probe reclassified or acquired child');
     // Validate special rows against the entire same-sample graph before
     // recording anything. A later ordinary Python row cannot erase a proof.
     for(const row of rows) {
+      if(Object.hasOwn(row,'version_probe'))verifyMysqlVersion(row,rows,this,observation);
       if(Object.hasOwn(row,'trace_startup'))verifyTraceStartup(row,rows,this,observation);
       else for(const prior of this.records.values())if(prior.trace_startup)
         assert.ok(prior.pid!==row.pid&&prior.pid!==row.ppid,'Prior trace helper reclassified or acquired child');
@@ -2300,8 +2391,8 @@ class OwnedProcesses {
     assert.deepEqual(this.errors, [], 'Process observation incomplete');
     assert.ok(!this.#recovery||this.#retired,'Recovery retirement unconfirmed');
     // Pass PID/creation identities and only the stricter exit flag by stdin.
-    const input = JSON.stringify([...this.records.values()].map(({pid,created,database_identity,trace_startup}) =>
-      ({pid,created,...(trace_startup?{trace_startup:true}:{}),...(database_identity?{database_identity:true}:{}),
+    const input = JSON.stringify([...this.records.values()].map(({pid,created,database_identity,trace_startup,version_probe}) =>
+      ({pid,created,...(version_probe?{version_probe:true}:{}),...(trace_startup?{trace_startup:true}:{}),...(database_identity?{database_identity:true}:{}),
         ...(this.#recovery?.child.pid===pid?{recovery_child:true}:{}),
         ...(this.mysqlInventory?.proof.child.pid===pid?{mysql_quit:true}:{}),
         ...(this.mysqlInventory?.proof.project.pid===pid?{project_quit:true}:{})})));
