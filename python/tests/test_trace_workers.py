@@ -355,12 +355,18 @@ class TraceWorkerTests(unittest.TestCase):
     def test_reader_replacement_during_startup_or_execution_rejects_preload(self):
         for stage in ('ensure_background_ready', 'execute'):
             app, service, epoch, stream = self.http_app()
+            other = copy.copy(service)
+            views = app.extensions['trace_views']
+            for name in ('trace', 'capture_trace_read', 'validate_trace_read', 'preverify_sources'):
+                with patch.object(service, name, getattr(other, name)):
+                    self.assertFalse(views.canonical_background_reader(service))
+            self.assertTrue(views.canonical_background_reader(service))
             pool = app.extensions['trace_workers']
             url = f'/api/epochs/{epoch}/trace?stream_uuid={stream}&start=13&count=17'
             original = getattr(pool, stage)
             def replace(*args, **kwargs):
                 result = original(*args, **kwargs)
-                service.trace = lambda *args: None
+                service.trace = other.trace
                 return result
             with self.subTest(stage=stage), patch.object(pool, stage, side_effect=replace):
                 response = app.test_client().get(url, headers={'X-Disco-Trace-Priority': 'background'})
