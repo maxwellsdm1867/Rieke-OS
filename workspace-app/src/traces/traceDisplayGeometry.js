@@ -110,7 +110,9 @@ export function offerPreparedGeometry({epoch,readContext,owner,request,preferenc
  const path=traceDisplayPath(epoch.epoch_uuid,stream,readContext,physicalWidth);
  const key=traceCacheRevision(0,readContext),controller=new AbortController();
  const {source_sha256:source}=epoch,{units,sample_rate:rate}=stream;
- let pending=Promise.resolve(request(path,{signal:controller.signal,headers:{Accept:TRACE_GEOMETRY_TYPE}}));
+ let pending;
+ try{pending=Promise.resolve(request(path,{signal:controller.signal,headers:{Accept:TRACE_GEOMETRY_TYPE}}));}
+ catch(error){pending=Promise.reject(error);} // A synchronous refusal is still a completed dispatch.
  pending.catch(()=>{}); // The viewer handles errors only if it takes this read.
  return {
   abort(){if(pending){pending=null;controller.abort();}},

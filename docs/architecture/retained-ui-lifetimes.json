@@ -3592,7 +3592,7 @@
       ]
     },
     "src/traces/traceDisplayGeometry.js": {
-      "fingerprint": "8053ac7f4f77f0e2b4b1cdf9ad1fffe1aa94a1e95e5a31de30d199742e9320f9",
+      "fingerprint": "6c5a9e375ea713f6f89ab6851dcf7b37e78df7da28e2c2d6c9a8459d9be21ca7",
       "sites": [],
       "lifetime": "explicit-geometry-admission",
       "reason": "Distinct DTM1 validates indices, complete statistics, viewport width and exact prepared context. Only typed unsupported geometry permits raw fallback. Main geometry requires exact source and forbids prepared context. Prepared geometry requires its original token. A single-use transfer requires matching canvas, prepared context, request, owner, source and descriptor.",

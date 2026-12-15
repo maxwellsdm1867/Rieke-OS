@@ -141,3 +141,19 @@ for(const kind of ['owner','context','width','source','units','request','canvas'
   }finally{await h.close();}
  });
 }
+
+test('a synchronous prepared refusal reaches the viewer once and only reload retries',async()=>{
+ const h=await harness();try{
+  const send=h.owner.request;let attempts=0;
+  h.owner.request=(...args)=>{
+   if(++attempts===1)throw Object.assign(Error('Display permission denied'),{status:403});
+   return send(...args);
+  };
+  const preparedOffer=offer(h);assert.equal(attempts,1);
+  await h.render({preparedOffer});preparedOffer.abort();
+  assert.equal(h.current.error,'Display permission denied');assert(!h.current.data);
+  assert.equal(attempts,1);assert.equal(h.requests.length,0);
+  await act(async()=>h.current.reload());assert.equal(attempts,2);
+  await h.finish(0);assert.equal(h.current.data.raw_count,10000);
+ }finally{await h.close();}
+});
