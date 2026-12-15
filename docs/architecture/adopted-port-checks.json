@@ -540,6 +540,7 @@
             "architecture_guard",
             "desktop_release_plan",
             "desktop_source_ci",
+            "scientific_scenario_coverage",
             "integration_scope"
           ]
         },
@@ -781,6 +782,8 @@
         "tools/organization_recovery_retirement.py",
         "tools/verify.py",
         "tools/desktop_source_ci.py",
+        "tools/scientific_scenario_*.py",
+        "desktop/scientific-scenarios-v*.json",
         "docs/dev/scientific-coverage.md"
       ],
       "rules": [
@@ -978,6 +981,10 @@
           ],
           "require": ["organization_import_barrier", "organization_recovery_retirement"]
         },
+        {"language": "python", "file": "tools/scientific_scenario_coverage.py", "allow": ["datetime", "hashlib", "json", "math", "os", "pathlib", "scientific_scenario_readbacks", "scientific_scenario_recovery", "scientific_scenario_runs", "stat"]},
+        {"language": "python", "file": "tools/scientific_scenario_readbacks.py", "allow": ["hashlib", "json", "re"]},
+        {"language": "python", "file": "tools/scientific_scenario_recovery.py", "allow": ["datetime", "hashlib", "json", "math", "re", "uuid"]},
+        {"language": "python", "file": "tools/scientific_scenario_runs.py", "allow": ["datetime", "math", "re"]},
         {
           "language": "python",
           "file": "tools/organization_recovery_retirement.py",
@@ -1038,6 +1045,10 @@
           "python/tests/test_organization_interrupted_recovery.py",
           "python/tests/test_organization_recovery_retirement.py",
           "python/tests/test_organization_inclusion_readback.py",
+          "python/tests/test_scientific_scenario_coverage.py",
+          "python/tests/test_scientific_scenario_readbacks.py",
+          "python/tests/test_scientific_scenario_recovery.py",
+          "python/tests/test_scientific_scenario_runs.py",
           "python/tests/test_scientific_coverage.py",
           "python/tests/test_verify.py",
           "python/tests/test_desktop_source_ci.py"

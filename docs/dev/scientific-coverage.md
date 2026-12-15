@@ -20,7 +20,7 @@ successful step can satisfy the profile.
 
 `scientific-qualification-v1` additionally reports four blocked scenarios: JSON
 mask round-trip, inclusion-mask export membership, interrupted-import recovery,
-and active-writer drain deferral. No adapter for those scenarios exists here.
+and active-writer drain deferral. The v1 validator keeps those scenarios unsupported.
 Orderly reopen does not qualify crash recovery; all-protocol export does not
 qualify exclusion masks. A valid organization pair therefore returns exit 2 for
 the full profile. These checks preserve the existing scientific expectations.
@@ -78,3 +78,62 @@ Tests in `python/tests/test_scientific_coverage.py` use expressly fabricated,
 unexecuted receipts to prove rejection behavior. They are not native evidence.
 No existing release selector, publication requirement or scientific runner is
 changed by this coverage-only step.
+
+## Frozen 0.2.17 candidate evidence
+
+The [v2 manifest](../../desktop/scientific-scenarios-v2.json) pins two runs
+each of baseline, masks, included-only export, writer drain, import waiting
+and live selection with frozen browsing. Use `agent-native-feasibility-v2` for
+these six. `scientific-qualification-v2` remains blocked by design because v2
+cannot validate interruption. The separate [v3 manifest](../../desktop/scientific-scenarios-v3.json)
+adds two interrupted-monitor runs for `scientific-qualification-v3`.
+The v1 profiles and their limits stay unchanged.
+
+Run from the clean validator checkout with an external expectation and a new
+output directory. The same command accepts each profile above.
+
+```sh
+python3 -B tools/verify.py scientific --profile scientific-qualification-v3 \
+  --expected "$EVIDENCE/expected.json" --output "$RESULT"
+```
+
+The expectation is a JSON object with format
+`disco-scientific-scenario-expectation`, integer version, profile,
+`manifest_sha256`, `validator_sha256`, `common` and `units`.
+Hash the manifest bytes directly. The validator digest covers a map from
+basename to SHA-256 for verify.py and the four scientific_scenario_*.py
+validators. Map digests use Python json.dumps with sorted keys, ASCII escaping
+and compact separators, encoded as UTF-8. All hashes use lowercase hex.
+
+Common and individual run entries map logical names to objects with `path`
+and `sha256`. Paths are canonical relative to the expectation directory.
+The manifest pins each exact set by digesting the logical name to SHA-256 map,
+so moving the archive preserves identity. Common names are inventory, pair,
+first- and second- prefixed fixture-receipt.json, synthetic.h5 and oracle.json,
+and the five package checks with .json suffixes (mapped_checks, source_closure,
+assembled_closure, native_audit, relocated_imports). Run names are receipt, gate,
+parent-approval, spec-review, standards-review, scientific-review, controller-exit,
+postexit-audit, cleanup-result and invocation. Use native/ plus the original
+relative names of the remaining non-PNG evidence, excluding the shared inventory.
+Include native/consumed.json for v3 interruption runs.
+
+Supply every unit key from the selected manifest with its two reference maps.
+A missing or partial pair blocks the profile. A missing unit may use
+`{"missing":"reason"}`. Unrecognized, altered, failed or duplicated evidence
+fails validation. Each file is bounded at 16 MiB. Up to 512 artifacts plus the
+expectation may occupy 128 MiB total. The original v3 cohort contains 351
+artifacts totaling 28,068,663 bytes before the expectation. Exit codes are 0
+for the specified coverage, 2 for blocked and 1 for invalid input.
+
+[Coverage](../../tools/scientific_scenario_coverage.py) binds the package,
+fixtures, reviews and selection witnesses. [Lifecycle](../../tools/scientific_scenario_runs.py)
+checks process records. [Readbacks](../../tools/scientific_scenario_readbacks.py)
+checks masks and exports. [Recovery](../../tools/scientific_scenario_recovery.py)
+checks the writer and import evidence. Full exports retain checker results and
+hashes. Included-only exports additionally retain SQLite and MAT bytes. The
+validator performs no numerical replay. The interrupted case requires an
+explicit first-exit warning, previous view retention, successful reopen,
+committed data with follow-up reconciliation pending and a clean final Quit.
+A passing report cannot establish latest-view saving during a fault, performance,
+authorship independence or release readiness. Future cohorts require new
+independent evidence selection and review of every changed digest.
