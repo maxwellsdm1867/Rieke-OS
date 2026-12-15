@@ -250,9 +250,10 @@ backend reuse under a new operation, which has a separate contract test. The
 prepared-return action retains the frontend session. Before the frozen trace
 actions, opening the incoming date and cell and waiting for the first enabled,
 visible inspection row share one setup budget (900 seconds, 30 in smoke runs).
-The harness verifies the consumed cell page against the prepared scope and
-ordered fixture UUIDs and records this wait in setup receipts outside action
-timing. The 15-second action dispatch limit still applies. Predicate editor setup waits
+The harness checks the first cell page and any automatic continuation already
+observed against the prepared scope and ordered fixture UUIDs. It requests no
+extra pages and records this wait in setup receipts outside action timing.
+The 15-second action dispatch limit still applies. Predicate editor setup waits
 for initial summaries before measuring search. Neither preparation nor replay may
 select or merge the proposed cohort. Transactional SQL, metadata-index admission and
 projection, and source verification are explicit doubles; request composition,

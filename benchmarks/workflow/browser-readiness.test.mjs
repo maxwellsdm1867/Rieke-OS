@@ -31,7 +31,7 @@ function traceSetup(t){
   const row={method:'GET',action_id:null,after_action_id:spec.afterAction,request_id:'page',
     url:'/api'+spec.root+'/epochs?candidate_scope_revision=scope&cell_uuid=cell&limit=60&offset=0'};
   w.requests.push({...row,status:200,end:1},row);
-  const result={query_revision:'scope',candidate_scope_revision:'scope',offset:0,total:2,
+  const result={query_revision:'scope',candidate_scope_revision:'scope',offset:0,limit:60,total:2,
     epochs:spec.epochs.map(epoch_uuid=>({epoch_uuid,cell_uuid:'cell'}))};
   return {spec,row,result,w,buttons};
 }
@@ -72,6 +72,33 @@ test('incoming trace setup rejects request failures and wrong scope, cell, or me
     object[key]=saved;
   }
   w.requests.push({...row});
+  assert.throws(()=>incomingTraceReady(spec),/request identity mismatch/);
+});
+
+test('incoming trace accepts the first page alone or a verified automatic continuation',t=>{
+  const {spec,row,result,w}=traceSetup(t);
+  spec.epochs=Array.from({length:100},(_,i)=>'epoch-'+i);
+  const records=spec.epochs.map(epoch_uuid=>({epoch_uuid,cell_uuid:spec.cell}));
+  Object.assign(result,{total:100,epochs:records.slice(0,60)});
+  Object.assign(row,{status:200,end:5,result});
+  const initial=incomingTraceReady(spec);
+  assert.equal(initial.epoch_uuid,'epoch-0');
+  const next={...row,url:row.url.replace('offset=0','offset=60'),request_id:'next',end:undefined,result:undefined};
+  w.requests.push(next);
+  assert.equal(incomingTraceReady(spec),false);
+  next.status=500;
+  assert.throws(()=>incomingTraceReady(spec),/request failed/);
+  Object.assign(next,{status:200,end:7,result:{...result,offset:60,epochs:records.slice(60)}});
+  assert.deepEqual(incomingTraceReady(spec),initial);
+  for(const [object,key,value] of [[next,'url',row.url],[next,'url',row.url.replace('offset=0','offset=120')],
+    [next,'url',next.url.replace('cell_uuid=cell','cell_uuid=other')],[next,'after_action_id','earlier'],
+    [next.result,'offset',0],[next.result,'limit',40],[next.result,'candidate_scope_revision','stale'],
+    [next.result,'epochs',records.slice(61)],[next.result.epochs[0],'epoch_uuid','epoch-0']]){
+    const saved=object[key];object[key]=value;
+    assert.throws(()=>incomingTraceReady(spec),/identity mismatch/);
+    object[key]=saved;
+  }
+  w.requests.push({...next,url:row.url.replace('offset=0','offset=120')});
   assert.throws(()=>incomingTraceReady(spec),/request identity mismatch/);
 });
 

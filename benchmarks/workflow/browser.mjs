@@ -64,19 +64,25 @@ export function incomingTraceReady({startIndex,afterAction,root,revision,cell,ep
   if(requests.some(row=>row.error||row.status>=400))throw Error('Incoming trace setup request failed');
   const pages=requests.filter(row=>new URL(row.url,'http://fixture').pathname.endsWith('/epochs'));
   if(!pages.length)return false;
-  const [row]=pages,url=new URL(row.url,'http://fixture'),query=url.searchParams;
-  if(pages.length!==1||row.method!=='GET'||row.action_id!==null||row.after_action_id!==afterAction||
-      url.pathname!=='/api'+root+'/epochs'||query.size!==4||query.get('candidate_scope_revision')!==revision||
-      query.get('cell_uuid')!==cell||query.get('offset')!=='0'||query.get('limit')!=='60')
-    throw Error('Incoming trace setup request identity mismatch');
-  if(row.status!==undefined&&row.status!==200)throw Error('Incoming trace setup HTTP status mismatch');
-  if(row.end===undefined)return false;
-  const page=row.result;
-  if(row.status!==200||page?.candidate_scope_revision!==revision||page.query_revision!==revision||
-      page.offset!==0||page.total!==epochs.length||!Array.isArray(page.epochs)||
-      page.epochs.length!==Math.min(60,epochs.length)||
-      page.epochs.some((epoch,i)=>epoch.cell_uuid!==cell||epoch.epoch_uuid!==epochs[i]))
-    throw Error('Incoming trace setup page identity mismatch');
+  // IntersectionObserver may already have opened the next page. Validate
+  // only the observed prefix, in request order, without soliciting more rows.
+  let pending=false;
+  for(const [index,row] of pages.entries()){
+    const offset=index*60,url=new URL(row.url,'http://fixture'),query=url.searchParams;
+    if(offset>=epochs.length||row.method!=='GET'||row.action_id!==null||row.after_action_id!==afterAction||
+        url.pathname!=='/api'+root+'/epochs'||query.size!==4||query.get('candidate_scope_revision')!==revision||
+        query.get('cell_uuid')!==cell||query.get('offset')!==String(offset)||query.get('limit')!=='60')
+      throw Error('Incoming trace setup request identity mismatch');
+    if(row.status!==undefined&&row.status!==200)throw Error('Incoming trace setup HTTP status mismatch');
+    if(row.end===undefined){pending=true;continue;}
+    const page=row.result;
+    if(row.status!==200||page?.candidate_scope_revision!==revision||page.query_revision!==revision||
+        page.offset!==offset||page.limit!==60||page.total!==epochs.length||!Array.isArray(page.epochs)||
+        page.epochs.length!==Math.min(60,epochs.length-offset)||
+        page.epochs.some((epoch,i)=>epoch.cell_uuid!==cell||epoch.epoch_uuid!==epochs[offset+i]))
+      throw Error('Incoming trace setup page identity mismatch');
+  }
+  if(pending)return false;
   const rows=[...document.querySelectorAll('.incoming-browser .cell-tree-epoch button')]
     .filter(button=>button.getAttribute('aria-label')===label);
   if(rows.length>1)throw Error('Ambiguous incoming trace row');
@@ -84,7 +90,7 @@ export function incomingTraceReady({startIndex,afterAction,root,revision,cell,ep
   if(!button||button.disabled||getComputedStyle(button).visibility!=='visible')return false;
   const bounds=button.getBoundingClientRect();
   if(!bounds.width||!bounds.height)return false;
-  return {request_id:row.request_id,cell_uuid:cell,epoch_uuid:epochs[0],candidate_scope_revision:revision};
+  return {request_id:pages[0].request_id,cell_uuid:cell,epoch_uuid:epochs[0],candidate_scope_revision:revision};
 }
 
 export async function setupIncomingTrace(page,spec,timeoutMs){
