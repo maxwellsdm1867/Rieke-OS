@@ -218,4 +218,88 @@ async function faultExit(a) {
   return {clean:false,root_service_record_removed:false,services_closed:true,drafts_saved:false,
     reason,requested_at:at,registry_sha256:sha256,preserved_view_sha256:saved};
 }
-module.exports={verifyRecovery,overviewDraft,faultExit};
+
+// ExternalTagSync polls every three seconds and on focus. Only unchanged()
+// returns the cached idle result. A full scan can ingest messages even when
+// its request is {}. The fresh project already has an exports directory.
+function recoveryScans(a) {
+  const {page,project,firstSession:session,barrierControl:control,receipt}=a;
+  const {monitor,root,session_id,database}=control.binding;
+  const {pid,port}=monitor;
+  assert.ok(a.recovery&&a.gate.version===8&&a.gate.scenario==='interrupted-import-recovery-v1');
+  assert.ok(session===a.session&&session===session_id&&control.projectUuid===project&&UUID.test(project)&&UUID.test(session));
+  assert.ok(Number.isSafeInteger(pid)&&pid>1&&Number.isInteger(port)&&port>=1024&&port<=65535);
+  assert.ok(root.pid!==pid&&root.port!==port);
+  const origin='http://127.0.0.1:'+port,endpoint=origin+'/api/annotations/scan';
+  const frame=page.mainFrame();
+  const current=()=>a.page===page&&page.mainFrame()===frame&&a.project===project&&a.session===session&&
+    a.firstSession===session&&new URL(page.url()).origin===origin;
+  assert.ok(current());
+  const pending=new Set(),seen=new WeakSet();
+  let observed=0,idle=0,refused=0,failed=0;
+  function fail(reason){
+    if(!failed++)receipt.failures.push({kind:'unexpected-recovery-write',reason});
+  }
+  async function verify(request,delivery){
+    const response=await request.response();
+    if(!response){
+      if(!delivery||request.failure()?.errorText!=='net::ERR_CONNECTION_REFUSED'||request.redirectedTo())
+        return fail('scan-transport');
+      // Provisional until settle() checks this monitor's actual retirement.
+      refused++;return;
+    }
+    if(response.request()!==request||response.url()!==endpoint||response.status()!==200||response.fromServiceWorker())
+      return fail('scan-response');
+    const headers=response.headers();
+    if(headers['x-disco-scan']!=='idle'||headers['content-type']?.split(';')[0]!=='application/json')
+      return fail('scan-not-idle');
+    if(await response.finished()||request.failure()||request.redirectedTo())return fail('scan-terminal');
+    const bytes=await response.body();
+    assert.ok(bytes.length<=2048);
+    const value=strictJson(bytes),at=value.checked_at;
+    assert.match(at,/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?\+00:00$/);
+    assert.ok(Number.isFinite(Date.parse(at)));
+    assert.deepEqual({...value},{checked_at:at,revision:sha('[]'),exports:[],receipts:[],receipt_count:0,
+      received_tag_count:0,latest_import:null});
+    idle++;
+  }
+  function observe(owner,request,url){
+    if(++observed>64)return fail('scan-bound');
+    try{
+      if(request.method()!=='POST'||url.href!==endpoint||request.url()!==endpoint)return fail('unexpected-route');
+      if(owner!==page||!current()||request.frame()!==frame||request.isNavigationRequest()||
+         request.resourceType()!=='fetch'||request.redirectedFrom()||seen.has(request)||pending.size)
+        return fail('scan-owner');
+      seen.add(request);
+      const headers=request.headers();
+      if(headers['content-type']!=='application/json'||headers['x-workspace-request']!=='1'||
+          !request.postDataBuffer()?.equals(Buffer.from('{}')))return fail('scan-request');
+      const task=verify(request,a.recoveryDeliveryRequested===true)
+        .catch(()=>fail('scan-body')).finally(()=>pending.delete(task));
+      pending.add(task);
+    }catch{fail('scan-inspection');}
+  }
+  async function settle(){
+    const end=Math.min(Date.now()+1500,a.deadline);
+    while(pending.size&&!failed){
+      const ms=end-Date.now();
+      if(!(ms>0)){fail('scan-timeout');break;}
+      let timer;
+      try{
+        await Promise.race([Promise.all([...pending]),new Promise(resolve=>{timer=setTimeout(resolve,ms);})]);
+      }finally{clearTimeout(timer);}
+    }
+    if(refused){
+      const result=receipt.recovery_result,r=result?.retirement,f=result?.fault;
+      if(!(a.barrierSafeToQuit===true&&result?.state==='recovered'&&f?.monitor_pid===pid&&
+          f.monitor_absent===true&&f.session_id===session&&f.project_uuid===project&&
+          r?.session_id===session&&r.project_uuid===project&&r.job_uuid===receipt.recovery_job?.job_uuid&&
+          UUID.test(r.job_uuid)&&f.job_uuid===r.job_uuid&&r.database_pid===database.pid&&f.database_pid===database.pid&&
+          r.database_absent===true&&r.clean_shutdown===true&&r.stale_service_removed===true))
+        fail('scan-retirement');
+    }
+    assert.ok(!failed&&!pending.size&&observed===idle+refused,'Recovery scan verification failed');
+  }
+  return {observe,settle,evidence:()=>({observed,idle,refused,failed,pending:pending.size})};
+}
+module.exports={verifyRecovery,overviewDraft,faultExit,recoveryScans};

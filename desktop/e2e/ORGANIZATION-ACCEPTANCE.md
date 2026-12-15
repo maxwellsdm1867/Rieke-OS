@@ -1724,3 +1724,14 @@ During graceful database retirement, an already verified database may close
 its listener before the process exits. Require the exact shutdown publication,
 absent child and monitor, revalidated helper and process identity and no new
 endpoints. Retain the observed rows and require independent actual absence.
+
+### First-session background tag checks
+
+The renderer can POST a tag scan every three seconds. A scan can apply changes
+to an exported dataset. During the import observation, admit only a request
+from the exact project frame with an empty object and a completed idle response
+showing no exports, receipts or tags. Resolve pending scans before requesting
+interruption. A connection refusal after requesting interruption remains
+provisional until successful helper retirement proves that service is gone.
+Reject unknown routes, redirects, non-idle results and ambiguous transport.
+Retain outcome counts without recording private request data.

@@ -694,7 +694,7 @@ class Acceptance {
       if(this.recovery&&this.barrierImportAttempted&&this.session===this.firstSession&&
           url.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(request.method())&&
           !(request.method()==='POST'&&url.pathname==='/api/imports'))
-        this.receipt.failures.push({kind:'unexpected-recovery-write'});
+        this.recoveryScans.observe(page,request,url);
       this.observeWriter(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
       if(this.boundary)return; // v5 independently decodes its exact prepared binary trace.
@@ -1194,6 +1194,7 @@ class Acceptance {
       this.receipt.import_barrier=this.barrierControl.evidence();await this.write();
       // Any chooser error can occur after submission. Preserve the fixture until
       // this same child's terminal evidence is established; never infer no import.
+      if(this.recovery)this.recoveryScans=require('./organization-recovery-readback.cjs').recoveryScans(this);
       this.barrierImportAttempted=true;
       const accepted=await this.submitRecording();this.barrierAccepted=accepted;
       this.receipt.barrier_accepted=accepted;
@@ -1211,9 +1212,12 @@ class Acceptance {
         const recoveryJob={job_uuid:job.job_uuid,owner_run_id:job.owner_run_id,source_sha256:witness.source_sha256};
         this.receipt.recovery_job=recoveryJob;
         await this.write();
+        await this.recoveryScans.settle();
         await this.owner.armRecovery(binding,witness.child,witness.job_uuid,this.barrierControl);
+        await this.recoveryScans.settle();
         this.assertActive();
         assert.deepEqual(this.receipt.failures,[]);
+        this.recoveryDeliveryRequested=true;
         const recovered=await this.barrierControl.recover();
         this.receipt.recovery_result=recovered;
         this.receipt.recovery_control=this.barrierControl.evidence();
@@ -1233,6 +1237,7 @@ class Acceptance {
     } finally {
       this.receipt.import_barrier=this.barrierControl.evidence();
       if(this.recovery)this.receipt.recovery_control=this.receipt.import_barrier;
+      if(this.recoveryScans)this.receipt.recovery_scans=this.recoveryScans.evidence();
       await this.write();
     }
   }
@@ -2032,7 +2037,11 @@ class Acceptance {
     const ownership=await this.owner.assertExited();
     const admission=await this.verifyAdmission(true);
     let faultExit;
-    if(fault)faultExit=await require('./organization-recovery-readback.cjs').faultExit(this);
+    if(fault){
+      try{await this.recoveryScans.settle();}
+      finally{this.receipt.recovery_scans=this.recoveryScans.evidence();}
+      faultExit=await require('./organization-recovery-readback.cjs').faultExit(this);
+    }
     else await assert.rejects(fs.lstat(path.join(this.userData,'desktop-service.json')),{code:'ENOENT'});
     if(this.project) {
       const native=JSON.parse(await fs.readFile(path.join(this.projectPath,'database/native-owner.json'),'utf8'));

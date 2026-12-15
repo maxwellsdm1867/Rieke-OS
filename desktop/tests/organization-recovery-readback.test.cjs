@@ -154,3 +154,63 @@ test('fault exit requires the preserved overview and only the expected busy-view
   draft.value.route.key=randomUUID();await save(file,draft);await assert.rejects(faultExit(a));
   draft.value.sessions=[{}];await save(file,draft);await assert.rejects(overviewDraft(a));
 });
+
+function scanFixture(){
+  const {recoveryScans}=require('../e2e/organization-recovery-readback.cjs');
+  const project=randomUUID(),session=randomUUID(),frame={},job_uuid=randomUUID();
+  const origin='http://127.0.0.1:47001',url=new URL(origin+'/api/annotations/scan');
+  const page={url:()=>origin+'/#/import',mainFrame:()=>frame};
+  const binding={monitor:{pid:11,port:47001},root:{pid:12,port:47002},database:{pid:13},session_id:session};
+  const a={page,project,session,firstSession:session,deadline:Date.now()+5000,
+    recovery:true,gate:{version:8,scenario:'interrupted-import-recovery-v1'},
+    barrierControl:{binding,projectUuid:project},receipt:{failures:[],recovery_job:{job_uuid}}};
+  const scans=recoveryScans(a);
+  const value={revision:sha('[]'),checked_at:'2026-12-15T03:00:01.123456+00:00',exports:[],receipts:[],
+    receipt_count:0,received_tag_count:0,latest_import:null};
+  const headers={'content-type':'application/json','x-workspace-request':'1'};
+  const request={method:()=>'POST',url:()=>url.href,headers:()=>headers,frame:()=>frame,
+    resourceType:()=>'fetch',isNavigationRequest:()=>false,postDataBuffer:()=>Buffer.from('{}'),
+    redirectedFrom:()=>null,redirectedTo:()=>null,response:async()=>response,failure:()=>null};
+  const response={status:()=>200,request:()=>request,url:()=>url.href,fromServiceWorker:()=>false,
+    headers:()=>({'x-disco-scan':'idle','content-type':'application/json'}),finished:async()=>null,
+    body:async()=>Buffer.from(JSON.stringify(value))};
+  const common={session_id:session,project_uuid:project,job_uuid,database_pid:13};
+  const result={state:'recovered',fault:{...common,monitor_pid:11,monitor_absent:true},
+    retirement:{...common,database_absent:true,clean_shutdown:true,stale_service_removed:true}};
+  const refuse=()=>{request.response=async()=>null;request.failure=()=>({errorText:'net::ERR_CONNECTION_REFUSED'});};
+  return {a,scans,value,headers,request,response,url,result,refuse,observe:()=>scans.observe(page,request,url)};
+}
+test('D2 idle empty scan requires successful terminal and exact response',async()=>{
+  const f=scanFixture();f.observe();await f.scans.settle();
+  assert.deepEqual(f.scans.evidence(),{observed:1,idle:1,refused:0,failed:0,pending:0});
+  for(const change of [
+    f=>f.url.search='?secret',f=>f.url.port='47002',f=>f.request.method=()=>'PUT',
+    f=>f.request.frame=()=>({}),f=>f.request.resourceType=()=>'xhr',f=>f.request.redirectedFrom=()=>({}),
+    f=>f.headers['x-workspace-request']='0',f=>f.request.postDataBuffer=()=>Buffer.from('{"secret":1}'),
+    f=>f.a.firstSession=randomUUID(),f=>f.a.project=randomUUID(),f=>f.a.page={},
+    f=>f.response.status=()=>204,f=>f.response.headers=()=>({'x-disco-scan':'full; unreadable folders','content-type':'application/json'}),
+    f=>f.response.finished=async()=>Error('secret'),f=>f.response.body=async()=>{throw Error('secret');},
+    f=>f.response.body=async()=>Buffer.from('{"secret":1,"secret":2}'),f=>f.value.exports.push({}),
+    f=>f.value.receipts.push({}),f=>f.value.revision=sha('other'),f=>f.value.receipt_count=1,
+    f=>f.value.latest_import={},f=>f.value.received_tag_count=1,f=>f.value.extra='secret',
+    f=>{f.request.response=()=>new Promise(()=>{});f.a.deadline=0;},f=>f.observe(),
+  ]){
+    const bad=scanFixture();change(bad);bad.observe();
+    await assert.rejects(bad.scans.settle(),/scan verification failed/);
+    assert.equal(bad.a.receipt.failures.length,1);
+    assert.doesNotMatch(JSON.stringify([bad.a.receipt.failures,bad.scans.evidence()]),/secret/);
+  }
+});
+test('D2 refusal is provisional only after requested delivery and requires exact retired monitor',async()=>{
+  for(const change of [null,f=>f.a.recoveryDeliveryRequested=false,
+    f=>f.result.fault.monitor_pid++,f=>f.result.fault.monitor_absent=false,
+    f=>f.result.retirement.stale_service_removed=false,f=>f.result.retirement.job_uuid=randomUUID(),
+    f=>f.result.retirement.session_id=randomUUID(),f=>f.result.retirement.project_uuid=randomUUID(),
+    f=>f.request.failure=()=>({errorText:'net::ERR_ABORTED'})]){
+    const f=scanFixture();f.a.recoveryDeliveryRequested=true;f.refuse();change?.(f);f.observe();
+    await new Promise(resolve=>setImmediate(resolve));
+    f.a.recoveryDeliveryRequested=true;f.a.receipt.recovery_result=f.result;f.a.barrierSafeToQuit=true;
+    if(change)await assert.rejects(f.scans.settle());
+    else {await f.scans.settle();assert.equal(f.scans.evidence().refused,1);}
+  }
+});
