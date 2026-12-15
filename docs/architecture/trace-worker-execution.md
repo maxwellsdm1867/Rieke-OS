@@ -6,14 +6,19 @@ service may capture a detached plan under the shared DB lock, execute the unchan
 `read_response_window` in a spawned child, then revalidate its parent-only witness
 under that lock before publishing bytes. No connection, authority witness, lease,
 request context or mutable service enters a child. Imported snapshot and custom
-service/JSON owners retain their existing read paths.
+service/JSON owners retain their existing read paths. The parent checks the
+original service and sample readers at capture, after worker startup and
+before publishing. A change after capture invalidates the request.
 
 Selected foreground reads stay inline. Detached JSON encoding occurs outside the
 shared DB lock. Background HTTP reads carry `X-Disco-Trace-Priority: background`;
-this is scheduling information, never authorization. The first successful background
-read starts two workers lazily. Requests remain inline until both acknowledge
-readiness. Failed dispatched work is not transparently resubmitted; later requests
-can use the inline path after a broken pool is observed.
+this is scheduling information, never authorization. The first admitted background
+plan starts two workers lazily. Background callers wait for both handshakes
+outside the DB lock, within the existing queue bound and a five-second readiness
+budget. A timeout retires that caller while the pool remains owned. A full queue,
+startup failure, shutdown or broken pool yields a retryable 503. No background
+read falls back to inline H5 decoding or JSON encoding during startup. A failed
+dispatched read is never automatically resubmitted.
 
 Plans are limited to 64 KiB and responses to 4 MiB. At most two physical jobs and
 four waiting jobs exist; background waiters leave one queue slot for foreground
@@ -380,3 +385,14 @@ including exact geometry/cursor oracles and accessibility/keyboard behavior.
 It is synthetic fixture evidence, not native recording or compositor evidence.
 Performance observations and retained failed comparisons are documented in the
 trace-read-spikes follow-up; setup work moves earlier rather than disappearing.
+
+### Prepared click handoff
+
+The display module's `offerPreparedGeometry` export starts a single pending
+geometry read for an explicitly clicked, admitted page row. This operation
+uses the page's prepared token, exact request owner and measured canvas width.
+It never loads samples for an unclicked row or changes selection authority.
+The viewer may claim it once in layout, matching the complete display identity.
+The ordinary geometry decoder and admission checks still run. An unclaimed
+offer is canceled on replacement, commit or unmount. The viewer owns abort
+after a successful transfer. See `preparedTraceGeometryCommit.test.js`.

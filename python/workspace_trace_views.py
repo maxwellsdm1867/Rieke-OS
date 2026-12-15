@@ -24,12 +24,12 @@ _METHODS = {
     '_verified_source': WorkspaceService._verified_source,
     'capture_trace_read': WorkspaceService.capture_trace_read,
     'validate_trace_read': WorkspaceService.validate_trace_read,
-    'trace': WorkspaceService.trace,
+    'trace': trace_service._CANONICAL_TRACE_READER,
     'trace_batch': WorkspaceService.trace_batch,
 }
 _CANONICAL_SOURCE_CHECKS = (('preverify_epoch_source', WorkspaceService.preverify_epoch_source),
                             ('preverify_sources', WorkspaceService.preverify_sources))
-_CANONICAL_SAMPLE_READER = trace_service.read_response_window
+_CANONICAL_SAMPLE_READER = trace_service._CANONICAL_RESPONSE_WINDOW
 _CANONICAL_WINDOW_READER = trace_service._response_window_reader
 _INDEX_METHODS = {
     '_check': DiskMetadataIndex._check,
@@ -84,6 +84,23 @@ class TraceViews:
         self.keys = {}
         self.bytes = 0
         self.publication = None
+
+    def canonical_background_reader(self, service):
+        # A spawned interpreter cannot inherit instance or module reader
+        # replacements. Background plans do not require a prepared view.
+        return (service is self.service and type(service) is WorkspaceService and
+                trace_service.read_response_window is _CANONICAL_SAMPLE_READER and
+                trace_service._response_window_reader is _CANONICAL_WINDOW_READER and
+                all(self._original_binding(service, name, original)
+                    for name, original in (*_METHODS.items(), *_CANONICAL_SOURCE_CHECKS)))
+
+    @staticmethod
+    def _original_binding(service, name, original):
+        bound = getattr(service, name, None)
+        if name == '_input_signature':  # static method
+            return bound is original
+        return (getattr(bound, '__self__', None) is service and
+                getattr(bound, '__func__', None) is original)
 
     def canonical_main_reader(self):
         return self._canonical() and all(

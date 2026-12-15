@@ -100,3 +100,16 @@ test('predicate membership cannot authorize a synchronous Main row read',async t
   await click(1,{},0);
   assert.equal(button(1).props['aria-current'],'true');
 });
+
+test('a focus change retains an unaffected row handler with current navigation authority',async t=>{
+  const {click,button}=await mounted(t);
+  await click(1);
+  const untouched=button(5).props.onClick;
+  assert.equal(button(1).props['aria-current'],'true');
+  await click(3);
+  assert.equal(button(1).props['aria-current'],undefined);
+  assert.equal(button(3).props['aria-current'],'true');
+  assert.equal(button(5).props.onClick,untouched);
+  await click(5);
+  assert.equal(button(5).props['aria-current'],'true');
+});

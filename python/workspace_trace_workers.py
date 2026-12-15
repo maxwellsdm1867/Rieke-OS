@@ -95,6 +95,7 @@ class TraceWorkers:
         self.workers, self.waiting = [], []
         self.started = self.closing = self.closed = self.broken = False
         self.serial = 0
+        self.startup_waiters = 0
 
     def start(self):
         with self.condition:
@@ -143,6 +144,42 @@ class TraceWorkers:
         with self.condition:
             return self._check_ready_locked()
 
+    def ensure_background_ready(self, *, timeout=5):
+        """Wait for lazy child imports outside the project DB lock.
+
+        A failed speculative request must never turn into a large foreground
+        JSON read. A timeout retires only that waiter, leaving the pool owned.
+        """
+        deadline = time.monotonic() + timeout
+        with self.condition:
+            if self._check_ready_locked():
+                return
+            if self.closing or self.broken:
+                raise TraceWorkerUnavailable('Trace worker admission is closed')
+            if self.startup_waiters + len(self.waiting) >= max(0, self.queue_limit - 1):
+                raise TraceWorkerBusy('Trace worker startup queue is full')
+            self.startup_waiters += 1
+            try:
+                if not self.started:
+                    try:
+                        self.start()
+                    except Exception as error:
+                        raise TraceWorkerUnavailable('Trace worker startup failed') from error
+                while True:
+                    if self.closing or self.broken:
+                        raise TraceWorkerUnavailable('Trace worker admission is closed')
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TraceWorkerUnavailable('Trace worker readiness timed out')
+                    if self._check_ready_locked():
+                        self.condition.notify_all()
+                        return
+                    if not self.broken:
+                        # Readiness arrives on pipes. Close also wakes the condition.
+                        self.condition.wait(min(remaining, .01))
+            finally:
+                self.startup_waiters -= 1
+
     def _stop_idle_locked(self, worker):
         if worker['busy'] or worker['stop_sent']:
             return
@@ -168,7 +205,7 @@ class TraceWorkers:
                 ticket = (bool(background), self.serial)
                 can_enter = any(not worker['busy'] for worker in self.workers) and (not self.waiting or ticket < min(self.waiting))
                 waiting_limit = max(0, self.queue_limit - 1) if background else self.queue_limit
-                if not can_enter and len(self.waiting) >= waiting_limit:
+                if not can_enter and len(self.waiting) + self.startup_waiters >= waiting_limit:
                     raise TraceWorkerBusy('Trace workers are busy; retry the selected window')
                 self.waiting.append(ticket)
                 try:
@@ -263,5 +300,5 @@ class TraceWorkers:
     def stats(self):
         with self.condition:
             return {'started': self.started, 'ready': sum(item['ready'] for item in self.workers),
-                    'active': sum(item['busy'] for item in self.workers), 'waiting': len(self.waiting),
+                    'active': sum(item['busy'] for item in self.workers), 'waiting': len(self.waiting) + self.startup_waiters,
                     'closing': self.closing, 'closed': self.closed, 'broken': self.broken}

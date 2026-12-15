@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React,{useLayoutEffect} from 'react';
 import TestRenderer,{act} from 'react-test-renderer';
+import {offerPreparedGeometry} from './traceDisplayGeometry.js';
 import {usePreparedTraceGeometry} from './usePreparedTraceGeometry.js';
 import {RetainedWorkspaceViews,RetainedWorkspacePanel,useRetainedViewProtection} from '../retainedWorkspaceViews.js';
 import {traceDisplaySegments} from './ui/traceGeometry.js';
@@ -27,7 +28,7 @@ async function harness(){
   if(suspended)throw blocked;
   return null;
  }
- const h={requests,events,owner,makeOwner,canvas,get current(){return current;},
+ const h={stream,requests,events,owner,makeOwner,canvas,get current(){return current;},
   async render(props={}){input=props;await act(async()=>{
    const node=React.createElement(RetainedWorkspaceViews,{route:{page:'protocol',protocol:'p',key:'a'},projectId:'p',projectPath:'/p',presentation,
     render:()=>React.createElement(RetainedWorkspacePanel,{name:'trace',visible:props.visible!==false},React.createElement(React.Suspense,{fallback:null},React.createElement(Probe,props)))});
@@ -99,5 +100,60 @@ test('geometry disable and unsupported-width decisions expose no display request
   await h.render({requestEnabled:false});assert.equal(h.current.physicalWidth,500);assert.equal(h.current.useGeometry,false);assert.equal(h.requests.length,0);
   await h.render();assert.equal(h.requests.length,1);await h.render({enabled:false});assert(h.requests[0].signal.aborted);assert.equal(h.current.physicalWidth,null);
   await h.resize(20000);await h.render();assert.equal(h.current.useGeometry,false);assert.equal(h.current.physicalWidth,19897);assert.equal(h.requests.length,1);
+ }finally{await h.close();}
+});
+
+function offer(h){
+ return offerPreparedGeometry({epoch:{epoch_uuid:uid(6),source_sha256:'b'.repeat(64),streams:[h.stream]},
+   preference:{kind:'whole'},readContext:context,owner:h.owner,request:h.owner.request,canvas:h.canvas.current});
+}
+test('a prepared click starts before commit and transfers once to the exact viewer',async()=>{
+ const h=await harness();try{
+  const preparedOffer=offer(h);assert.equal(h.requests.length,1);
+  await h.render({preparedOffer});preparedOffer.abort();
+  assert.equal(h.requests.length,1);assert(!h.requests[0].signal.aborted);
+  await h.finish(0);assert.equal(h.current.data.raw_count,10000);
+  await h.resize(607);await h.resize(603);assert.equal(h.requests.length,3);
+ }finally{await h.close();}
+});
+test('adopted geometry follows viewer cancellation and never publishes late',async()=>{
+ const h=await harness();try{
+  const preparedOffer=offer(h);await h.render({preparedOffer});
+  await h.resize(640);assert(h.requests[0].signal.aborted);
+  await h.finish(0);assert(!h.current.data);await h.finish(1);assert(h.current.data);
+ }finally{await h.close();}
+});
+for(const kind of ['owner','context','width','source','units','request','canvas','aborted']){
+ test('prepared click refuses changed '+kind,async()=>{
+  const h=await harness();try{
+   const preparedOffer=offer(h),props={preparedOffer};
+   if(kind==='owner')props.owner=h.makeOwner('other');
+   if(kind==='context')props.readContext={...context,publication_revision:uid(11)};
+   if(kind==='width')await h.resize(620);
+   if(kind==='source')props.sourceSha256='d'.repeat(64);
+   if(kind==='units')props.stream={...h.stream,units:'mV'};
+   if(kind==='request')props.request=h.makeOwner('other').request;
+   if(kind==='canvas')props.canvas={current:{...h.canvas.current}};
+   if(kind==='aborted')preparedOffer.abort();
+   await h.render(props);preparedOffer.abort();
+   assert.equal(h.requests.length,2);assert(h.requests[0].signal.aborted);
+   assert(!h.requests[1].signal.aborted);
+  }finally{await h.close();}
+ });
+}
+
+test('a synchronous prepared refusal reaches the viewer once and only reload retries',async()=>{
+ const h=await harness();try{
+  const send=h.owner.request;let attempts=0;
+  h.owner.request=(...args)=>{
+   if(++attempts===1)throw Object.assign(Error('Display permission denied'),{status:403});
+   return send(...args);
+  };
+  const preparedOffer=offer(h);assert.equal(attempts,1);
+  await h.render({preparedOffer});preparedOffer.abort();
+  assert.equal(h.current.error,'Display permission denied');assert(!h.current.data);
+  assert.equal(attempts,1);assert.equal(h.requests.length,0);
+  await act(async()=>h.current.reload());assert.equal(attempts,2);
+  await h.finish(0);assert.equal(h.current.data.raw_count,10000);
  }finally{await h.close();}
 });
