@@ -55,13 +55,16 @@ export function predicateSummaryReady({startIndex,expectedCount,actionId=null}){
 
 // Serialized into the page. Observe the product's own response; never issue a
 // warm-up request or start a measured trace while the cell is still loading.
-export function incomingTraceReady({startIndex,afterAction,root,revision,cell,epochs,label}){
+export function traceCellReady({startIndex,afterAction,root,revision,cell,epochs,label,main=false}){
   const workflow=window.__workflow;
   const prepared=workflow.incomingSession?.prepared;
-  if(!revision||prepared?.candidate_scope_revision!==revision||prepared.root!==root||
-      !cell||!Array.isArray(epochs)||epochs.length<2)throw Error('Incoming trace setup identity mismatch');
+  const kind=main?'Main':'Incoming';
+  const scopeValid=main?/^\/protocols\/[^/]+$/.test(root):
+    prepared?.candidate_scope_revision===revision&&prepared?.root===root;
+  if(!scopeValid||!revision||!afterAction||!cell||!Array.isArray(epochs)||epochs.length<2)
+    throw Error(kind+' trace setup identity mismatch');
   const requests=workflow.requests.slice(startIndex);
-  if(requests.some(row=>row.error||row.status>=400))throw Error('Incoming trace setup request failed');
+  if(requests.some(row=>row.error||row.status>=400))throw Error(kind+' trace setup request failed');
   const pages=requests.filter(row=>new URL(row.url,'http://fixture').pathname.endsWith('/epochs'));
   if(!pages.length)return false;
   // IntersectionObserver may already have opened the next page. Validate
@@ -70,44 +73,49 @@ export function incomingTraceReady({startIndex,afterAction,root,revision,cell,ep
   for(const [index,row] of pages.entries()){
     const offset=index*60,url=new URL(row.url,'http://fixture'),query=url.searchParams;
     if(offset>=epochs.length||row.method!=='GET'||row.action_id!==null||row.after_action_id!==afterAction||
-        url.pathname!=='/api'+root+'/epochs'||query.size!==4||query.get('candidate_scope_revision')!==revision||
+        url.pathname!=='/api'+root+'/epochs'||query.size!==(main?3:4)||
+        query.get('candidate_scope_revision')!==(main?null:revision)||
         query.get('cell_uuid')!==cell||query.get('offset')!==String(offset)||query.get('limit')!=='60')
-      throw Error('Incoming trace setup request identity mismatch');
-    if(row.status!==undefined&&row.status!==200)throw Error('Incoming trace setup HTTP status mismatch');
+      throw Error(kind+' trace setup request identity mismatch');
+    if(row.status!==undefined&&row.status!==200)throw Error(kind+' trace setup HTTP status mismatch');
     if(row.end===undefined){pending=true;continue;}
     const page=row.result;
-    if(row.status!==200||page?.candidate_scope_revision!==revision||page.query_revision!==revision||
+    if(row.status!==200||page?.query_revision!==revision||
+        (main?Object.hasOwn(page,'candidate_scope_revision'):page.candidate_scope_revision!==revision)||
         page.offset!==offset||page.limit!==60||page.total!==epochs.length||!Array.isArray(page.epochs)||
         page.epochs.length!==Math.min(60,epochs.length-offset)||
         page.epochs.some((epoch,i)=>epoch.cell_uuid!==cell||epoch.epoch_uuid!==epochs[offset+i]))
-      throw Error('Incoming trace setup page identity mismatch');
+      throw Error(kind+' trace setup page identity mismatch');
   }
   if(pending)return false;
-  const rows=[...document.querySelectorAll('.incoming-browser .cell-tree-epoch button')]
+  const rows=[...document.querySelectorAll(main?'.cell-tree-epoch button':'.incoming-browser .cell-tree-epoch button')]
     .filter(button=>button.getAttribute('aria-label')===label);
-  if(rows.length>1)throw Error('Ambiguous incoming trace row');
+  if(rows.length>1)throw Error('Ambiguous '+kind+' trace row');
   const button=rows[0];
   if(!button||button.disabled||getComputedStyle(button).visibility!=='visible')return false;
   const bounds=button.getBoundingClientRect();
   if(!bounds.width||!bounds.height)return false;
-  return {request_id:pages[0].request_id,cell_uuid:cell,epoch_uuid:epochs[0],candidate_scope_revision:revision};
+  return {request_id:pages[0].request_id,cell_uuid:cell,epoch_uuid:epochs[0],
+    ...(main?{query_revision:revision}:{candidate_scope_revision:revision})};
 }
 
-export async function setupIncomingTrace(page,spec,timeoutMs){
-  if(!Number.isFinite(timeoutMs)||timeoutMs<=0)throw Error('Invalid incoming trace setup timeout');
+export async function setupTraceCell(page,spec,timeoutMs){
+  const prefix=spec.main?'':'.incoming-browser ';
+  const kind=spec.main?'Main':'Incoming';
+  if(!Number.isFinite(timeoutMs)||timeoutMs<=0)throw Error('Invalid trace setup timeout');
   const start=performance.now();
   const remaining=()=>{
     const ms=Math.floor(timeoutMs-(performance.now()-start));
-    if(ms<=0)throw Error('Incoming trace setup timed out');
+    if(ms<=0)throw Error(kind+' trace setup timed out');
     return ms;
   };
-  const startIndex=await page.locator('.incoming-browser .cell-tree-date').first().evaluate(el=>{
+  const startIndex=await page.locator(prefix+'.cell-tree-date').first().evaluate(el=>{
     const index=window.__workflow.requests.length;
     el.open=true;
     return index;
   },null,{timeout:remaining()});
-  await page.locator('.incoming-browser .cell-tree-cell').first().evaluate(el=>{el.open=true;},null,{timeout:remaining()});
-  const ready=await page.waitForFunction(incomingTraceReady,{...spec,startIndex},{timeout:remaining()});
+  await page.locator(prefix+'.cell-tree-cell').first().evaluate(el=>{el.open=true;},null,{timeout:remaining()});
+  const ready=await page.waitForFunction(traceCellReady,{...spec,startIndex},{timeout:remaining()});
   return {...await ready.jsonValue(),setup_wait_ms:performance.now()-start,included_in_headline:false};
 }
 
@@ -413,7 +421,7 @@ export async function run(config){
         if(config.suite==='app'){await runAppSample({page,measure,meta,config,sample});if(production)receipt.production_attestations.push({phase,sample,stage:'completed',...await attestProductionPage(page,production,`http://127.0.0.1:${receipt.frontend_port}`)});continue;}
         const edit={selector:TREE_VIEW_SELECTOR,enabled:true,membership:meta.main_count};
         await measure('view.open','cold-component',button('Benchmark Main'),edit);
-        await button('Benchmark Away').click();await measure('view.return','warm-resource',button('Benchmark Main'),edit);
+        await button('Benchmark Away').click();const mainView=await measure('view.return','warm-resource',button('Benchmark Main'),edit);
         await measure('tree.open','main-columns',page.locator(TREE_VIEW_SELECTOR),{selector:'.tp-column .tp-branch',enabled:true});
         // Removal must preserve all fixture membership, then navigate date/cell.
         await measure('tree.split_change','remove-epoch-block',button('Remove Epoch block grouping'),{selector:'.tb-steps',splitLabels:['Reorder Recording date, level 1','Reorder Cell, level 2'],totalText:`Current view · ${meta.main_count.toLocaleString('en-US')} epochs`});
@@ -421,14 +429,31 @@ export async function run(config){
         await page.locator('.tp-column').nth(1).locator('.tp-branch').first().waitFor();
         const expected=meta.first_cell_epochs;
         if(!Array.isArray(expected))throw Error('Independent first_cell_epochs oracle missing');
-        await measure('tree.expand','main-first-cell',page.locator('.tp-column').nth(1).locator('.tp-branch').first(),{selector:'.tp-terminal [data-epoch-uuid]',uuids:expected.slice(0,60)});
-        if(expected.length>60)await measure('tree.next_page','main-cell-epochs',button('Next page in column 3'),{selector:'.tp-terminal [data-epoch-uuid]',uuids:expected.slice(60,120)});else receipt.gaps.push('tree.next_page fixture too small');
+        let lastTree=await measure('tree.expand','main-first-cell',page.locator('.tp-column').nth(1).locator('.tp-branch').first(),{selector:'.tp-terminal [data-epoch-uuid]',uuids:expected.slice(0,60)});
+        if(expected.length>60)lastTree=await measure('tree.next_page','main-cell-epochs',button('Next page in column 3'),{selector:'.tp-terminal [data-epoch-uuid]',uuids:expected.slice(60,120)});else receipt.gaps.push('tree.next_page fixture too small');
         if(expected.length>60)await button('Previous page in column 3').click();
         await page.locator(`[data-epoch-uuid="${meta.first_epoch}"]`).waitFor();
         await button('Back to epochs').click();
-        await page.locator('.cell-tree-date').first().evaluate(el=>{el.open=true;});
-        await page.locator('.cell-tree-cell').first().evaluate(el=>{el.open=true;});
-        try{await measure('trace.inspect','first-owned-waveform',page.getByRole('button',{name:`Inspect ${meta.date_label} · ${meta.cell_label} epoch 1`,exact:true}),{selector:'.tv-base',trace:meta.trace_expected});}catch{} // Retain failed trace evidence while exercising independent workflows.
+        const mainLabel=`Inspect ${meta.date_label} · ${meta.cell_label} epoch 1`;
+        let stage='setup';
+        try{
+          const mainSetup=await setupTraceCell(page,{main:true,afterAction:lastTree.action_id,
+            root:'/protocols/'+meta.protocol,revision:mainView.correctness.query_revision,
+            cell:meta.first_cell,epochs:expected,label:mainLabel},Number(config.setup_timeout_ms||900000));
+          receipt.setup_receipts.push({phase,sample,action:'trace.inspect/main-cell',...mainSetup});
+          await fs.appendFile(path.join(output,'setup-receipts.jsonl'),JSON.stringify(receipt.setup_receipts.at(-1))+'\n');
+          stage='dispatch';
+          await measure('trace.inspect','first-owned-waveform',page.getByRole('button',{name:mainLabel,exact:true}),{selector:'.tv-base',trace:meta.trace_expected});
+        }catch(error){
+          // measure records errors after dispatch. Also retain setup/locator
+          // failures before proceeding to the independent predicate workflow.
+          const action_id=`${phase}-${sample}-trace.inspect-first-owned-waveform`;
+          if(!receipt.failures.some(failure=>failure.action_id===action_id)){
+            const failure={id:'trace.inspect',variant:'first-owned-waveform',action_id,phase,sample,stage,status:'failed',error:String(error)};
+            receipt.failures.push(failure);
+            await fs.appendFile(path.join(output,'action-failures.jsonl'),JSON.stringify(failure)+'\n');
+          }
+        }
         const predicateRequestsStart=await page.evaluate(()=>window.__workflow.requests.length);
         await button('Benchmark Predicate').click();
         const predicateTimeout=Number(config.action_timeout_ms||(phase==='profile'?900000:600000));
@@ -460,7 +485,7 @@ export async function run(config){
         const label=`Inspect ${meta.date_label} · ${meta.incoming_cell_label} epoch 1`;
         const incomingRow=page.getByRole('button',{name:label,exact:true});
         const traceRoot='/protocols/'+meta.protocol+'/workbench/candidates/'+replay.correctness.prepared.candidate_revision_uuid;
-        const setup=await setupIncomingTrace(page,{afterAction:returned.action_id,root:traceRoot,label,
+        const setup=await setupTraceCell(page,{afterAction:returned.action_id,root:traceRoot,label,
           revision:replay.correctness.prepared.candidate_scope_revision,cell:meta.incoming_cell,
           epochs:meta.incoming_cell_epochs},Number(config.setup_timeout_ms||900000));
         receipt.setup_receipts.push({phase,sample,action:'trace.inspect/incoming-cell',...setup});

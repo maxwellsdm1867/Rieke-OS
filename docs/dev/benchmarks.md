@@ -247,11 +247,13 @@ post-import snapshot outside the action clock, retaining warm metadata. Fresh
 preparation must return HTTP 201; remounting and preparing again measures HTTP 200
 receipt replay with the same operation and candidate. This is distinct from
 backend reuse under a new operation, which has a separate contract test. The
-prepared-return action retains the frontend session. Before the frozen trace
-actions, opening the incoming date and cell and waiting for the first enabled,
-visible inspection row share one setup budget (900 seconds, 30 in smoke runs).
+prepared-return action retains the frontend session. Before each Main or incoming trace
+sequence, opening the date and cell and waiting for the first enabled, visible
+inspection row share one setup budget (900 seconds, 30 in smoke runs).
 The harness checks the first cell page and any automatic continuation already
-observed against the prepared scope and ordered fixture UUIDs. It requests no
+observed against the Main query revision or prepared incoming scope and the
+ordered fixture UUIDs. Main setup failures remain explicit failures while the
+independent predicate and Workbench workflows continue. The harness requests no
 extra pages and records this wait in setup receipts outside action timing.
 The 15-second action dispatch limit still applies. Predicate editor setup waits
 for initial summaries before measuring search. Neither preparation nor replay may
