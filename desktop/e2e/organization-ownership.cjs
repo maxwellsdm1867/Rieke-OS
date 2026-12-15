@@ -56,6 +56,10 @@ observation = json.loads(observation_json)
 database = observation.pop('database_identity', None)
 mysql = observation.pop('mysql_quit', None)
 trace_source = ${JSON.stringify(TRACE_SOURCE)}
+barrier_quit = observation.pop('barrier_quit', False)
+assert type(barrier_quit) is bool
+if barrier_quit:
+    assert database and policy and root_pid > 0 and observation['phase'] == 'quitting' and observation['singletons']
 trace_enabled = observation.pop('trace_enabled', False)
 assert type(trace_enabled) is bool
 prior_pids = observation.pop('prior_pids', []) if trace_enabled else []
@@ -257,6 +261,8 @@ def refresh_singleton(item, executable, initial_network, missing):
             ppid=item['ppid'], error_type=type(error).__name__, refreshes=1,
             exit_notification=event['exit_notification'],
             elapsed_ms=min(9999, max(0, int((time.monotonic() - started) * 1000))))
+        if barrier_quit:
+            detail['settle_ms'] = event.get('settle_ms', 0)
         raise Unconfirmed('Owned singleton observation unconfirmed: ' + json.dumps(detail, sort_keys=True)) from None
     def bounded():
         if time.monotonic() >= deadline:
@@ -307,7 +313,7 @@ def refresh_singleton(item, executable, initial_network, missing):
             watch = select.kevent(root_pid, filter=select.KQ_FILTER_PROC,
                 flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT, fflags=select.KQ_NOTE_EXIT)
             with closing(select.kqueue()) as queue:
-                limit = min(100, int((deadline - time.monotonic()) * 1000))
+                limit = min(180 if barrier_quit else 100, int((deadline - time.monotonic()) * 1000))
                 assert limit > 0
                 event['exit_notification'] = dict(result='unconfirmed', timeout_ms=limit)
                 notices = queue.control([watch], 1, limit / 1000)
@@ -321,9 +327,24 @@ def refresh_singleton(item, executable, initial_network, missing):
                     assert not notice.flags & ~allowed and notice.fflags == select.KQ_NOTE_EXIT
                 event['exit_notification'] = dict(result='exit-notified' if notices else 'timeout', timeout_ms=limit)
                 stage = 'exit-notification-close'
+            if barrier_quit and notices:
+                # Darwin may notify before the OS has removed the PID. Give
+                # scheduling one bounded interval, never a second inspection.
+                stage = 'exit-notification-settle'
+                assert time.monotonic() + .015 < deadline
+                event['settle_ms'] = 15
+                time.sleep(.015)
         except Exception as error:
             fail(stage, error)
         bounded()
+    def record_refresh():
+        if barrier_quit:
+            elapsed = time.monotonic() - started
+            if not 0 <= elapsed < .25:
+                fail('singleton-deadline', TimeoutError())
+            event.setdefault('settle_ms', 0)
+            event['elapsed_ms'] = int(elapsed * 1000)
+        singleton_refreshes.append(event)
     def retain_unix(sockets):
         # A link reproof checks actual UNIX sockets independently. Retain any
         # additional names even if the next fresh identity lookup finds no PID.
@@ -361,11 +382,11 @@ def refresh_singleton(item, executable, initial_network, missing):
         except Exception as error:
             fail('fresh-snapshot', error)
         event['status'] = 'socket-reproved' if missing.observed in network['sockets'] else 'socket-removed'
-        singleton_refreshes.append(event)
+        record_refresh()
         return isolation, network, proofs
     except FreshGone:
         event['status'] = 'fresh-root-absent'
-        singleton_refreshes.append(event)
+        record_refresh()
         return None
 
 def maintenance_helper(item, executable, owned, prior_operation=None, missing_row=False):
@@ -1493,8 +1514,11 @@ const DATABASE_SOURCE=Object.freeze({
   desktop_sha256:'eb49acd4ddf789c8ce3a5ccc860278724a97ef83c178201ca74481e128d1c5ab',
   mysql_sha256:'8ce6c92193bcb455ed8c2b87b4b24a58eff5256714cd34331abeafcdd9509d0e',
 });
+// Distinct by reference only. Identical discovery and isolation rules.
+const BARRIER_DATABASE_SOURCE=Object.freeze({...DATABASE_SOURCE});
 async function databaseIdentityPolicy(gate,bundle,maskPrerequisites,verifiedRuntime) {
-  if(gate.version===7){
+  const barrier=gate.version===7;
+  if(barrier){
     const {source_runtime:pin,driver}=gate.import_barrier||{};
     if(gate.format!=='disco-organization-execution-gate'||gate.scenario!=='import-barrier-feasibility-v1'||
        gate.parent_review!=='approved'||gate.status!=='passed'||!gate.quiet_window_reference||
@@ -1535,7 +1559,7 @@ async function databaseIdentityPolicy(gate,bundle,maskPrerequisites,verifiedRunt
   }
   await check(path.join(resources,'runtime/python/bin/python3.11'),TRACE_SOURCE.python_sha256);
   await check(path.join(resources,'runtime/native/libdisco_trace_inflate.dylib'),TRACE_SOURCE.library_sha256);
-  return DATABASE_SOURCE;
+  return barrier?BARRIER_DATABASE_SOURCE:DATABASE_SOURCE;
 }
 async function verifyDatabaseIdentity(row,rows,owner,observation){
   const proof=row.database_identity;
@@ -1608,7 +1632,10 @@ function verifyTraceStartup(row,rows,owner,observation) {
 }
 
 class OwnedProcesses {
+  #barrierTiming;
   constructor({python, bundle, home, preferences, userData, env, maintenance=null, databaseIdentity=null}) {
+    this.#barrierTiming=databaseIdentity===BARRIER_DATABASE_SOURCE;
+    if(this.#barrierTiming)databaseIdentity=DATABASE_SOURCE;
     assert.ok(databaseIdentity===null||databaseIdentity===DATABASE_SOURCE);this.databaseIdentity=databaseIdentity;
     Object.assign(this, {python, bundle, home, preferences, userData, env, maintenance});
     if(maintenance!==null) {
@@ -1636,6 +1663,8 @@ class OwnedProcesses {
       observation.trace_enabled=true;
       observation.prior_pids=[...this.records.values()].map(row=>row.pid);
     }
+    if(this.#barrierTiming&&this.maintenance&&this.rootPid&&observation.phase==='quitting'&&observation.singletons.length)
+      observation.barrier_quit=true;
     if(this.rootPid&&this.mysqlInventory&&observation.phase==='quitting')observation.mysql_quit=this.mysqlPermit();
     const {stdout} = await run(this.python, ['-I', '-B', '-c', PROBE, this.bundle, this.home,
       this.preferences, String(this.rootPid),String(this.rootCreated),JSON.stringify(this.maintenance),this.userData||'',
@@ -1713,7 +1742,11 @@ class OwnedProcesses {
       const notice=event.exit_notification;
       assert.deepEqual(Object.keys(notice).sort(),['result','timeout_ms']);
       assert.ok(['not-started','exit-notified','timeout'].includes(notice.result));
-      assert.ok(Number.isInteger(notice.timeout_ms)&&notice.timeout_ms<=100&&
+      if(observation.barrier_quit){
+        assert.equal(event.settle_ms,notice.result==='exit-notified'?15:0);
+        assert.ok(Number.isInteger(event.elapsed_ms)&&event.elapsed_ms>=event.settle_ms&&event.elapsed_ms<250);
+      }else assert.ok(!Object.hasOwn(event,'settle_ms')&&!Object.hasOwn(event,'elapsed_ms'));
+      assert.ok(Number.isInteger(notice.timeout_ms)&&notice.timeout_ms<=(observation.barrier_quit?180:100)&&
         (notice.result==='not-started'?notice.timeout_ms===0:notice.timeout_ms>0));
       const absent=event.status==='fresh-root-absent';
       assert.equal(rows.some(row=>row.pid===event.pid),!absent);

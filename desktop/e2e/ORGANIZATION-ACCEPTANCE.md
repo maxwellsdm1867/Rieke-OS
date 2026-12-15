@@ -862,8 +862,16 @@ error alone is insufficient.
 
 After the initial history check and fresh root identity and isolation proof,
 one Darwin kqueue EVFILT_PROC registration observes NOTE_EXIT for that
-anchored PID. The single passive wait requests at most 100 ms of the original
-250 ms budget. There is no sleep, polling loop, signal, reaping or fallback.
+anchored PID. The original 250 ms monotonic budget covers all observations.
+Every gate except the verified managed v7 feasibility scenario retains one
+passive wait of at most 100 ms with no sleep. Only for v7, request at most
+180 ms in that same single wait. Only after a validated NOTE_EXIT and
+successful queue close, allow one 15 ms scheduling interval before the
+existing independent lookup. Require sufficient remaining time and reject
+any deadline overrun. Record the interval and total elapsed milliseconds.
+No interval follows a timeout, error or already absent root. Disappearance
+during identity verification remains a failure. There is no polling loop,
+signal, reaping or fallback.
 A registration, event or queue error fails. Record the outcome and timeout.
 A delivered exit notification still requires an independent fresh PID lookup
 returning NoSuchProcess. Live, zombie, changed and unavailable identities

@@ -99,7 +99,7 @@ test('verified external socket must still disappear after normal quit',async()=>
   const present=exitFixture({verified:true,exists:true});await assert.rejects(present.owner.assertExited(),/Missing expected rejection/);
 });
 
-function refreshProbe(mode) {
+function refreshProbe(mode,barrier=false) {
   const mock=String.raw`
 import errno, json, os, stat, sys, time, types
 mode=sys.argv[1]; sys.platform='darwin'; uid=os.getuid(); clock=0.; refreshing=False; fresh_count=0; link_reads=0
@@ -113,7 +113,16 @@ class Denied(Exception):pass
 def advance(seconds):
     global clock
     clock+=seconds
-time.monotonic=lambda:clock; time.sleep=advance
+barrier=sys.argv[2]=='barrier'
+settles=0
+def sleep(seconds):
+    global settles
+    if barrier:
+        assert mode.startswith('notice-') and waits==closed==1 and seconds==.015 and settles==0
+        settles+=1
+        if mode=='notice-overrun':advance(.25)
+    advance(seconds)
+time.monotonic=lambda:clock; time.sleep=sleep
 waits=0; opened=0; closed=0; snapshots=0; isolated_count=0
 def watch(pid,*,filter,flags,fflags):
     assert (pid,filter,flags,fflags)==(100,-5,17,2147483648)
@@ -126,13 +135,13 @@ class Queue:
         if mode=='open-error':raise OSError('secret')
     def control(self,changes,count,timeout):
         global waits
-        assert changes==[(100,-5,17,2147483648)] and count==1 and 0<timeout<=.1 and waits==0
+        assert changes==[(100,-5,17,2147483648)] and count==1 and 0<timeout<=(.18 if barrier else .1) and waits==0
         waits+=1
         if mode=='registration-denied':raise PermissionError('secret')
         if mode=='registration-gone':raise ProcessLookupError('secret')
         if mode=='deadline-wait':advance(.251)
         if mode.startswith('notice-'):
-            advance(.001)
+            advance(.240 if mode=='notice-insufficient' else .135 if mode=='notice-later' else .001)
             notice=types.SimpleNamespace(ident=100,filter=-5,fflags=2147483648,flags=32768|16)
             if mode=='notice-error':notice.flags|=16384
             if mode=='notice-unexpected':notice.flags|=8
@@ -154,7 +163,7 @@ class Proc:
     def __init__(self, fresh=False):self.fresh=fresh
     def status(self):
         if waits and mode=='notice-zombie':return 'zombie'
-        if waits and mode=='status-unavailable':raise Gone('secret')
+        if waits and mode in ('status-unavailable','notice-mid-proof'):raise Gone('secret')
         if self.fresh and mode=='status-denied':raise Denied('secret')
         if self.fresh and mode=='status-zombie':return 'zombie'
         if self.fresh and mode=='status-dead':return 'dead'
@@ -203,7 +212,8 @@ def process(pid):
     if not refreshing:return old
     fresh_count+=1
     if mode=='fresh-gone' or mode=='socket-gone-absent' and snapshots:raise Gone('secret')
-    if waits and mode in ('notice-gone','timeout-gone','notice-short-budget'):raise Gone('secret')
+    if barrier and waits and mode.startswith('notice-'):assert settles==1
+    if waits and mode in ('notice-gone','timeout-gone','notice-short-budget','notice-later'):raise Gone('secret')
     if waits and mode=='notice-denied':raise Denied('secret')
     if snapshots and mode=='snapshot-gone':raise Gone('secret')
     if mode=='fresh-zombie':raise Zombie('secret')
@@ -240,10 +250,15 @@ if mode=='prior-birth':prior['created']=999
 if mode=='prior-profile':prior['profile_link']='/other/SingletonSocket'
 if mode=='prior-pid':prior['pid']=101
 observation={'phase':'work' if mode=='work-phase' else 'quitting','session':session,'singletons':[] if mode=='no-prior' else [prior]}
-sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1000','null',profile,json.dumps(observation)]
+if barrier:
+    observation['barrier_quit']=True
+    observation['database_identity']=dict(source_commit='bb69c7ecc26a7db78d6192bedef2009fa41c051d',
+        desktop_sha256='a'*64,mysql_sha256='b'*64)
+policy=dict(runtime_store_sha256='c'*64) if barrier else None
+sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1000',json.dumps(policy),profile,json.dumps(observation)]
 `;
-  const program=mock+'\ntry:\n    exec('+JSON.stringify(exported.exports.TestProbe)+')\nexcept Exception:\n    sys.stderr.write("TEST_REFRESH_METRICS="+json.dumps(dict(elapsed=clock,fresh=fresh_count,waits=waits,closed=closed,snapshots=snapshots))+"\\n")\n    raise\n';
-  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode],{encoding:'utf8',timeout:10000});
+  const program=mock+'\ntry:\n    exec('+JSON.stringify(exported.exports.TestProbe)+')\nexcept Exception:\n    sys.stderr.write("TEST_REFRESH_METRICS="+json.dumps(dict(elapsed=clock,settles=settles,fresh=fresh_count,waits=waits,closed=closed,snapshots=snapshots))+"\\n")\n    raise\n';
+  const result=spawnSync(process.env.DISCO_TEST_PYTHON||'python3',['-I','-B','-c',program,mode,barrier?'barrier':'ordinary'],{encoding:'utf8',timeout:10000});
   assert.ifError(result.error);return result;
 }
 for(const mode of ['removed','historical-owned-socket','restored','fresh-gone','socket-gone-absent'])test('bounded singleton refresh preserves full snapshot and history: '+mode,()=>{
@@ -313,7 +328,7 @@ test('Quit phase waits for work capture and retains failure without preventing d
   owner.pending=null;await assert.rejects(owner.assertExited(),/Process observation incomplete/);
 });
 
-function refreshOwnerFixture({fault,remainingSocket=false,gone=false}={}) {
+function refreshOwnerFixture({fault,remainingSocket=false,gone=false,barrier=false}={}) {
   const moduleObject={exports:{}},realRequire=createRequire(filename),phases=[],socketReads=[],ports=[];
   const home='/owned/home',bundle=home+'/Disco.app',executable=bundle+'/Contents/MacOS/Disco';
   const socket='/var/folders/owned/T/scoped_dirABC123/SingletonSocket',canonical_socket='/private/var/folders/owned/T/scoped_dirABC123/SingletonSocket';
@@ -331,6 +346,7 @@ function refreshOwnerFixture({fault,remainingSocket=false,gone=false}={}) {
       let value=[];
       if(args.includes(exported.exports.TestProbe)) {
         const observation=JSON.parse(args.at(-1));phases.push(observation.phase);captures++;
+        assert.equal(observation.barrier_quit,barrier&&captures===2?true:undefined);
         value={rows:[],singleton_refreshes:[],maintenance_absences:[]};
         if(captures===1)value.rows=[{...row({ports:[4319],listeners:[{host:'127.0.0.1',port:4319}],sockets:[socket]}),chromium_singleton_sockets:[proof]}];
         if(captures===2) {
@@ -339,6 +355,12 @@ function refreshOwnerFixture({fault,remainingSocket=false,gone=false}={}) {
           delete event.socket;delete event.canonical_socket;
           event.exit_notification={result:'timeout',timeout_ms:100};
           event.refresh_endpoints={ports:[4321],listeners:[{host:'127.0.0.1',port:4321}],sockets:[]};
+          if(barrier){
+            event.exit_notification.timeout_ms=180;event.elapsed_ms=181;event.settle_ms=0;
+            if(fault==='too-long')event.exit_notification.timeout_ms++;
+            if(fault==='late')event.elapsed_ms=250;
+            if(fault==='wrong-settle')event.settle_ms=15;
+          }
           if(fault==='foreign-refresh')event.refresh_endpoints.sockets.push('/foreign/other');
           if(fault==='bad-notice')event.exit_notification.result='unconfirmed';
           if(fault==='long-wait')event.exit_notification.timeout_ms=101;
@@ -348,6 +370,11 @@ function refreshOwnerFixture({fault,remainingSocket=false,gone=false}={}) {
           if(fault==='changed-proof')event.prior_singleton={...prior,created:999};
           value={rows:[row({ports:[4321],listeners:[{host:'127.0.0.1',port:4321}],sockets:[]})],singleton_refreshes:[event],maintenance_absences:[]};
           if(gone){value.rows=[];event.status='fresh-root-absent';event.refresh_endpoints.sockets.push(home+'/fresh.sock');}
+          if(barrier&&gone){
+            event.refresh_endpoints=null;event.exit_notification.result='exit-notified';
+            event.settle_ms=fault==='no-settle'?0:15;
+            if(fault==='early')event.elapsed_ms=14;
+          }
         }
       }
       const complete=()=>queueMicrotask(()=>{child.stdout.emit('data',Buffer.from(JSON.stringify(value)));child.emit('close',0);});
@@ -356,8 +383,9 @@ function refreshOwnerFixture({fault,remainingSocket=false,gone=false}={}) {
     }};
     return realRequire(name);
   }
-  new vm.Script(source,{filename}).runInNewContext({require:requireMock,module:moduleObject,process,Buffer,setTimeout,clearTimeout,setInterval,clearInterval});
-  const owner=new moduleObject.exports.OwnedProcesses({python:'/inert',bundle,home,preferences:home+'/.rieke-os',userData:home+'/state',env:{}});
+  new vm.Script(source+'\nmodule.exports.barrier=BARRIER_DATABASE_SOURCE;',{filename}).runInNewContext({require:requireMock,module:moduleObject,process,Buffer,setTimeout,clearTimeout,setInterval,clearInterval});
+  const owner=new moduleObject.exports.OwnedProcesses({python:'/inert',bundle,home,preferences:home+'/.rieke-os',userData:home+'/state',env:{},
+    ...(barrier?{databaseIdentity:moduleObject.exports.barrier,maintenance:{runtime_store_sha256:'c'.repeat(64)}}:{})});
   owner.rootPid=100;owner.rootCreated=1000;
   return {owner,phases,socketReads,ports,socket,canonical_socket};
 }
@@ -415,3 +443,34 @@ else:
   if(process.platform==='darwin'){assert.equal(value.numeric_selector,65537);assert.ok(path.isAbsolute(value.root));}
   else assert.equal(value.non_darwin_refused,true);
 });
+
+
+for(const mode of ['notice-gone','notice-later','notice-short-budget','timeout-gone','removed','fresh-gone'])
+  test('v7 spends one shared singleton budget '+mode,()=>{
+    const result=refreshProbe(mode,true);assert.equal(result.status,0,result.stderr);
+    const [event]=JSON.parse(result.stdout).singleton_refreshes;
+    assert.equal(event.refresh_count,1);
+    assert.equal(event.exit_notification.timeout_ms,mode==='fresh-gone'?0:mode==='notice-short-budget'?66:180);
+    assert.equal(event.settle_ms,mode.startsWith('notice-')?15:0);
+    assert.ok(event.elapsed_ms>=event.settle_ms&&event.elapsed_ms<250);
+    if(mode==='notice-later')assert.ok(event.elapsed_ms>=150);
+  });
+for(const mode of ['notice-mid-proof','notice-insufficient','notice-overrun','notice-live','notice-zombie','notice-denied',
+  'notice-error','notice-wrong-pid','notice-extra','registration-denied','close-error','persistent','work-phase','no-prior',
+  'prior-session','foreign-initial-socket','late-snapshot','reuse-after-wait','status-unavailable'])
+  test('v7 preserves singleton refusal '+mode,()=>{
+    const result=refreshProbe(mode,true);assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+    const metrics=JSON.parse(result.stderr.match(/TEST_REFRESH_METRICS=(.+)/)[1]);
+    assert.equal(metrics.settles,['notice-mid-proof','notice-overrun','notice-live','notice-zombie','notice-denied'].includes(mode)?1:0);
+    assert.ok(metrics.waits<=1&&metrics.snapshots<=1);
+    if(mode==='notice-mid-proof'){assert.equal(metrics.fresh,3);assert.match(result.stderr,/fresh-identity/);}
+    if(mode==='persistent')assert.equal(metrics.snapshots,1);
+    if(mode==='notice-overrun'||mode==='notice-insufficient')assert.equal(metrics.fresh,2);
+  });
+for(const fault of [undefined,'too-long','late','wrong-settle','no-settle','early'])
+  test('v7 singleton timing applies only to qualifying Quit '+(fault||'success'),async()=>{
+    const {owner}=refreshOwnerFixture({fault,barrier:true,gone:!fault||fault==='no-settle'||fault==='early'});
+    await owner.capture();await owner.beginQuitObservation();
+    if(fault)await assert.rejects(owner.capture());
+    else {await owner.capture();await owner.assertExited();}
+  });
