@@ -163,7 +163,7 @@ test('new service session is bound to the fresh owned backend before early resto
   assert.equal(a.receipt.mask_service_bindings[0].created,2000);assert.equal(a.receipt.mask_service_bindings[0].owned_loopback_listener,true);
   respond(a,req);await a.awaitObservedReads('bound');
   const launch=Acceptance.prototype.launch.toString();
-  assert.ok(launch.indexOf('if(this.mask)await this.bindLaunchSession()')<launch.indexOf('await this.bindRenderer()'));
+  assert.ok(launch.indexOf('if(this.mask||this.boundary)await this.bindLaunchSession()')<launch.indexOf('await this.bindRenderer()'));
 });
 for(const fault of ['old-session','pid','birth','root-birth','source','version','executable','entry','parent','foreign-listener','missing-listener','record-changed'])
   test('early service binding refuses '+fault+' before observer attachment',async t=>{

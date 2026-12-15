@@ -28,7 +28,7 @@ test('owned launcher refuses hidden attachment and launcher health errors',async
 function acceptance({filesystem,clock=Date,timer=setTimeout}={}) {
   const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs'),moduleObject={exports:{}};
   new vm.Script(fs.readFileSync(filename,'utf8')+'\nmodule.exports.TestAcceptance=Acceptance;module.exports.TestJSON=JSON;',{filename}).runInNewContext({
-    require:name=>name==='node:fs/promises'&&filesystem?filesystem:createRequire(filename)(name),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,Date:clock,setTimeout:timer,clearTimeout});
+    require:name=>name==='node:fs/promises'&&filesystem?filesystem:createRequire(filename)(name),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,performance:{now:()=>clock.now()},Date:clock,setTimeout:timer,clearTimeout});
   const value=new moduleObject.exports.TestAcceptance({});value.budget=cap=>cap;value.fixtureJSON=moduleObject.exports.TestJSON;
   return value;
 }
@@ -735,3 +735,268 @@ test('author selection refuses missing defaults and mismatched persisted choice'
 test('an already selected default author needs no new UI or preference mutation',async()=>{
   const {a,calls}=authorFixture({selected:'default-author'});await a.selectAuthor();assert.equal(a.profile,'default-author');assert.deepEqual(calls,['read-profiles','read-profiles']);
 });
+
+// Inert first-launch failure. Only cached Playwright accessors are available.
+// No launcher, listener, real clock deadline or filesystem service is needed.
+async function failedBindingFixture(fault='none'){
+  const userData='/owned/home/state',bundle='/owned/home/runtime/Disco.app';
+  const executable=bundle+'/Contents/Resources/runtime/python/bin/python3.11';
+  const source='bb69c7ecc26a7db78d6192bedef2009fa41c051d';
+  const service={session_id:'00112233-4455-4677-8899-aabbccddeeff',pid:47,port:8123,application_version:'0.2.17',
+    executable,entry:bundle+'/Contents/Resources/runtime/application/python/workspace_desktop.py',source_commit:source};
+  const calls=[],target='http://127.0.0.1:8123/',home='/owned/home',preferences=home+'/.rieke-os';
+  const rows=[
+    {pid:46,ppid:process.pid,created:101,executable:bundle+'/Contents/MacOS/Disco',isolation:{HOME:home,RIEKE_PREFERENCES_DIR:preferences}},
+    {pid:47,ppid:46,created:102,executable,isolation:{HOME:home,RIEKE_PREFERENCES_DIR:null},listeners:[],ports:[]},
+  ];
+  let reads=0,probes=0,finish;
+  const filesystem={
+    lstat:async()=>({isFile:()=>true}),realpath:async file=>file,
+    readFile:async (file,options)=>{
+      assert.equal(file,userData+'/desktop-service.json');reads++;
+      if(reads>1){
+        if(fault==='late')return new Promise(resolve=>{finish=()=>{assert.ok(options.signal.aborted);resolve(JSON.stringify(service));};});
+        if(fault==='read-error')throw Error('secret descriptor');
+        if(fault==='changed')return JSON.stringify({...service,session_id:'other'});
+        if(fault==='birth')rows[1].created++;
+      }
+      return JSON.stringify(service);
+    }};
+  const a=acceptance({filesystem});
+  const page=url=>({mainFrame:()=>({url:()=>url})});
+  const browser={isConnected:()=>fault!=='disconnected',contexts:()=>{
+    calls.push('frame');probes++;
+    if(fault==='transport')throw Error('secret transport detail');
+    const shell=page('file:///owned/recovery.html');
+    if(fault==='subframe')shell.frames=()=>[page(target)];
+    if(fault==='interrupt-during')a.receipt.failures.push({kind:'controller-interrupt'});
+    const urls=({
+      duplicate:[target,target],foreign:['http://127.0.0.1:9111/'],query:[target+'?key=private'],
+      subframe:[],timeout:[],mixed:[target,'https://example.invalid/'],
+    })[fault]||((fault==='none'||fault==='interrupt-during')&&probes===1?[]:[target]);
+    return [{pages:()=>[shell]},{pages:()=>urls.map(page)}];
+  }};
+  const owner={databaseIdentity:{},observationSession:'work-1',rootPid:46,rootCreated:101,observationPhase:'work',snapshot:()=>rows,
+    capture:async()=>{calls.push('capture');throw Error('terminal capture failure');},stopObservation:async()=>calls.push('stop')};
+  const child={pid:46,exitCode:null,signalCode:null};
+  const app={owner,browser,child,inspector:{},rootCreated:101,attached:true,assertHealthy:()=>{}};
+  const gate={version:5,candidate_commit:source,bundle_inventory_sha256:'216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d',
+    valid_until:new Date(Date.now()+60000).toISOString()};
+  Object.assign(a,{owner,app,gate,home,bundle,userData,preferences,process:child,runtimeStore:{},boundary:{},
+    deadline:Date.now()+60000,manifest:{source_commit:source,application_version:'0.2.17'}});
+  a.receipt.checks.find(row=>row.name==='launch').status='failed';
+  a.write=async()=>{};
+  a.quit=async()=>{calls.push('quit');assert.equal(a.page,null);a.app=null;return {exit_code:0};};
+  if(fault==='absent')rows.pop();
+  if(fault==='wrong-image')rows[1].executable+='.foreign';
+  if(fault==='parent')rows[1].ppid++;
+  if(fault==='root-parent')rows[0].ppid++;
+  if(fault==='missing-home')rows[1].isolation.HOME=null;
+  if(fault==='prefs')rows[0].isolation.RIEKE_PREFERENCES_DIR='/foreign';
+  if(fault==='no-policy')owner.databaseIdentity=null;
+  if(fault==='other-gate')gate.version=3;
+  if(fault==='no-store')a.runtimeStore=null;
+  if(fault==='other-bundle')gate.bundle_inventory_sha256='0'.repeat(64);
+  if(fault==='other-selector'){a.boundary=null;a.mask=true;}
+  if(fault==='reopen')a.firstSession='prior';
+  await assert.rejects(a.bindLaunchSession(),/terminal capture failure/);
+  if(fault==='interrupt')a.receipt.failures.push({kind:'controller-interrupt'});
+  if(fault==='detached')app.attached=false;
+  if(fault==='main-detached')app.inspector=null;
+  if(fault==='changed-observer')owner.observationSession='work-2';
+  if(fault==='root-birth')owner.rootCreated++;
+  if(fault==='browser-change')app.browser={...browser};
+  if(fault==='attached-session')a.session='other';
+  if(fault==='quit')a.quitRequested=true;
+  if(fault==='expired')a.deadline=0;
+  if(fault==='exited')child.exitCode=0;
+  if(fault==='project')a.receipt.checks.find(row=>row.name==='project').status='running';
+  if(fault==='launch')a.receipt.checks.find(row=>row.name==='launch').status='passed';
+  if(['late','subframe','timeout'].includes(fault)){
+    const run=a.captureFailureDiagnostics.bind(a);
+    a.captureFailureDiagnostics=()=>run({timeout:25});
+  }
+  await a.finishFailure(Error('terminal capture failure'));
+  assert.equal(a.receipt.status,'failed');assert.ok(a.receipt.failures.some(x=>x.message==='terminal capture failure'));
+  assert.equal(a.receipt.failure_diagnostics.status,'unavailable');
+  assert.equal(a.receipt.failure_diagnostics.reason,'No bound owned page');
+  assert.equal(a.receipt.boundary_service_bindings,undefined);
+  assert.ok(!JSON.stringify(a.receipt).match(/secret|127\.0\.0\.1|key=private/));
+  assert.deepEqual(calls.filter(x=>x!=='frame'),['capture','quit','stop']);
+  assert.deepEqual(calls.slice(-2),['quit','stop']);
+  return {a,calls,finish};
+}
+test('failed first binding watches only cached launcher frames before the one ordinary Quit',async()=>{
+  const {a,calls}=await failedBindingFixture();
+  assert.equal(a.receipt.failed_launch_timing,'launcher-frame');
+  assert.deepEqual(calls,['capture','frame','frame','quit','stop']);
+});
+for(const fault of ['changed','birth','read-error','absent','wrong-image','parent','root-parent','missing-home','prefs',
+  'no-policy','other-gate','no-store','other-bundle','other-selector','reopen','interrupt','detached','disconnected',
+  'root-birth','main-detached','changed-observer','browser-change','attached-session','quit','expired','exited','project','launch'])
+  test('failed launch skips passive frame inspection on '+fault,async()=>{
+    const {a,calls}=await failedBindingFixture(fault);
+    assert.equal(calls.includes('frame'),false);
+    assert.notEqual(a.receipt.failed_launch_timing,'launcher-frame');
+  });
+for(const fault of ['transport','interrupt-during','duplicate','foreign','query','mixed','subframe','timeout'])
+  test('failed launch cannot use an ambiguous or unavailable timing hint: '+fault,async()=>{
+    const {a,calls}=await failedBindingFixture(fault);
+    assert.equal(calls.filter(x=>x==='frame').length,1);
+    assert.equal(a.receipt.failed_launch_timing,['transport','interrupt-during'].includes(fault)?'skipped':
+      ['subframe','timeout'].includes(fault)?'expired':'ambiguous');
+  });
+test('stalled failed-launch descriptor cannot trigger frame access after Quit',async()=>{
+  const {a,calls,finish}=await failedBindingFixture('late');
+  assert.equal(a.receipt.failed_launch_timing,'expired');finish();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,['capture','quit','stop']);
+});
+
+
+async function baselineTraceFixture(mode,mask=false) {
+  let now=0;
+  const a=acceptance({clock:class extends Date {static now(){return now;}}}),page=observedPage(),origin='http://127.0.0.1:5000',actions=[];
+  const epoch={uuid:'epoch',ordinal:62,stream_uuid:'stream'};
+  Object.assign(a,{protocol:'p:1',project:'project',projectPath:'/project',firstSession:'first',session:'first',
+    oracle:{epochs:[epoch]},fixtureReceipt:{h5_sha256:'source'},app:{firstWindow:async()=>page,verifyRendererSecurity:async()=>{}}});
+  a.bindLaunchSession=async()=>{assert.equal(page.listenerCount('request'),0);a.session=mode==='old'?'first':'second';};
+  const base=origin+'/?opaque=private',protocol=base+'#/protocol/p%3A1';
+  let current=protocol,root={},disposed=false;
+  page.url=()=>current;page.isClosed=()=>false;page.mainFrame=()=>page;
+  const history=url=>{current=url;page.emit('framenavigated',page);};
+  const button=name=>({click:async()=>{
+    actions.push([name,now]);
+    if(name==='Project overview'){
+      if(mode==='foreign')history(base+'#/activity');
+      if(mode==='document')page.emit('request',{url:()=>current,method:()=>'GET',isNavigationRequest:()=>true});
+      if(mode==='reload')root={};
+      if(mode!=='wrong')history(base+'#/overview');
+    }
+    if(name==='protocol')history(mode==='query-change'?origin+'/#/protocol/p%3A1':protocol);
+  },waitFor:async()=>{}});
+  page.getByRole=(_role,{name})=>button(name);
+  page.locator=selector=>selector===':root'?{
+    elementHandle:async()=>Object.assign(root,{dispose:async()=>{disposed=true;}}),
+    evaluate:async(fn,prior,{timeout})=>{
+      assert.ok(timeout>0&&timeout<=5000);
+      if(mode==='unavailable'&&actions.length)throw Error('private URL');
+      return fn(root,prior);
+    }
+  }:{first:()=>button('protocol')};
+  if(mask){
+    Object.assign(a,{mask:true,gate:{version:3},maskObservationLabel:'mask-reopen',assertActive:()=>{}});
+    await a.bindLaunchSession();
+  }
+  await a.bindRenderer(undefined,!mask);
+  await a.bindReopenDocument();
+  const request={method:()=>'GET',isNavigationRequest:()=>false,url:()=>(mode==='origin'?origin+'1':origin)+
+    '/api/epochs/epoch/trace?stream_uuid=stream&start=0&count='+(mode==='query'?255:256)};
+  const value={epoch_uuid:'epoch',stream_uuid:'stream',source_sha256:'source',start:0,count:256,total_samples:256,sample_rate:10000,
+    units:'pA',decimated:false,values:Array.from({length:256},(_,i)=>epoch.ordinal+i/256)};
+  if(mode==='samples')value.values[255]++;
+  if(mode==='total')value.total_samples++;
+  if(mode==='source')value.source_sha256='other';
+  if(mode==='stream')value.stream_uuid='other';
+  let finish;
+  const response={request:()=>request,status:()=>mode==='status'?500:200,
+    json:()=>new Promise((resolve,reject)=>{finish=()=>mode==='body'?reject(Error('No data found for resource')):resolve(a.fixtureJSON.parse(JSON.stringify(value)));})};
+  response.body=async()=>Buffer.from(JSON.stringify(await response.json()));
+  a.poll=async(fn,{timeout})=>{
+    assert.equal(timeout,5000);
+    for(let i=0;i<=25;i++,now+=200){
+      if(now===200&&mode!=='cache'){
+        page.emit('request',request);
+        if(mode==='pending-navigation'){
+          history(current);page.emit('requestfailed',request);
+        }
+        page.emit('response',response);
+        if(mode==='pending-navigation'){finish();page.emit('requestfinished',request);}
+        if(mode==='duplicate')page.emit('response',response);
+      }
+      if(now===400&&finish&&mode!=='no-body'&&mode!=='late-body'){finish();await new Promise(setImmediate);}
+      if(now===600&&finish&&mode!=='no-terminal'){
+        if(mode==='late-tree'){
+          const tree={...request,url:()=>origin+'/api/tree-pages'};
+          page.emit('request',tree);
+          page.emit('response',{request:()=>tree,status:()=>200,body:async()=>Buffer.from('{}')});
+        }
+        page.emit(mode==='failed'?'requestfailed':'requestfinished',request);
+        if(mode==='page')a.page=observedPage();
+        if(mode==='navigation'){root={};history(current);}
+        if(mode==='project')a.project='other';
+        if(mode==='session')a.session='other';
+      }
+      if(now===800&&mode==='late-body'){finish();await new Promise(setImmediate);}
+      if(await fn())return true;
+    }
+    throw Error('unsettled');
+  };
+  return {a,actions,disposed:()=>disposed,advance:ms=>{now+=ms;}};
+}
+for(const mode of ['cache','delayed','late-body'])test('baseline v2 guards reopened transitions '+mode,async()=>{
+  const {a,actions}=await baselineTraceFixture(mode);
+  await a.openInspection();
+  const start={cache:400,delayed:1000,'late-body':1200}[mode];
+  assert.deepEqual(actions,[['Project overview',start],['protocol',start+400],['Inspect',start+800],['Split tree',start+1200]]);
+  assert.deepEqual(Array.from(a.receipt.reopen_trace_fences,row=>row.action),['overview','protocol','inspect','split-tree']);
+});
+test('baseline v2 binds the second session before trace initiation',async()=>assert.rejects(baselineTraceFixture('old')));
+for(const mode of ['samples','total','stream','source','origin','query','page','navigation','session','project','body','no-body','no-terminal','failed','status','duplicate'])
+  test('baseline v2 refuses reopened trace '+mode+' before clicking',async()=>{
+    const {a,actions}=await baselineTraceFixture(mode);
+    await assert.rejects(a.openInspection());assert.deepEqual(actions,[]);
+  });
+
+for(const [mode,reason] of [['document','document navigation requested'],['reload','document replaced'],
+  ['foreign','unexpected history route'],['query-change','unexpected history route'],
+  ['wrong','destination differs from action'],['unavailable','document identity unavailable']])
+  test('reopened document refuses '+mode+' after overview without exposing addresses',async()=>{
+    const {a,actions,disposed}=await baselineTraceFixture(mode);
+    a.reopenProject=a.verifyTags=async()=>{};a.api=async()=>({exports:[{},{}]});
+    await assert.rejects(a.reopen(),error=>error.message==='Reopened '+reason);
+    assert.equal(actions.length,mode==='query-change'?2:1);
+    assert.ok(disposed());
+  });
+
+for(const mode of ['cache','delayed','late-body'])test('mask v3 retains lifecycle through reopened trace transitions '+mode,async()=>{
+  const {a,actions}=await baselineTraceFixture(mode,true);
+  await a.openInspection();
+  assert.equal(actions[0][1],{cache:400,delayed:1000,'late-body':1200}[mode]);
+  for(const label of ['before-mask-focus','before-mask-previous-page','before-mask-leaf-click','mask-focus-ready'])
+    await a.maskFocusFence(label);
+  const labels=['before-mask-reopen-overview','before-mask-reopen-protocol','before-mask-reopen-inspect',
+    'before-mask-reopen-split-tree','before-mask-focus','before-mask-previous-page','before-mask-leaf-click','mask-focus-ready'];
+  assert.deepEqual(Array.from(a.receipt.mask_observation_fences,f=>f.label),labels);
+  assert.equal(a.receipt.reopen_trace_fences.length,labels.length);
+  if(mode!=='cache'){
+    const state=a.maskRequestStates.get(1);
+    assert.ok(a.maskReadComplete(state)&&state.row.trace_verified);
+    assert.equal(state.row.action_label,labels[0]);assert.equal(state.row.action_sequence,1);
+    assert.equal(a.observationOrder,4);
+  }
+});
+for(const mode of ['samples','source','query','status','session','page','no-terminal','no-body','failed','late-tree','pending-navigation'])
+  test('mask v3 retains reopened refusal before navigation '+mode,async()=>{
+    const {a,actions}=await baselineTraceFixture(mode,true);
+    await assert.rejects(a.openInspection());assert.deepEqual(actions,[]);
+    if(mode==='pending-navigation'){
+      await Promise.all(a.pending);
+      assert.deepEqual(Array.from(a.receipt.failures,f=>f.stage),['navigation-with-pending-read','request-failed']);
+      assert.ok(a.receipt.failures.every(f=>f.kind==='mask-request-observation'));
+      await assert.rejects(a.awaitObservedReads('late'));
+    }
+  });
+test('mask reopen completion and quiet share the same time budget',async()=>{
+  const {a,actions,advance}=await baselineTraceFixture('cache',true);
+  a.awaitObservedReads=async()=>advance(5000);
+  await assert.rejects(a.openInspection(),/Reopened trace deadline/);assert.deepEqual(actions,[]);
+});
+for(const [version,mask,firstSession] of [[1,false,'first'],[2,false,undefined],[3,true,undefined],[5,false,'first']])
+  test('mask trace settlement stays off outside version 3 reopen '+version,async()=>{
+    const a=acceptance(),page=observedPage();
+    Object.assign(a,{gate:{version},mask,firstSession,session:'second',
+      app:{firstWindow:async()=>page,verifyRendererSecurity:async()=>{}}});
+    await a.bindRenderer();
+    assert.equal(a.reopenTraces,undefined);assert.equal(a.receipt.reopen_trace_fences,undefined);
+  });

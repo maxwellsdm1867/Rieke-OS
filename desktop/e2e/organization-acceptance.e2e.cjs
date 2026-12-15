@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const {createHash,randomUUID} = require('node:crypto');
-const {OwnedProcesses,within,run} = require('./organization-ownership.cjs');
+const {OwnedProcesses,within,run,databaseIdentityPolicy} = require('./organization-ownership.cjs');
 const {OwnedApplication,safeMessage} = require('./organization-owned-launcher.cjs');
 const {showProjectSidebar,rendererId} = require('./renderer-target.cjs');
 const ROOT = path.resolve(__dirname,'../..');
@@ -24,19 +24,90 @@ const STEPS = ['preflight','clone','launch','project','import','pages','tree-sel
   'trace','group-save','export','readback','first-quit','reopen','reopened-readback','final-quit','immutability'];
 const MASK='mask-json-roundtrip-v1';
 const CHECKER='tools/organization_mask_readback.py';
+const WRITER='writer-drain-v1';
+const WRITER_FILES=['tools/organization_fault_controls.py','desktop/e2e/organization-writer-control.cjs'];
+const WRITER_STEPS=STEPS.map(name=>name==='import'?'writer-drain-import':name);
+const BARRIER='import-barrier-feasibility-v1';
+const BARRIER_FILES=['tools/organization_import_barrier.py','desktop/e2e/organization-import-barrier.cjs',
+  'desktop/e2e/organization-writer-control.cjs'];
+const BARRIER_STEPS=STEPS.map(name=>name==='import'?'import-barrier-feasibility':name);
+const BOUNDARY='live-complete-selection-frozen-browse-v1';
+const BOUNDARY_SOURCE='desktop/e2e/organization-source-boundary.cjs';
 const MASK_STEPS=[...STEPS.slice(0,9),'mask-roundtrip','mask-readback','first-quit',
   'mask-reopen','reopened-mask-readback','final-quit','immutability'];
+const INCLUSION='inclusion-mask-export-v1';
+const INCLUSION_RULE={schema_version:1,excluded_ordinals:[59,61],reviewed_ordinals:[0],
+  formats:['wheeler-sqlite','matlab-mat'],source_epochs:63,included_epochs:61,samples_per_response:256,samples_per_format:15616};
+const INCLUSION_STEPS=[...STEPS.slice(0,9),'inclusion-mask-state','mask-readback','included-export','included-readback',
+  'first-quit','inclusion-reopen','reopened-mask-readback','reopened-included-readback','final-quit','immutability'];
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fileSha = async name => sha(await fs.readFile(name));
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 
 function gateVersion(gate) {
   assert.equal(gate.format,'disco-organization-execution-gate');
-  assert.ok([1,2,3].includes(gate.version),'Unsupported organization execution gate version');
+  assert.ok([1,2,3,4,5,6,7].includes(gate.version),'Unsupported organization execution gate version');
   if(gate.version===3) {
     assert.equal(gate.scenario,MASK,'Explicit mask gate required');
     assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip']);
   }
+  if(gate.version===4) {
+    assert.equal(gate.scenario,WRITER,'Explicit writer-drain gate required');
+    assert.deepEqual(gate.control_authority,['owned-recording-flock','strict-root-drain-once']);
+  }
+  if(gate.version===5)require('./organization-source-boundary.cjs').gateFields(gate);
+  if(gate.version===6) {
+    assert.equal(gate.scenario,INCLUSION);
+    assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip','ordinary-ui-included-export']);
+    assert.deepEqual(gate.inclusion_export,INCLUSION_RULE,'Only the fixed included-export rule is admitted');
+  }
+  if(gate.version===7) {
+    assert.equal(gate.scenario,BARRIER,'Explicit import barrier gate required');
+    assert.deepEqual(gate.control_authority,['owned-import-advisory-lock','scoped-import-wait-observation']);
+  }
+}
+async function verifyMaskPair(gate) {
+  assert.equal(gate.version,6);gateVersion(gate);
+  const pair=gate.evidence?.mask_roundtrip_pair;assert.ok(Array.isArray(pair)&&pair.length===2,'Two complete A runs required');
+  const identities=[],sessions=new Set(),harnesses=new Set();
+  for(const evidence of pair) {
+    assert.deepEqual(Object.keys(evidence).sort(),['path','sha256']);
+    await regularFile(evidence.path);assert.ok((await fs.stat(evidence.path)).size<=2*1024*1024);
+    const bytes=await fs.readFile(evidence.path);
+    assert.equal(sha(bytes),evidence.sha256);
+    const value=JSON.parse(bytes);
+    assert.equal(value.execution_gate_version,3);assert.match(value.harness_commit,/^[a-f0-9]{40}$/);
+    harnesses.add(value.harness_commit);
+    assert.equal(value.format,'disco-organization-mask-roundtrip');assert.equal(value.version,1);
+    assert.equal(value.scenario,MASK);assert.equal(value.status,'passed');assert.deepEqual(value.failures,[]);
+    assert.equal(value.candidate_commit,gate.candidate_commit);assert.equal(value.bundle_inventory_sha256,gate.bundle_inventory_sha256);
+    assert.equal(value.fixture_receipt_sha256,gate.fixture_receipt_sha256);
+    assert.deepEqual(value.checks.map(row=>row.name),MASK_STEPS);assert.ok(value.checks.every(row=>row.status==='passed'));
+    const check=name=>value.checks.find(row=>row.name===name).evidence;
+    for(const [name,phase] of [['mask-readback','first'],['reopened-mask-readback','reopened']]){
+      const read=check(name);
+      assert.equal(read.scenario,MASK);assert.equal(read.status,'passed');assert.equal(read.phase,phase);
+      assert.equal(read.project_uuid,check('project').project_uuid);assert.equal(read.epochs,63);assert.equal(read.included,61);
+    }
+    assert.equal(check('mask-reopen').new_session,true);
+    for(const name of ['first-quit','final-quit']) {
+      const quit=check(name);assert.equal(quit.exit_code,0);assert.equal(quit.root_service_record_removed,true);
+      assert.equal(quit.pid_creation_time_verified,true);assert.equal(quit.actual_child_preferences_verified,true);
+      assert.equal(quit.runtime_admission_retired,true);
+    }
+    assert.ok(Array.isArray(value.process_sessions)&&value.process_sessions.length===2);
+    assert.ok(value.process_sessions.every(row=>row.exit_code===0));
+    for(const row of value.process_sessions){
+      assert.ok(typeof row.session_id==='string'&&row.session_id);
+      sessions.add(row.session_id);
+    }
+    assert.equal(value.process_sessions[0].session_id,check('launch').session_id);
+    identities.push([value.fixture_root,check('project').project_uuid,check('launch').session_id]);
+  }
+  assert.equal(sessions.size,4,'Four distinct A sessions required');
+  assert.equal(harnesses.size,1,'Matched A harness required');
+  for(let index=0;index<3;index++)assert.ok(identities[0][index]&&identities[1][index]&&identities[0][index]!==identities[1][index],'A runs must have fresh owned identities');
+  return pair.map(row=>({...row}));
 }
 async function canonicalDirectory(root,label) {
   assert.ok(typeof root==='string'&&path.isAbsolute(root)&&path.resolve(root)===root,`${label} must be an absolute canonical path`);
@@ -51,15 +122,21 @@ async function regularFile(filename,root) {
   if(root)assert.ok(within(root,filename),'File must remain inside its source root');
   return filename;
 }
-async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,sourceSha256,storage}) {
+async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,sourceSha256,storage,companionSourceSha256}) {
   const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
   assert.match(projectUuid||'',uuid,'Exact project UUID required');
   assert.match(sourceSha256||'',/^[0-9a-f]{64}$/,'Exact source hash required');
+  const expectedHashes=[sourceSha256];
+  if(companionSourceSha256!==undefined) {
+    assert.match(companionSourceSha256||'',/^[0-9a-f]{64}$/,'Exact companion source hash required');
+    assert.notEqual(companionSourceSha256,sourceSha256,'Two distinct sealed sources required');
+    expectedHashes.push(companionSourceSha256);
+  }
   await canonicalDirectory(projectsRoot,'Owned projects root');
   await canonicalDirectory(projectPath,'Owned project');
   assert.equal(path.dirname(projectPath),projectsRoot,'Project must be an immediate owned child');
   const library=path.join(projectsRoot,'recordings'),directory=path.join(library,sourceSha256);
-  const source=path.join(directory,'synthetic.h5');
+  const source=path.join(directory,companionSourceSha256===undefined?'synthetic.h5':'synthetic-task05-b.h5');
   assert.equal(storage?.kind,'managed_library');assert.equal(storage.verified,true);
   assert.equal(storage.path,source,'Managed source must be the exact synthetic library file');
   assert.equal(storage.library_path,library);assert.equal(storage.sha256,sourceSha256);
@@ -78,15 +155,19 @@ async function verifyManagedLibrary({projectsRoot,projectPath,projectUuid,source
   assert.match(marker.library_uuid||'',uuid,'Library marker requires a UUID');
   const registry=await read(path.join(projectsRoot,'.disco-recordings.json'));
   assert.equal(registry.format,'disco-managed-recordings');assert.equal(registry.version,2);
-  assert.deepEqual(Object.keys(registry.recordings||{}),[sourceSha256],'Only the synthetic recording may be registered');
-  const entry=registry.recordings[sourceSha256];
-  assert.equal(entry.path,`recordings/${sourceSha256}/synthetic.h5`);
-  assert.equal(entry.owner_kind,'library');assert.equal(entry.owner_library_uuid,marker.library_uuid);
-  assert.deepEqual(entry.consumers,[{project_uuid:projectUuid,project_directory:path.basename(projectPath)}],
-    'Library consumer must identify exactly the owned project');
-  await regularFile(source,library);
-  assert.equal((await fs.stat(source)).nlink,1,'Synthetic source must not be hard-linked');
-  assert.equal(await fileSha(source),sourceSha256,'Managed source differs from sealed input');
+  assert.deepEqual(Object.keys(registry.recordings||{}).sort(),expectedHashes.sort(),'Only the exact sealed recording set may be registered');
+  for(const hash of expectedHashes) {
+    const basename=companionSourceSha256!==undefined&&hash===sourceSha256?'synthetic-task05-b.h5':'synthetic.h5';
+    const entry=registry.recordings[hash],retained=path.join(library,hash,basename);
+    assert.equal(entry.path,`recordings/${hash}/${basename}`);
+    assert.equal(entry.owner_kind,'library');assert.equal(entry.owner_library_uuid,marker.library_uuid);
+    assert.deepEqual(entry.consumers,[{project_uuid:projectUuid,project_directory:path.basename(projectPath)}],
+      'Library consumer must identify exactly the owned project');
+    await canonicalDirectory(path.dirname(retained),'Owned checksum directory');
+    await regularFile(retained,library);
+    assert.equal((await fs.stat(retained)).nlink,1,'Synthetic source must not be hard-linked');
+    assert.equal(await fileSha(retained),hash,'Managed source differs from sealed input');
+  }
   return {path:source,library_uuid:marker.library_uuid,project_uuid:projectUuid,sha256:sourceSha256};
 }
 async function cleanSource(root,commit,label,timeout) {
@@ -100,7 +181,10 @@ async function cleanSource(root,commit,label,timeout) {
 async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   gateVersion(gate);
   const reviewedFiles=gate.version>=2?[...SOURCE_FILES,...RUNTIME_FILES]:SOURCE_FILES;
-  if(gate.version===3)reviewedFiles.push(CHECKER);
+  if([3,6].includes(gate.version))reviewedFiles.push(CHECKER);
+  if(gate.version===4)reviewedFiles.push(...WRITER_FILES);
+  if(gate.version===5)reviewedFiles.push(BOUNDARY_SOURCE);
+  if(gate.version===7)reviewedFiles.push(...BARRIER_FILES);
   if(gate.version===1) {
     const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
     const {stdout:dirty}=await run('git',['status','--porcelain','--untracked-files=all'],{cwd:harnessRoot,timeout});
@@ -157,8 +241,8 @@ function argumentsFrom(argv) {
   for (let i=0;i<argv.length;i+=2) {
     const key=argv[i]?.replace(/^--/,'');
     if(argv[i]==='--scenario') {
-      assert.ok(!values.scenario&&argv[i+1]===MASK,'Only one explicit mask scenario is supported');
-      values.scenario=MASK;continue;
+      assert.ok(!values.scenario&&[MASK,WRITER,BOUNDARY,INCLUSION,BARRIER].includes(argv[i+1]),'One supported explicit scenario is required');
+      values.scenario=argv[i+1];continue;
     }
     assert.ok(argv[i]?.startsWith('--')&&allowed.has(key)&&argv[i+1]&&!values[key], 'Explicit unique path arguments required');
     assert.ok(path.isAbsolute(argv[i+1]),'Use absolute paths'); values[key]=argv[i+1];
@@ -198,6 +282,7 @@ function negativeMasks(expected) {
   ];
 }
 
+const failedBindings=new WeakMap();
 class Acceptance {
   constructor(args) {
     this.args=args; this.page=null; this.app=null; this.process=null; this.owner=null;
@@ -210,11 +295,26 @@ class Acceptance {
       failures:[],limits:['Synthetic correctness only; no performance or release qualification.',
       'Only owned native project-folder chooser return is substituted; no HTTP or scientific mocks.',
       'No paused legacy/Ovation/newH5port/nativeexport experiment.']};
-    if(args.scenario!==undefined) {
-      assert.equal(args.scenario,MASK);
+    if(args.scenario===MASK||args.scenario===INCLUSION) {
       this.mask=true;this.maskWrites=[];
-      Object.assign(this.receipt,{format:'disco-organization-mask-roundtrip',scenario:MASK,
-        checks:MASK_STEPS.map(name=>({name,status:'unrun'}))});
+      this.inclusion=args.scenario===INCLUSION;
+      Object.assign(this.receipt,{format:this.inclusion?'disco-organization-inclusion-export':'disco-organization-mask-roundtrip',scenario:args.scenario,
+        checks:(this.inclusion?INCLUSION_STEPS:MASK_STEPS).map(name=>({name,status:'unrun'}))});
+    } else if(args.scenario===WRITER) {
+      this.writer=true;
+      Object.assign(this.receipt,{format:'disco-organization-writer-drain',scenario:WRITER,
+        checks:WRITER_STEPS.map(name=>({name,status:'unrun'}))});
+    } else if(args.scenario===BARRIER) {
+      this.barrier=true;
+      Object.assign(this.receipt,{format:'disco-organization-import-barrier-feasibility',scenario:BARRIER,
+        checks:BARRIER_STEPS.map(name=>({name,status:'unrun'}))});
+    } else if(args.scenario!==undefined) {
+      assert.equal(args.scenario,BOUNDARY);
+      const {SourceBoundary,STEPS:boundarySteps}=require('./organization-source-boundary.cjs');
+      this.boundary=new SourceBoundary(this,{verifyManagedLibrary});
+      Object.assign(this.receipt,{format:'disco-organization-source-boundary',scenario:BOUNDARY,
+        checks:boundarySteps.map(name=>({name,status:'unrun'}))});
+      this.receipt.limits.push('Positive native browse/complete-selection/frozen reads only; no induced stale or partial-response fault coverage.');
     }
   }
   async write() {
@@ -242,12 +342,21 @@ class Acceptance {
   }
   async recheckBindings() {
     await this.verifyLauncherDependencies();
+    if(this.inclusion)assert.deepEqual(await verifyMaskPair(this.gate),this.receipt.mask_prerequisites);
     assert.equal(await fileSha(this.args.gate),this.receipt.gate_sha256);
     assert.equal(await fileSha(path.join(this.args['fixture-directory'],'fixture-receipt.json')),this.receipt.fixture_receipt_sha256);
     assert.equal(await fileSha(this.oraclePath),this.fixtureReceipt.oracle_sha256);
     await this.recheckSources();
     const manifest=JSON.parse(await fs.readFile(path.join(this.gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
     verifyCandidateManifest(this.gate,manifest);
+    if(this.writer)assert.deepEqual(await this.writerModule.verifySourceRuntime(this.gate.writer_control.source_runtime,
+      [this.gate.candidate_bundle,...(this.root?[this.root]:[])]),this.receipt.writer_source_runtime);
+    if(this.barrier){
+      assert.deepEqual(await this.barrierModule.verifyPolicy(this.gate.import_barrier,
+        [this.gate.candidate_bundle,...(this.root?[this.root]:[])]),this.receipt.barrier_source_runtime);
+      assert.deepEqual(await this.barrierModule.verifyPrerequisites(this.gate),this.receipt.barrier_prerequisites);
+    }
+    if(this.boundary)await this.boundary.fixture();
   }
   async recheckSources() {
     return verifySourceBindings(this.gate,ROOT,{timeout:this.budget(10000)});
@@ -284,12 +393,17 @@ class Acceptance {
   async preflight() {
     // Execution requires the exact parent-approved package/runtime/fixture gate below.
     const gate=JSON.parse(await fs.readFile(this.args.gate,'utf8')); this.gate=gate;
+    assert.equal(gate.version===6,!!this.inclusion,'Selector and v6 gate must agree');
     gateVersion(gate);
-    assert.equal(gate.version===3,!!this.mask,'Selector and v3 gate must agree');
+    assert.equal(gate.version===3,!!this.mask&&!this.inclusion,'Selector and v3 gate must agree');
+    assert.equal(gate.version===4,!!this.writer,'Selector and v4 gate must agree');
+    assert.equal(gate.version===7,!!this.barrier,'Selector and v7 gate must agree');
+    assert.equal(gate.version===5,!!this.boundary,'Selector and v5 gate must agree');
     if(gate.version>=2)await regularFile(this.args.gate);
     await this.verifyLauncherDependencies();
     assert.equal(gate.parent_review,'approved'); assert.equal(gate.status,'passed');
     assert.ok(gate.quiet_window_reference&&Date.parse(gate.valid_until)>Date.now(),'Current reviewed quiet window required');
+    if(this.inclusion)this.receipt.mask_prerequisites=await verifyMaskPair(gate);
     assert.equal(gate.candidate_bundle,await fs.realpath(this.args['candidate-bundle']));
     const sources=await verifySourceBindings(gate);
     for(const name of ['mapped_checks','source_closure','assembled_closure','native_audit','relocated_imports']) {
@@ -298,6 +412,8 @@ class Acceptance {
       assert.equal(await fileSha(evidence.path),evidence.sha256,`Evidence changed: ${name}`);
     }
     this.initial=await inventory(gate.candidate_bundle); assert.equal(this.initial.sha256,gate.bundle_inventory_sha256);
+    if(this.inclusion)assert.ok(await databaseIdentityPolicy(gate,gate.candidate_bundle,this.receipt.mask_prerequisites),
+      'Included export requires the sealed candidate before cloning');
     this.manifest=JSON.parse(await fs.readFile(path.join(gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
     verifyCandidateManifest(gate,this.manifest);
     assert.equal(this.manifest.parser_commit,'5dc9018ff754e1a01f60d929ceaf4e7f40815e70');
@@ -314,11 +430,29 @@ class Acceptance {
     assert.equal(await fileSha(this.oraclePath),this.fixtureReceipt.oracle_sha256);
     this.oracle=JSON.parse(await fs.readFile(this.oraclePath,'utf8'));
     assert.equal(this.oracle.format,'disco-organization-oracle'); assert.equal(this.oracle.epochs.length,63);
+    if(this.boundary)this.receipt.fixture_pair=await this.boundary.fixture();
     assert.equal(gate.local_author,'select-existing-default');
     assert.deepEqual(gate.extra_environment_keys,[],'No inherited app credentials or custom environment');
     Object.assign(this.receipt,sources); this.receipt.execution_gate_version=gate.version;
     this.receipt.gate_sha256=await fileSha(this.args.gate);
     this.receipt.bundle_inventory_sha256=this.initial.sha256; this.receipt.fixture_receipt_sha256=gate.fixture_receipt_sha256;
+    if(this.writer) {
+      assert.deepEqual(Object.keys(gate.writer_control||{}).sort(),['source_runtime','source_sha256']);
+      assert.equal(gate.writer_control.source_sha256,this.fixtureReceipt.h5_sha256);
+      this.writerModule=require('./organization-writer-control.cjs');
+      this.receipt.writer_source_runtime=await this.writerModule.verifySourceRuntime(
+        gate.writer_control.source_runtime,[gate.candidate_bundle]);
+      assert.ok(await databaseIdentityPolicy(gate,gate.candidate_bundle,undefined,this.receipt.writer_source_runtime),
+        'Writer control requires the sealed managed candidate');
+    }
+    if(this.barrier) {
+      this.barrierModule=require('./organization-import-barrier.cjs');
+      assert.equal(gate.import_barrier.source_sha256,this.fixtureReceipt.h5_sha256);
+      this.receipt.barrier_source_runtime=await this.barrierModule.verifyPolicy(gate.import_barrier,[gate.candidate_bundle]);
+      this.receipt.barrier_prerequisites=await this.barrierModule.verifyPrerequisites(gate);
+      assert.ok(await databaseIdentityPolicy(gate,gate.candidate_bundle,undefined,this.receipt.barrier_source_runtime),
+        'Import barrier requires the sealed managed candidate');
+    }
     return {source_clean:true,source_package_fixture_bound:true,prerequisite_evidence_verified:true};
   }
   async clone() {
@@ -389,15 +523,24 @@ class Acceptance {
     this.responses=[];this.pending=[];
     const preparedRuntime=await this.reserveRuntime();
     assert.equal(require('playwright/package.json').version,'1.63.0');
+    const databaseIdentity=this.runtimeStore?await databaseIdentityPolicy(this.gate,this.bundle,this.receipt.mask_prerequisites,
+      this.barrier?this.receipt.barrier_source_runtime:this.receipt.writer_source_runtime):null;
+    if(this.barrier)assert.ok(databaseIdentity,'Import barrier requires the sealed managed candidate');
+    if(this.writer)assert.ok(databaseIdentity,'Writer control requires the sealed managed candidate');
+    if(this.inclusion)assert.ok(databaseIdentity,'Included export requires the sealed managed candidate');
     this.owner=new OwnedProcesses({python:this.python,bundle:this.bundle,home:this.home,preferences:this.preferences,userData:this.userData,env:this.env,
+      databaseIdentity,
       maintenance:this.runtimeStore?{runtime_store_sha256:this.gate.harness_files['desktop/runtime-store.py']}:null});
     this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap),preparedRuntime,generation:this.generation?.id});
     this.quitRequested=false;
     try {await this.app.start();}finally{this.process=this.app.process();}
     // Bind the new service before restored renderers can issue observed reads.
     // Captured initiation identities are never relabeled after attachment.
-    if(this.mask)await this.bindLaunchSession();
-    await this.bindRenderer();
+    if(this.mask||this.boundary)await this.bindLaunchSession();
+    const baselineReopen=(this.gate.version===2||(this.writer&&this.gate.version===4)||(this.barrier&&this.gate.version===7))&&
+      !!this.firstSession&&!this.mask&&!this.boundary;
+    if(baselineReopen)await this.bindRenderer(undefined,true);
+    else await this.bindRenderer();
     await this.owner.capture();
     const actual=await this.app.evaluate(({app})=>({packaged:app.isPackaged,name:app.getName(),version:app.getVersion(),
       appPath:app.getAppPath(),home:process.env.HOME,userData:app.getPath('userData'),preferences:process.env.RIEKE_PREFERENCES_DIR,
@@ -407,24 +550,26 @@ class Acceptance {
     assert.ok(within(this.bundle,actual.appPath)); assert.equal(actual.electron,'44.9.2');
     if(!this.firstSession)await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
     assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
-    if(!this.mask)await this.bindLaunchSession();
+    if(!this.mask&&!this.boundary&&!baselineReopen)await this.bindLaunchSession();
     await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
     return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true,...await this.verifyAdmission()};
   }
   async bindLaunchSession() {
     const filename=path.join(this.userData,'desktop-service.json');
-    const end=this.mask?Date.now()+this.budget(45000):null;
+    const requireOwnedService=!!(this.mask||this.boundary);
+    const end=requireOwnedService?Date.now()+this.budget(45000):null;
     const remaining=()=>{assert.ok(Date.now()<end,'Owned service binding deadline');return end-Date.now();};
-    const read=async()=>{
+    const read=async signal=>{
       try{
-        if(this.mask)await regularFile(filename,this.userData);
-        return JSON.parse(await fs.readFile(filename,'utf8'));
+        if(requireOwnedService)await regularFile(filename,this.userData);
+        if(signal?.aborted)return false;
+        return JSON.parse(await fs.readFile(filename,signal?{encoding:'utf8',signal}:'utf8'));
       }
-      catch(error){if(this.mask&&error.code==='ENOENT')return false;throw error;}
+      catch(error){if(requireOwnedService&&error.code==='ENOENT')return false;throw error;}
     };
-    const service=this.mask?await this.poll(read,{timeout:remaining()}):await read();
+    const service=requireOwnedService?await this.poll(read,{timeout:remaining()}):await read();
     assert.ok(within(this.bundle,service.executable));assert.ok(service.session_id);
-    if(this.mask) {
+    if(requireOwnedService) {
       assert.match(service.session_id,/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
       assert.notEqual(service.session_id,this.firstSession,'Reopen must bind a new service session before observation');
       assert.deepEqual(Object.keys(service).sort(),['application_version','entry','executable','pid','port','session_id','source_commit']);
@@ -444,20 +589,41 @@ class Acceptance {
         assert.ok(Number.isFinite(backend.created)&&backend.created>0);return backend;
       };
       let birth;
+      const capture=async()=>{
+        try{return await this.owner.capture();}
+        catch(error){
+          // Only remember an already verified initial service on capture
+          // failure. Contradictory records, later sessions and successful
+          // launches never enter this teardown path.
+          if(this.boundary&&this.gate.version===5&&this.runtimeStore&&this.owner.databaseIdentity&&
+              !this.page&&!this.firstSession&&!this.session&&!this.project&&service.application_version==='0.2.17'&&
+              service.source_commit==='bb69c7ecc26a7db78d6192bedef2009fa41c051d'&&
+              this.gate.bundle_inventory_sha256==='216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d'){
+            try{
+              const backend=identity(this.owner.snapshot());
+              if(birth===undefined||birth===backend.created)
+                failedBindings.set(this,{app:this.app,browser:this.app.browser,owner:this.owner,service,
+                  observer:this.owner.observationSession,rootPid,rootCreated,backendCreated:backend.created,read});
+            }catch{/* Missing prior inventory cannot justify waiting. */}
+          }
+          throw error;
+        }
+      };
       const backend=await this.poll(async()=>{
         remaining();
-        const before=identity(await this.owner.capture());
+        const before=identity(await capture());
         remaining();
         if(birth===undefined)birth=before.created;else assert.equal(before.created,birth,'Root backend PID identity changed');
         assert.deepEqual(await read(),service,'Root service record changed during binding');
-        const after=identity(await this.owner.capture());assert.equal(after.created,birth,'Root backend PID identity changed');
+        const after=identity(await capture());assert.equal(after.created,birth,'Root backend PID identity changed');
         remaining();
         const listeners=after.listeners.filter(row=>row.port===service.port);
         assert.ok(listeners.every(row=>['127.0.0.1','::1'].includes(row.host)),'Root service listener is not loopback');
         return listeners.length&&after.ports.includes(service.port)?after:false;
       },{timeout:remaining()});
-      this.receipt.mask_service_bindings||=[];
-      this.receipt.mask_service_bindings.push({session_id:service.session_id,pid:service.pid,created:backend.created,
+      const receiptKey=this.mask?'mask_service_bindings':'boundary_service_bindings';
+      this.receipt[receiptKey]||=[];
+      this.receipt[receiptKey].push({session_id:service.session_id,pid:service.pid,created:backend.created,
         root_pid:rootPid,root_created:rootCreated,source_commit:service.source_commit,application_version:service.application_version,
         port:service.port,owned_loopback_listener:true});
     }
@@ -466,14 +632,19 @@ class Acceptance {
   observePage(page) {
     if(this.observedPages.has(page))return;
     this.observedPages.add(page);
+    this.boundary?.observePage(page);
     this.observerOwners.set(page,++this.observerOwnerSequence);
     const requests=new WeakMap();
     page.on('pageerror',error=>this.receipt.failures.push({kind:'pageerror',message:error.message}));
     page.on('crash',()=>this.receipt.failures.push({kind:'renderer-crash'}));
     page.on('request',request=>{
       const url=new URL(request.url());
+      if(this.reopenTraces?.page===page&&request.isNavigationRequest())this.reopenTraces.documentRequest=true;
       this.observeMask(page,request,url,requests);
+      this.observeInclusion(page,request,url,requests);
+      this.observeWriter(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
+      if(this.boundary)return; // v5 independently decodes its exact prepared binary trace.
       if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
         requests.set(request,{path:url.pathname,url:request.url(),session_id:this.session,request_id:++this.requestSequence,
           controller_read:this.controllerReads.has(url.pathname+url.search)});
@@ -484,6 +655,15 @@ class Acceptance {
           resource_type:request.resourceType?.()||'unknown',navigation:request.isNavigationRequest?.()===true,
           initiated_order:++this.observationOrder,action_label:this.maskObservationLabel,action_sequence:this.maskFenceSequence,
           mask_lifecycle:this.mask===true});
+        if(this.reopenTraces&&row.path.endsWith('/trace')&&!row.controller_read){
+          // The mask observer retains its own terminal events, order and labels.
+          if(row.mask_lifecycle)row.mask_reopen_trace=true;
+          else{
+            row.reopen_trace=true;row.action_label=this.reopenTraces.action;
+            row.action_sequence=this.receipt.reopen_trace_fences.length;
+          }
+          this.reopenTraces.rows.push(row);
+        }
         if(row.mask_lifecycle) {
           if(this.maskRequestStates.size>=2048) {
             this.observedReadFailure(row,'request-bound',Error('Observation bound'));return;
@@ -500,11 +680,12 @@ class Acceptance {
       if(!provenance)return;
       this.checkMaskReadOwners();
       const state=this.maskRequestStates.get(provenance.request_id);
+      if(provenance.reopen_trace&&provenance.response_order)this.observedReadFailure(provenance,'duplicate-response');
       if(state?.response_order)this.observedReadFailure(provenance,'duplicate-response',Error('Duplicate response'));
       Object.assign(provenance,{status:response.status(),response_order:++this.observationOrder});
       if(state)state.response_order=provenance.response_order;
       const body=(async()=>{
-        if(!provenance.mask_lifecycle)return response.json();
+        if(!provenance.mask_lifecycle&&!provenance.writer_page)return response.json();
         const bytes=await response.body();
         assert.ok(bytes.length<=2*1024*1024,'Mask observation exceeds the evidence bound');
         return JSON.parse(bytes);
@@ -513,6 +694,10 @@ class Acceptance {
         this.checkMaskReadOwners();
         if(state)state.body_settled=true;
         provenance.body_settled_order=++this.observationOrder;
+        if(provenance.reopen_trace||provenance.mask_reopen_trace){
+          this.verifyReopenTrace(provenance,value);
+          provenance.trace_verified=true;
+        }
         this.responses.push({...provenance,value});
       }).catch(error=>{
         if(state)state.body_settled=true;
@@ -523,6 +708,10 @@ class Acceptance {
     });
     page.on('requestfinished',request=>{
       const row=requests.get(request),state=row?.mask_lifecycle&&this.maskRequestStates.get(row.request_id);
+      if(row?.reopen_trace){
+        if(row.terminal)this.observedReadFailure(row,'duplicate-terminal');
+        else {row.terminal='finished';row.finished_order=++this.observationOrder;}
+      }
       if(!state)return;
       this.checkMaskReadOwners();
       state.finished=true;row.finished_order=++this.observationOrder;
@@ -530,13 +719,17 @@ class Acceptance {
       this.checkMaskReadOwners();this.notifyMaskReads();
     });
     page.on('requestfailed',request=>{
-      const row=requests.get(request);if(!row?.mask_lifecycle)return;
+      const row=requests.get(request);if(!row?.mask_lifecycle&&!row?.reopen_trace)return;
       row.terminal='failed';row.failed_order=++this.observationOrder;
       this.observedReadFailure(row,'request-failed',Error(request.failure?.()?.errorText||'Request failed'));
     });
     page.on('close',()=>this.invalidateMaskPage(page,'page-closed'));
     page.on('framenavigated',frame=>{
       if(page.mainFrame?.()!==frame)return;
+      // pushState/replaceState also report main-frame navigation. Only the
+      // two ordinary workspace destinations may change this document's URL.
+      const run=this.reopenTraces;
+      if(run?.page===page&&!run.routes.includes(frame.url()))run.foreignRoute=true;
       const pending=[...this.maskRequestStates.values()].filter(state=>state.row.observer_page===page&&!this.maskReadComplete(state));
       if(!pending.length)return;
       this.receipt.mask_navigation_observations||=[];
@@ -554,7 +747,7 @@ class Acceptance {
     const category=/getResponseBody|No data found for resource/i.test(message)?'response-body-unavailable':
       /abort|cancel/i.test(message)?'request-cancelled':error?.name==='SyntaxError'?'invalid-json':'observation-unconfirmed';
     const clean=(value,limit)=>String(value??'').replace(/[^a-zA-Z0-9_./:-]/g,'_').slice(0,limit);
-    this.receipt.failures.push({kind:stage==='body-read'?'observed-response-read':'mask-request-observation',
+    this.receipt.failures.push({kind:stage==='body-read'?'observed-response-read':row.reopen_trace?'trace-request-observation':'mask-request-observation',
       message:category,stage,request_id:row.request_id,session_id:clean(row.session_id,64),owner_token:row.owner_token,
       method:clean(row.method,12),path:clean(row.path,256),resource_type:clean(row.resource_type,24),
       navigation:row.navigation===true,controller_read:row.controller_read,status:row.status??null,
@@ -612,6 +805,25 @@ class Acceptance {
     assert.deepEqual(this.receipt.failures,[]);
     return result;
   }
+  observeInclusion(page,request,url,requests) {
+    if(!this.inclusion||!this.protocol)return;
+    const root='/api/protocols/'+this.protocol,write=request.method()==='POST'&&/\/protocols\/[^/]+\/exports$/.test(url.pathname);
+    if(!write&&!(this.inclusionSummaryActive&&request.method()==='GET'&&url.pathname===root&&['fetch','xhr'].includes(request.resourceType())))return;
+    const expected=this.inclusionAction;
+    if(page!==this.page||url.origin!==new URL(this.page.url()).origin||
+      (write&&(!expected||request.url()!==expected.url||expected.write))) {
+      this.receipt.failures.push({kind:'unexpected-included-export-request'});return;
+    }
+    const row={url:request.url(),path:url.pathname,method:request.method(),session_id:this.session,
+      request_id:++this.requestSequence,inclusion_page:page,controller_read:this.controllerReads.has(url.pathname+url.search)};
+    if(write) {
+      const bytes=request.postDataBuffer();
+      if(!bytes||bytes.length>65536){this.receipt.failures.push({kind:'invalid-included-export-request'});return;}
+      try {row.posted=JSON.parse(bytes.toString('utf8'));}catch {this.receipt.failures.push({kind:'invalid-included-export-request'});return;}
+      expected.write=row;
+    }
+    requests.set(request,row);
+  }
   observeMask(page,request,url,requests) {
     if(!this.mask||!this.protocol)return;
     const root='/api/protocols/'+this.protocol;
@@ -661,10 +873,28 @@ class Acceptance {
       return row;
     }finally{this.maskAction=null;}
   }
-  async bindRenderer(projectName) {
+  observeWriter(page,request,url,requests) {
+    if((!this.writer&&!this.barrier)||request.method()!=='POST'||url.pathname!=='/api/imports')return;
+    const expected=this.writerSubmission;
+    if(!expected||page!==this.page||request.url()!==expected.url||expected.write) {
+      this.receipt.failures.push({kind:'unexpected-writer-import'});return;
+    }
+    const row={url:request.url(),path:url.pathname,session_id:this.session,
+      request_id:++this.requestSequence,writer_page:page,controller_read:false};
+    expected.write=row;requests.set(request,row);
+  }
+  async bindRenderer(projectName,baselineReopen=false) {
     this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
+    if(baselineReopen)await this.bindLaunchSession();
+    const maskReopen=this.mask&&(this.inclusion?this.gate?.version===6:this.gate?.version===3)&&this.firstSession&&!this.reopenTraces&&!this.boundary;
+    if(baselineReopen||maskReopen){
+      assert.ok(this.session&&this.session!==this.firstSession);
+      this.reopenTraces={project:this.project,path:this.projectPath,session:this.session,rows:[],action:'restore'};
+      this.receipt.reopen_trace_fences=[];
+    }
     this.checkMaskReadOwners();this.notifyMaskReads();
     this.page.setDefaultTimeout(this.budget(20000));this.observePage(this.page);
+    if(this.boundary)await this.boundary.diagnostics.attach(this.page,this.session,{timeout:this.budget(2000)});
     await this.app.verifyRendererSecurity(this.page);
     return this.page;
   }
@@ -697,6 +927,43 @@ class Acceptance {
       return data.status==='ready';
     },{timeout:Math.max(1,end-Date.now())});
   }
+  async verifyInclusionLauncher(form,button) {
+    const {owner,page,app,session,projectPath}=this;
+    assert.ok(this.gate.version===6&&this.inclusion&&this.mask&&!this.firstSession&&!this.project);
+    assert.equal(this.receipt.mask_service_bindings.length,1);
+    const [binding]=this.receipt.mask_service_bindings;
+    assert.ok(binding.session_id===session&&binding.owned_loopback_listener&&owner.databaseIdentity);
+    await this.awaitObservedReads('before-inclusion-project');
+    await app.verifyRendererSecurity(page);
+    // A capture already running can predate the form. Preserve its outcome,
+    // then require a distinct, complete work inventory before mutation.
+    try{
+      if(owner.pending)await owner.pending;
+    }catch(error){owner.observationFailed(error);throw error;}
+    this.assertActive();
+    assert.ok(!owner.pending&&owner.observationPhase==='work');
+    const previous=owner.lastInventory;
+    const rows=await owner.capture().catch(error=>{owner.observationFailed(error);throw error;});
+    assert.ok(rows===owner.lastInventory&&rows!==previous,'Fresh launcher census required');
+    const root=rows.find(row=>row.pid===binding.root_pid),service=rows.find(row=>row.pid===binding.pid);
+    assert.ok(root&&root.ppid===process.pid&&root.created===binding.root_created&&
+      root.pid===owner.rootPid&&root.created===owner.rootCreated&&
+      root.executable===path.join(this.bundle,'Contents/MacOS/Disco'),'Launcher root changed');
+    const listeners=service?.listeners.filter(row=>row.port===binding.port);
+    assert.ok(service&&service.ppid===root.pid&&service.created===binding.created&&
+      service.executable===path.join(this.bundle,'Contents/Resources/runtime/python/bin/python3.11')&&
+      service.ports.includes(binding.port)&&listeners.length&&listeners.every(row=>['127.0.0.1','::1'].includes(row.host)),
+      'Launcher service changed');
+    assert.equal(await form.locator('#new-project-directory').inputValue(),projectPath);
+    assert.ok(await button.isVisible()&&await button.isEnabled(),'Project action unavailable');
+    this.assertActive();
+    assert.ok(this.page===page&&!page.isClosed()&&this.owner===owner&&this.app===app&&this.session===session&&
+      this.projectPath===projectPath&&owner.observationPhase==='work'&&!owner.pending&&owner.lastInventory===rows,
+      'Launcher changed before project creation');
+    assert.deepEqual(this.receipt.failures,[]);
+    assert.ok([...this.maskRequestStates.values()].every(state=>this.maskReadComplete(state)));
+    this.receipt.inclusion_launcher_verified=true;
+  }
   async createProject() {
     await this.page.getByRole('button',{name:/^Create a new project/}).click();
     const form=this.page.locator('.onboarding-create-form');await form.getByRole('textbox').first().fill(this.projectName);
@@ -709,7 +976,9 @@ class Acceptance {
     await picker.getByRole('button',{name:'Use new folder',exact:true}).click();
     assert.equal(await form.locator('#new-project-directory').inputValue(),this.projectPath);
     this.assertActive();
-    await form.getByRole('button',{name:'Create & open',exact:true}).click();
+    const create=form.getByRole('button',{name:'Create & open',exact:true});
+    if(this.inclusion)await this.verifyInclusionLauncher(form,create);
+    await create.click();
     await this.bindRenderer(this.projectName);
     this.project=(await this.api('/api/projects')).current_project_uuid; assert.ok(this.project);
     await this.projectReady();
@@ -720,15 +989,38 @@ class Acceptance {
     this.firstSession=this.session;
     return {project_uuid:this.project,project_path:this.projectPath,existing_default_author_selected:true};
   }
-  async importRecording() {
+  async submitRecording() {
     await this.page.getByRole('button',{name:'Data stores',exact:true}).click();
     await this.page.getByRole('button',{name:'Import H5s',exact:true}).click();
     const chooser=this.page.waitForEvent('filechooser');await this.page.getByRole('button',{name:'Browse H5 files',exact:true}).click();
     this.assertActive();
-    await (await chooser).setFiles(this.input);
+    if(!this.writer&&!this.barrier) {await (await chooser).setFiles(this.input);return null;}
+    const start=this.requestSequence;
+    this.writerSubmission={url:new URL('/api/imports',this.page.url()).href};
+    try {
+      await (await chooser).setFiles(this.input);
+      const accepted=await this.poll(async()=>{
+        assert.deepEqual(this.receipt.failures,[]);
+        return this.responses.find(row=>row.writer_page===this.page&&row.session_id===this.session&&
+          row.request_id>start&&row.url===this.writerSubmission.url);
+      },{timeout:10000});
+      assert.equal(accepted.status,202);assert.equal(accepted.value.status,'queued');
+      assert.match(accepted.value.job_uuid||'',/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+      assert.equal(accepted.request_id,this.writerSubmission.write?.request_id);
+      return {job_uuid:accepted.value.job_uuid,request_id:accepted.request_id,session_id:this.session,status:202};
+    }finally{this.writerSubmission=null;}
+  }
+  async importRecording() {
+    if(this.barrier)return this.importBarrierFeasibility();
+    if(this.writer)return this.writerDrainImport();
+    await this.submitRecording();
+    return this.completeRecordingImport();
+  }
+  async completeRecordingImport(expectedJob) {
     const job=await this.poll(async()=>{
       const jobs=(await this.api('/api/jobs')).jobs; assert.ok(jobs.length<=1,'Unexpected import history');
       const row=jobs[0]; if(!row)return false;
+      if(expectedJob)assert.equal(row.job_uuid,expectedJob);
       if(['failed','interrupted','duplicate','complete_with_warnings'].includes(row.status))throw Error(`Import terminal state ${row.status}`);
       return row.status==='complete'?row:false;
     },{timeout:120000});
@@ -759,6 +1051,111 @@ class Acceptance {
     return {source_sha256:job.source_sha256,epochs:63,cells:2,protocols:1,
       managed_library_uuid:managed.library_uuid,expected_restoration_warning:detail.parser.warnings};
   }
+  async writerBinding() {
+    await this.projectOwnership();
+    const processes=await this.owner.capture();
+    const read=async name=>JSON.parse(await fs.readFile(await regularFile(path.join(this.userData,name),this.userData),'utf8'));
+    const root=await read('desktop-service.json'),services=(await read('backend/desktop-services.json')).services;
+    assert.equal(services.length,1);
+    const child=services[0];
+    assert.equal(root.session_id,this.session);assert.equal(root.source_commit,this.gate.candidate_commit);
+    const identity=record=>{
+      const actual=processes.find(row=>row.pid===record.pid&&row.executable===record.executable);
+      assert.ok(actual,'Exact service process must be observed');
+      if(record.created_at!==undefined)assert.equal(actual.created,record.created_at);
+      return {pid:actual.pid,created:actual.created,executable:actual.executable,port:record.port};
+    };
+    return {app:{pid:this.app.child.pid,created:this.app.rootCreated,
+      executable:path.join(this.bundle,'Contents/MacOS/Disco')},root:identity(root),child:identity(child),
+      bundle:this.bundle,user_data:this.userData,session_id:this.session};
+  }
+  async writerDrainImport() {
+    assert.deepEqual((await this.api('/api/jobs')).jobs,[],'Fresh project must have no import history');
+    const binding=await this.writerBinding();
+    this.writerControl=new this.writerModule.WriterControl({gate:this.gate,gatePath:this.args.gate,
+      harnessRoot:ROOT,fixtureRoot:this.root,projectPath:this.projectPath,projectUuid:this.project,binding,env:this.env,workDeadline:this.deadline});
+    try {
+      const held=await this.writerControl.start();
+      this.receipt.writer_control=this.writerControl.evidence();await this.write();
+      const accepted=await this.submitRecording();
+      this.receipt.writer_accepted=accepted;await this.write();
+      const job=await this.poll(async()=>{
+        assert.deepEqual(this.receipt.failures,[]);
+        const jobs=(await this.api('/api/jobs')).jobs;assert.equal(jobs.length,1);
+        const row=jobs[0];assert.equal(row.job_uuid,accepted.job_uuid);
+        assert.equal(row.monitor_alive,true);assert.equal(row.catalog_committed,false);
+        assert.deepEqual(row.warnings||[],[]);assert.equal(row.requires_reconciliation||false,false);
+        assert.ok(['queued','checking_duplicates'].includes(row.status),'Import advanced or failed while held');
+        return row.status==='checking_duplicates'?row:false;
+      },{timeout:10000});
+      assert.equal(job.managed_upload,true);
+      assert.match(job.upload_directory_uuid||'',/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+      assert.ok(typeof job.owner_run_id==='string'&&job.owner_run_id);
+      const staged=path.join(this.projectPath,'raw-uploads',job.upload_directory_uuid,'synthetic.h5');
+      assert.equal(job.source,staged);await regularFile(staged,this.projectPath);
+      const info=await fs.stat(staged);assert.equal(info.nlink,1);assert.ok(info.size<=16*1024*1024);
+      assert.equal(await fileSha(staged),this.fixtureReceipt.h5_sha256);
+      const expected={job_uuid:job.job_uuid,owner_run_id:job.owner_run_id,upload_directory_uuid:job.upload_directory_uuid,
+        source:staged,source_sha256:this.fixtureReceipt.h5_sha256};
+      const stillHeld=await this.writerControl.status();
+      assert.deepEqual(stillHeld.lock,held.lock);assert.ok(stillHeld.remaining_seconds>=25);
+      const refusal=await this.writerControl.drainOnce(expected);
+      this.receipt.writer_refusal=refusal;await this.write();
+      await this.projectOwnership();
+      const after=await this.writerControl.status();assert.deepEqual(after.lock,held.lock);
+      this.receipt.writer_control=await this.writerControl.release();await this.write();
+      const complete=await this.completeRecordingImport(accepted.job_uuid);
+      return {...complete,accepted,strict_drain:{status:409,ready:false,busy:true},
+        lock_held_before_import_and_through_refusal:true,commanded_release:true,
+        limit:'Accepted asynchronous monitor only; no scientific-child lease or interruption claim.'};
+    }finally{
+      this.receipt.writer_control=this.writerControl.evidence();await this.write();
+    }
+  }
+  async importBarrierFeasibility() {
+    assert.deepEqual((await this.api('/api/jobs')).jobs,[],'Fresh project must have no import history');
+    await this.projectOwnership();const processes=await this.owner.capture();
+    const root=JSON.parse(await fs.readFile(await regularFile(path.join(this.userData,'desktop-service.json'),this.userData),'utf8'));
+    const services=JSON.parse(await fs.readFile(await regularFile(path.join(this.userData,'backend/desktop-services.json'),this.userData),'utf8')).services;
+    assert.equal(services.length,1);
+    const identity=record=>{
+      const actual=processes.find(row=>row.pid===record.pid&&row.executable===record.executable);assert.ok(actual);
+      // The observer reports display birth time, while app registry records use
+      // Darwin kernel birth. The helper verifies each against its own clock.
+      return {pid:actual.pid,created:actual.created,executable:actual.executable,port:record.port};
+    };
+    const runtime=JSON.parse(await fs.readFile(await regularFile(path.join(this.projectPath,'database/native-runtime.json'),this.projectPath),'utf8'));
+    const binding={app:{pid:this.app.child.pid,created:this.app.rootCreated,executable:path.join(this.bundle,'Contents/MacOS/Disco')},
+      root:identity(root),monitor:identity(services[0]),database:identity(runtime),bundle:this.bundle,user_data:this.userData,session_id:this.session};
+    this.barrierControl=new this.barrierModule.ImportBarrier({gate:this.gate,gatePath:this.args.gate,
+      harnessRoot:ROOT,fixtureRoot:this.root,projectPath:this.projectPath,projectUuid:this.project,binding,env:this.env,workDeadline:this.deadline});
+    try {
+      await this.barrierControl.start();
+      this.receipt.import_barrier=this.barrierControl.evidence();await this.write();
+      // Any chooser error can occur after submission. Preserve the fixture until
+      // this same child's terminal evidence is established; never infer no import.
+      this.barrierImportAttempted=true;
+      const accepted=await this.submitRecording();this.barrierAccepted=accepted;
+      this.receipt.barrier_accepted=accepted;
+      const job=await this.poll(async()=>{
+        const jobs=(await this.api('/api/jobs')).jobs;assert.equal(jobs.length,1);
+        const row=jobs[0];assert.equal(row.job_uuid,accepted.job_uuid);
+        assert.equal(row.monitor_alive,true);assert.deepEqual(row.warnings||[],[]);
+        assert.equal(row.requires_reconciliation||false,false);assert.notEqual(row.catalog_committed,true);
+        assert.ok(['queued','checking_duplicates','freezing_baselines','validating'].includes(row.status));
+        return row.owner_run_id?row:false;
+      },{timeout:5000});
+      const witness=await this.barrierControl.witness({job_uuid:job.job_uuid,owner_run_id:job.owner_run_id,source_sha256:this.fixtureReceipt.h5_sha256});
+      this.receipt.barrier_witness=witness;
+      // Release before disk screenshots/readbacks or any ordinary Quit.
+      this.receipt.import_barrier=await this.barrierControl.release();await this.write();
+      const complete=await this.completeRecordingImport(accepted.job_uuid);
+      this.receipt.barrier_terminal=await this.barrierControl.terminal(accepted.job_uuid);
+      this.barrierSafeToQuit=true;await this.write();
+      return {...complete,accepted,sql_wait_observed:true,own_lock_released:true,scientific_child_absent:true,
+        limit:'No signal, interruption, recovery or pre-fault child kernel lock ownership claim.'};
+    } finally {this.receipt.import_barrier=this.barrierControl.evidence();await this.write();}
+  }
   async pages() {
     for(const [name,heading] of [['Project overview',this.projectName],['Data stores','Data stores'],['Logs','Activity']]) {
       await this.page.getByRole('button',{name,exact:true}).click();
@@ -766,7 +1163,7 @@ class Acceptance {
     }
     await this.openInspection();return {actual_pages:['Project overview','Data stores','Logs','protocol inspection']};
   }
-  async waitForReopenedHierarchy() {
+  async waitForReopenedHierarchy({beforeRefresh}={}) {
     const end=Date.now()+this.budget(30000);
     const remaining=()=>{const left=end-Date.now();assert.ok(left>0,'Reopened tree observation deadline');return Math.min(left,this.budget(30000));};
     const owner=this.page.locator('.hierarchy-tree:visible'),error=owner.locator('.ht-error');
@@ -789,15 +1186,92 @@ class Acceptance {
     // Retry once only; never clear saved authority or issue a controller reset.
     const retry=error.getByRole('button',{name:'Show tree',exact:true});
     assert.equal(await retry.count(),1,'One ordinary Show tree control required');
+    if(beforeRefresh)await beforeRefresh({retry,remaining});
     await retry.click({timeout:remaining()});
     await error.waitFor({state:'hidden',timeout:remaining()});
     const refreshed=await this.poll(observe,{timeout:remaining()});remaining();
     assert.equal(refreshed,'ready','Reopened hierarchy remained stale after one root refresh');
   }
+  verifyReopenTrace(row,value) {
+    const url=new URL(row.url),epoch=this.oracle.epochs.find(item=>item.uuid===value.epoch_uuid);
+    assert.ok(epoch&&row.method==='GET'&&row.status===200&&!row.navigation);
+    assert.equal(row.path,'/api/epochs/'+epoch.uuid+'/trace');
+    assert.equal(url.searchParams.size,3);
+    assert.deepEqual(Object.fromEntries(url.searchParams),{stream_uuid:epoch.stream_uuid,start:'0',count:'256'});
+    assert.equal(value.stream_uuid,epoch.stream_uuid);assert.equal(value.source_sha256,this.fixtureReceipt.h5_sha256);
+    assert.equal(value.start,0);assert.equal(value.count,256);assert.equal(value.total_samples,256);assert.equal(value.sample_rate,10000);
+    assert.equal(value.units,'pA');assert.equal(value.decimated,false);
+    assert.deepEqual(value.values,Array.from({length:256},(_,i)=>epoch.ordinal+i/256));
+  }
+  async bindReopenDocument() {
+    const page=this.page,url=new URL(page.url()),base=url.href.split('#')[0];
+    assert.ok(this.protocol&&this.observerOwners.has(page),'Reopened project binding missing');
+    const routes=[base+'#/overview',base+'#/protocol/'+encodeURIComponent(this.protocol)];
+    const run=this.reopenTraces;
+    Object.assign(run,{page,owner:this.observerOwners.get(page),origin:url.origin,protocol:this.protocol,initial:url.href,routes});
+    try{run.root=await page.locator(':root').elementHandle({timeout:this.budget(5000)});}
+    catch{throw Error('Reopened document root unavailable');}
+    assert.ok(run.root,'Reopened document root missing');
+  }
+  async settleReopenTraces(action,timeout=5000) {
+    // Inspector schedules neighbor reads after 180 ms. Cache hits need no request.
+    const run=this.reopenTraces,limit=this.budget(Math.min(timeout,5000)),end=performance.now()+limit;
+    if(this.mask){
+      const label=action.includes('mask-')?action:'before-mask-reopen-'+action;
+      await this.awaitObservedReads(label,{timeout:limit});
+    }
+    let sequence,settled;
+    const checkOwner=()=>{
+      assert.ok(performance.now()<end,'Reopened trace deadline');
+      assert.deepEqual(this.receipt.failures,[]);
+      assert.ok(this.reopenTraces===run&&this.session===run.session,'Reopened session changed');
+      assert.ok(this.project===run.project&&this.projectPath===run.path,'Reopened project changed');
+      assert.ok(this.protocol===run.protocol,'Reopened protocol changed');
+      assert.ok(this.page===run.page&&!run.page.isClosed(),'Reopened page changed');
+      assert.ok(this.observerOwners.get(run.page)===run.owner,'Reopened observer changed');
+      assert.ok(!run.documentRequest,'Reopened document navigation requested');
+      assert.ok(!run.foreignRoute,'Reopened unexpected history route');
+      const url=run.page.url();
+      assert.ok(url===run.initial||run.routes.includes(url),'Reopened document address changed');
+    };
+    const remainingBudget=this.mask?Math.floor(end-performance.now()):limit;
+    assert.ok(remainingBudget>0,'Reopened trace deadline');
+    await this.poll(async()=>{
+      checkOwner();
+      let pending=this.mask&&[...this.maskRequestStates.values()].some(state=>!this.maskReadComplete(state));
+      for(const row of run.rows){
+        if(this.mask)assert.ok(this.maskRequestStates.get(row.request_id)?.row===row,'Missing mask trace lifecycle');
+        assert.ok(row.observer_page===run.page&&row.owner_token===run.owner&&row.session_id===run.session&&
+          new URL(row.url).origin===run.origin&&row.terminal!=='failed','Reopened trace owner or transport changed');
+        if(row.terminal!=='finished'||!row.trace_verified)pending=true;
+      }
+      if(pending){sequence=undefined;return false;}
+      if(sequence!==this.requestSequence){sequence=this.requestSequence;settled=performance.now();return false;}
+      if(performance.now()-settled<400)return false;
+      const remaining=Math.floor(end-performance.now());
+      assert.ok(remaining>0,'Reopened trace deadline');
+      let same;
+      try{same=await run.page.locator(':root').evaluate((root,prior)=>root===prior,run.root,{timeout:remaining});}
+      catch{throw Error('Reopened document identity unavailable');}
+      assert.ok(same,'Reopened document replaced');
+      checkOwner();
+      if(run.action!=='restore')assert.ok(run.page.url()===run.routes[run.action==='overview'?0:1],
+        'Reopened destination differs from action');
+      return sequence===this.requestSequence;
+    },{timeout:remainingBudget});
+    checkOwner();
+    assert.equal(sequence,this.requestSequence);
+    run.action=action;
+    this.receipt.reopen_trace_fences.push({action,session_id:run.session,owner_token:run.owner,through:sequence,quiet_ms:400});
+  }
   async openInspection() {
+    if(this.reopenTraces)await this.settleReopenTraces('overview');
     await this.page.getByRole('button',{name:'Project overview',exact:true}).click();
+    if(this.reopenTraces)await this.settleReopenTraces('protocol');
     await this.page.locator('.ov-protocol-row:visible').first().click();
+    if(this.reopenTraces)await this.settleReopenTraces('inspect');
     await this.page.getByRole('tab',{name:'Inspect',exact:true}).click();
+    if(this.reopenTraces)await this.settleReopenTraces('split-tree');
     await this.page.getByRole('button',{name:'Split tree',exact:true}).click();
     if(this.reopened)await this.waitForReopenedHierarchy();
     await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
@@ -857,6 +1331,12 @@ class Acceptance {
       assert.equal(JSON.stringify(before.ids),JSON.stringify(expected.slice(0,60)),'Reopened first page membership differs');
       const next=before.page.getByRole('button',{name:'Next Epochs page',exact:true});
       assert.equal(await next.count(),1,'One pager in the exact epoch page required');assert.ok(await next.isEnabled());
+      if(this.reopenTraces){
+        await this.settleReopenTraces('next',remaining());
+        const current=await pageFor(first);
+        assert.equal(current.observed.request_id,before.observed.request_id,'Reopened page changed during trace settlement');
+        assert.equal(this.requestSequence,this.receipt.reopen_trace_fences.at(-1).through);
+      }
       after=this.requestSequence;await next.click({timeout:remaining()});
     }
     const target=await pageFor(last,after);remaining();
@@ -896,10 +1376,12 @@ class Acceptance {
   }
   async trace() {
     const expected=this.oracle.epochs[60];await this.expandTo(expected.uuid);
+    if(this.reopenTraces)await this.settleReopenTraces('focus');
     // Shift selection already focuses this row; plain click on reopen focuses it.
     await this.page.locator(`[data-epoch-uuid="${expected.uuid}"]`).click();
     await this.page.getByRole('region',{name:'Recorded response viewer',exact:true}).waitFor();
     await this.page.waitForFunction(()=>{const canvas=document.querySelector('.tv-base');return canvas?.width>0&&!document.querySelector('.tv-loading')&&!document.querySelector('.tv-error');});
+    if(this.reopenTraces)await this.settleReopenTraces('painted');
     await Promise.all(this.pending);
     const painted=this.responses.filter(row=>row.path===`/api/epochs/${expected.uuid}/trace`&&row.status===200&&row.session_id===this.session&&!row.controller_read).at(-1);
     assert.ok(painted,'Actual renderer trace request was not observed');
@@ -979,6 +1461,7 @@ class Acceptance {
     // Compare every field, including target/profile revisions, tag times and
     // attribution. Preserve a digest instead of exposing the OS display name.
     const targetHash=sha(JSON.stringify(ids.map(id=>shared.targets[id])));
+    if(this.inclusion)this.inclusionSharedTargets=JSON.stringify(ids.map(id=>shared.targets[id]));
     this.receipt.shared_targets_sha256??=targetHash;
     assert.equal(targetHash,this.receipt.shared_targets_sha256,'Shared annotation records changed');
     assert.deepEqual(Object.keys(shared.targets).sort(),[...ids].sort());
@@ -997,21 +1480,25 @@ class Acceptance {
     });
     return {project_uuid:this.project,protocol_uuid:this.protocol,profile_uuid:this.profile,query_revision:page.query_revision,epochs};
   }
+  async maskFocusFence(label) {
+    if(this.reopenTraces)return this.settleReopenTraces(label);
+    return this.awaitObservedReads(label);
+  }
   async focusMaskEpoch(n,included) {
-    await this.awaitObservedReads('before-mask-focus');
+    await this.maskFocusFence('before-mask-focus');
     const id=this.oracle.epochs[n].uuid;
     const tree=await this.waitForHierarchyReady();
     if(n<60&&await tree.locator('[data-epoch-uuid="'+this.oracle.epochs[60].uuid+'"]').isVisible()) {
-      await this.awaitObservedReads('before-mask-previous-page');
+      await this.maskFocusFence('before-mask-previous-page');
       await tree.getByRole('button',{name:'Previous Epochs page',exact:true}).click();
     }
     await this.expandTo(id);
-    await this.awaitObservedReads('before-mask-leaf-click');
+    await this.maskFocusFence('before-mask-leaf-click');
     await tree.locator('[data-epoch-uuid="'+id+'"]').click();
     await this.poll(async()=>JSON.stringify(await this.selectedOnPage())===JSON.stringify([id]));
     const box=this.page.getByRole('checkbox',{name:'Include in export',exact:true});
     await this.poll(async()=>await box.isVisible()&&await box.isEnabled()&&await box.isChecked()===included);
-    await this.awaitObservedReads('mask-focus-ready');
+    await this.maskFocusFence('mask-focus-ready');
     return box;
   }
   async curateMask(n,changes) {
@@ -1176,16 +1663,20 @@ class Acceptance {
     return {writes:this.maskWrites,refusals,excluded_ordinals:[59,61],reviewed_ordinals:[0]};
   }
   async maskReopen() {
-    await this.reopenProject();
-    this.snapshots.reopened=await this.maskSnapshot();
-    assert.deepEqual(this.snapshots.reopened,{...this.snapshots.after,query_revision:this.snapshots.reopened.query_revision});
-    this.reopened=true;await this.openInspection();
-    for(const n of [59,61])await this.focusMaskEpoch(n,false);
-    await this.focusMaskEpoch(0,true);
-    await this.page.getByText('Optional review marker · Reviewed',{exact:true}).waitFor();
-    await this.saveMask('mixed-reopened.json');
-    await this.projectOwnership();
-    return {same_project_uuid:true,new_session:true,included:61,reviewed:1};
+    try{
+      await this.reopenProject();
+      this.snapshots.reopened=await this.maskSnapshot();
+      assert.deepEqual(this.snapshots.reopened,{...this.snapshots.after,query_revision:this.snapshots.reopened.query_revision});
+      this.reopened=true;await this.openInspection();
+      for(const n of [59,61])await this.focusMaskEpoch(n,false);
+      await this.focusMaskEpoch(0,true);
+      await this.page.getByText('Optional review marker · Reviewed',{exact:true}).waitFor();
+      await this.saveMask('mixed-reopened.json');
+      await this.projectOwnership();
+      return {same_project_uuid:true,new_session:true,included:61,reviewed:1};
+    }finally{
+      if(this.reopenTraces?.root)await this.reopenTraces.root.dispose();
+    }
   }
   async maskReadback(phase) {
     await this.recheckBindings();assert.deepEqual(this.receipt.failures,[]);
@@ -1210,9 +1701,15 @@ class Acceptance {
     const result=JSON.parse(await fs.readFile(output,'utf8'));
     assert.deepEqual(result,{status:'passed',phase,scenario:MASK,...ids,epochs:63,included:61,
       artifact_sha256,expected_sha256:sha(bytes)});
+    if(this.inclusion) {
+      this.inclusionMaskEvidence??={};
+      this.inclusionMaskEvidence[phase]={directory:dir,expected,output,expected_sha256:sha(bytes),result_sha256:await fileSha(output)};
+    }
     return result;
   }
-  async saveDownload(filename,format,click) {
+  async saveDownload(filename,format,click,mode='full63') {
+    assert.ok(['full63',INCLUSION].includes(mode),'Closed export membership mode required');
+    if(mode===INCLUSION)assert.ok(this.inclusion&&this.gate.version===6,'Included downloads require v6 admission');
     assert.ok(within(this.downloads,filename));await assert.rejects(fs.lstat(filename),{code:'ENOENT'});
     const owner=await rendererId(this.app,this.page),origin=new URL(this.page.url()).origin;
     assert.ok(Number.isInteger(owner)&&owner>0,'Download requires exact renderer identity');
@@ -1229,7 +1726,7 @@ class Acceptance {
       }));
     },{filename,owner,origin});
     const receipt=await click();
-    assert.equal(receipt.format,format);assert.equal(receipt.epoch_count,63);
+    assert.equal(receipt.format,format);assert.equal(receipt.epoch_count,mode===INCLUSION?61:63);
     for(const key of ['dataset_uuid','event_uuid'])assert.match(receipt[key]||'',/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i);
     assert.match(receipt.artifact_sha256||'',/^[a-f0-9]{64}$/);
     assert.equal(receipt.download_url,`/api/exports/${receipt.dataset_uuid}/download`);
@@ -1265,6 +1762,130 @@ class Acceptance {
       await dialog.getByRole('button',{name:'Close protocol export',exact:true}).click();
     }
     this.exportHashes=exports;return {all_protocol_epochs:63,formats:exports};
+  }
+  async includedExportWrite(format,summary,splitOrder,click) {
+    assert.equal(this.inclusion,true);assert.ok(!this.inclusionAction);
+    await this.awaitObservedReads('before-included-export-write');this.assertActive();assert.deepEqual(this.receipt.failures,[]);
+    const action=this.inclusionAction={url:new URL(`/api/protocols/${this.protocol}/exports`,this.page.url()).href};
+    const after=this.requestSequence,session=this.session,page=this.page;
+    try {
+      this.assertActive();await click();
+      const row=await this.poll(()=>{
+        assert.deepEqual(this.receipt.failures,[]);
+        return this.responses.find(row=>row.request_id>after&&row.inclusion_page===page&&row.session_id===session&&
+          !row.controller_read&&row.url===action.url&&row.request_id===action.write?.request_id&&
+          this.maskReadComplete(this.maskRequestStates.get(row.request_id)));
+      },{timeout:90000});
+      assert.equal(this.page,page);assert.equal(this.session,session);assert.equal(row.status,201);
+      const expected={format,review_policy:'include_unreviewed',filters:{},query_revision:summary.query_revision,
+        split_order:splitOrder.join(', '),name:'Synthetic included '+format,
+        ...(summary.annotation_generation?{annotation_generation:summary.annotation_generation}:{})};
+      assert.deepEqual(row.posted,expected,'Included export must use the actual whole-scope summary authority');
+      this.receipt.included_export_requests??=[];
+      this.receipt.included_export_requests.push({request_id:row.request_id,session_id:row.session_id,format,
+        query_revision:summary.query_revision,status:201,filters:{},review_policy:'include_unreviewed',split_order:expected.split_order});
+      return row.value;
+    }finally{this.inclusionAction=null;}
+  }
+  async assertInclusionState() {
+    const state=await this.maskSnapshot();
+    assert.deepEqual(state,{...this.snapshots.after,query_revision:state.query_revision},'Export changed fixed inclusion/review/curation state');
+    return {epochs:63,included:61,excluded:2,reviewed:1,shared_targets_sha256:this.receipt.shared_targets_sha256};
+  }
+  async includedExports() {
+    await this.awaitObservedReads('before-included-exports');
+    await this.assertInclusionState();const exports={};this.inclusionSummaryActive=true;
+    for(const [format,radio,filename] of [['wheeler-sqlite',/Wheeler SQL database/,'included-recordings.sqlite'],
+      ['matlab-mat',/MATLAB data \(\.mat\)/,'included-recordings.mat']]) {
+      await this.awaitObservedReads('before-included-export-dialog');
+      const after=this.requestSequence;
+      await this.page.getByRole('button',{name:'Export',exact:true}).first().click();
+      const dialog=this.page.getByRole('dialog',{name:'Export protocol',exact:true});
+      await this.awaitObservedReads('before-included-format-choice');
+      await dialog.getByRole('radio',{name:radio}).check();
+      await this.awaitObservedReads('before-included-whole-scope');
+      await dialog.getByRole('button',{name:'All protocol recordings',exact:true}).click();
+      await this.awaitObservedReads('before-included-policy');
+      await dialog.getByRole('combobox',{name:'Export membership policy',exact:true}).selectOption('include_unreviewed');
+      await dialog.getByRole('textbox',{name:'Export name',exact:true}).fill('Synthetic included '+format);
+      const summary=await this.poll(()=>{
+        assert.deepEqual(this.receipt.failures,[]);
+        return this.responses.filter(row=>row.request_id>after&&row.inclusion_page===this.page&&row.session_id===this.session&&
+          !row.controller_read&&row.path===`/api/protocols/${this.protocol}`&&row.method==='GET'&&!new URL(row.url).search&&
+          this.maskReadComplete(this.maskRequestStates.get(row.request_id))).at(-1);
+      });
+      assert.equal(summary.status,200);assert.ok(typeof summary.value.query_revision==='string'&&summary.value.query_revision);
+      for(const [key,expected] of Object.entries({epochs:63,included:61,excluded:2,cells:2}))assert.equal(summary.value.counts[key],expected);
+      for(const [label,value] of [['Matching epochs','63'],['Marked for export','61'],['Excluded from export','2'],['Ready to export','61']])
+        assert.equal(await dialog.getByText(label,{exact:true}).locator('..').locator('dd').textContent(),value);
+      await dialog.getByRole('heading',{name:'Export scope · 2 matching cells',exact:true}).waitFor();
+      const layout=await this.api(`/api/protocols/${this.protocol}/tree-layout`);
+      assert.ok(Array.isArray(layout.split_order)&&layout.split_order.length&&layout.split_order.every(value=>typeof value==='string'&&value));
+      exports[format]={...await this.saveDownload(path.join(this.downloads,filename),format,()=>this.includedExportWrite(
+        format,summary.value,layout.split_order,()=>dialog.getByRole('button',{name:'Save & export 61 epochs',exact:true}).click()),INCLUSION),format,filename};
+      await this.awaitObservedReads('included-export-download-complete');
+      await dialog.getByRole('button',{name:'Close protocol export',exact:true}).click();
+      await this.assertInclusionState();
+      await this.awaitObservedReads('included-export-state-verified');
+    }
+    this.inclusionSummaryActive=false;this.inclusionExports=exports;
+    assert.equal(new Set(Object.values(exports).map(row=>row.dataset_uuid)).size,2);
+    return {source_epochs:63,included_epochs:61,samples_per_format:15616,formats:exports};
+  }
+  async inclusionReadback(phase) {
+    await this.recheckBindings();await this.assertInclusionState();
+    const dir=path.join(this.args.output,'inclusion-'+phase);await fs.mkdir(dir,{mode:0o700});
+    const mask=this.inclusionMaskEvidence[phase],final=phase==='first'?'mixed-final.json':'mixed-reopened.json';
+    const copy=async(source,name,hash)=>{
+      await regularFile(source);assert.equal(await fileSha(source),hash);
+      const target=path.join(dir,name);await fs.copyFile(source,target,fs.constants.COPYFILE_EXCL);
+      assert.equal(await fileSha(target),hash);
+    };
+    await copy(this.args.gate,'gate.json',this.receipt.gate_sha256);
+    await copy(path.join(this.args['fixture-directory'],'fixture-receipt.json'),'fixture-receipt.json',this.receipt.fixture_receipt_sha256);
+    await copy(mask.expected,'mask-expected.json',mask.expected_sha256);await copy(mask.output,'mask-result.json',mask.result_sha256);
+    const maskSpec=JSON.parse(await fs.readFile(mask.expected,'utf8'));
+    await copy(path.join(mask.directory,'snapshots.json'),'snapshots.json',maskSpec.artifact_sha256['snapshots.json']);
+    await copy(path.join(mask.directory,final),final,this.hashes[final]);
+    assert.equal(sha(this.inclusionSharedTargets),this.receipt.shared_targets_sha256);
+    await fs.writeFile(path.join(dir,'shared-targets.json'),this.inclusionSharedTargets,{flag:'wx',mode:0o600});
+    const exports={};
+    for(const [format,item] of Object.entries(this.inclusionExports)) {
+      await copy(path.join(this.downloads,item.filename),item.filename,item.sha256);
+      exports[format]={format,dataset_uuid:item.dataset_uuid,event_uuid:item.event_uuid,epoch_count:61,
+        artifact_sha256:item.sha256,filename:item.filename};
+    }
+    const spec={format:'disco-organization-inclusion-expectation',version:1,scenario:INCLUSION,phase,
+      candidate_commit:this.gate.candidate_commit,harness_commit:this.gate.harness_commit,gate_sha256:this.receipt.gate_sha256,
+      bundle_inventory_sha256:this.initial.sha256,checker_sha256:this.gate.harness_files['tools/organization_e2e_readback.py'],
+      oracle_sha256:this.fixtureReceipt.oracle_sha256,fixture_receipt_sha256:this.receipt.fixture_receipt_sha256,h5_sha256:this.fixtureReceipt.h5_sha256,
+      project_uuid:this.project,protocol_uuid:this.protocol,profile_uuid:this.profile,tag:this.tag,excluded_ordinals:[59,61],reviewed_ordinals:[0],
+      source_revisions:[this.fixtureReceipt.h5_sha256],mask_expected_sha256:mask.expected_sha256,mask_result_sha256:mask.result_sha256,
+      final_mask_sha256:this.hashes[final],shared_targets_sha256:this.receipt.shared_targets_sha256,exports};
+    const expected=path.join(dir,'expectation.json'),output=path.join(dir,'result.json'),bytes=JSON.stringify(spec);
+    await fs.writeFile(expected,bytes,{flag:'wx',mode:0o600});
+    await run(this.python,['-I','-B',path.join(ROOT,'tools/organization_e2e_readback.py'),'--scenario',INCLUSION,'--expectation',expected,
+      '--oracle',this.oraclePath,'--sqlite',path.join(dir,'included-recordings.sqlite'),'--mat',path.join(dir,'included-recordings.mat'),
+      '--project-root',this.projectPath,'--projects-root',this.projects,'--project-uuid',this.project,'--source-sha256',this.fixtureReceipt.h5_sha256,
+      '--tag',this.tag,'--profile-uuid',this.profile,'--output',output],{env:this.env,timeout:this.budget(60000),maxBuffer:1024*1024});
+    const result=JSON.parse(await fs.readFile(output,'utf8'));
+    assert.equal(result.status,'passed');assert.equal(result.scenario,INCLUSION);assert.equal(result.phase,phase);
+    assert.equal(result.expected_sha256,sha(bytes));assert.equal(result.epochs,61);assert.equal(result.samples_per_format,15616);
+    assert.equal(result.source_epochs,63);assert.equal(result.source_samples,16128);assert.equal(result.all_samples_exact,true);
+    assert.equal(result.sqlite_sha256,exports['wheeler-sqlite'].artifact_sha256);assert.equal(result.mat_sha256,exports['matlab-mat'].artifact_sha256);
+    return result;
+  }
+  async inclusionReopen() {
+    const reopened=await this.maskReopen();await this.assertInclusionState();
+    const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
+    for(const [format,expected] of Object.entries(this.inclusionExports)) {
+      const actual=exports.find(row=>row.dataset_uuid===expected.dataset_uuid);assert.ok(actual);
+      assert.equal(actual.format,format);assert.equal(actual.epoch_count,61);assert.equal(actual.artifact_sha256,expected.sha256);
+      assert.equal(actual.protocol_uuid,this.protocol);assert.equal(actual.project_uuid,this.project);
+      assert.deepEqual(actual.source_revisions,[this.fixtureReceipt.h5_sha256]);
+      assert.equal(await fileSha(path.join(this.downloads,expected.filename)),expected.sha256);
+    }
+    return {...reopened,same_two_export_artifacts:true,exported_epochs:61};
   }
   async readback(name) {
     await this.recheckBindings();
@@ -1349,6 +1970,7 @@ class Acceptance {
       return false;
     },{timeout:90000});
     await this.bindRenderer(this.projectName);
+    if(this.reopenTraces)await this.bindReopenDocument();
     assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
     await this.projectReady();
     await this.projectOwnership();
@@ -1357,11 +1979,15 @@ class Acceptance {
     const profiles=await this.api('/api/annotation-profiles');assert.equal(profiles.selected_profile_uuid,this.profile);
   }
   async reopen() {
-    await this.reopenProject();
-    await this.verifyTags();const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
-    this.reopened=true;await this.openInspection();
-    const reopened_epoch_page=await this.restoreReopenedEpochPage();
-    await this.trace();await this.projectOwnership();return {same_project_uuid:true,new_session:true,tags_and_exports_persisted:true,trace_exact:true,reopened_epoch_page};
+    try{
+      await this.reopenProject();
+      await this.verifyTags();const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
+      this.reopened=true;await this.openInspection();
+      const reopened_epoch_page=await this.restoreReopenedEpochPage();
+      await this.trace();await this.projectOwnership();return {same_project_uuid:true,new_session:true,tags_and_exports_persisted:true,trace_exact:true,reopened_epoch_page};
+    }finally{
+      if(this.reopenTraces?.root)await this.reopenTraces.root.dispose();
+    }
   }
   async projectOwnership() {
     const processes=await this.owner.capture();
@@ -1382,6 +2008,11 @@ class Acceptance {
     const protectedRoots=[ROOT,this.args['candidate-bundle']];
     if(initialGate?.version>=2&&typeof initialGate.candidate_source_root==='string'&&path.isAbsolute(initialGate.candidate_source_root))
       protectedRoots.push(initialGate.candidate_source_root);
+    if(initialGate?.version===5) {
+      protectedRoots.push(this.args['fixture-directory']);
+      if(typeof initialGate.second_fixture?.directory==='string'&&path.isAbsolute(initialGate.second_fixture.directory))
+        protectedRoots.push(initialGate.second_fixture.directory);
+    }
     for(const root of protectedRoots) {
       const lexical=path.resolve(root);let physical;
       try {physical=await fs.realpath(lexical);}catch {} // Root validity belongs to recorded preflight.
@@ -1403,19 +2034,32 @@ class Acceptance {
     },660000);
     try {
       for(const [name,fn] of [['preflight',()=>this.preflight()],['clone',()=>this.clone()],['launch',()=>this.launch()],
-        ['project',()=>this.createProject()],['import',()=>this.importRecording()],['pages',()=>this.pages()],
+        ['project',()=>this.createProject()],[this.barrier?'import-barrier-feasibility':this.writer?'writer-drain-import':'import',()=>this.importRecording()],
+        ...(this.boundary?[
+          ['pin-main',()=>this.boundary.pin()],['live-selection',()=>this.boundary.live('live-first')],
+          ['second-import',()=>this.boundary.importSecond()],['unchanged-main',()=>this.boundary.mainSnapshot()],
+          ['frozen-browse',()=>this.boundary.frozen('frozen-first')],['main-return',()=>this.boundary.live('main-return')],
+          ['frozen-return',()=>this.boundary.frozen('frozen-return')],['first-quit',()=>this.quit()],
+          ['boundary-reopen',()=>this.boundary.reopen()]
+        ]:[['pages',()=>this.pages()],
         ['tree-selection',()=>this.treeSelection()],['trace',()=>this.trace()],['group-save',()=>this.groupSave()],
-        ...(this.mask?[
+        ...(this.inclusion?[
+          ['inclusion-mask-state',()=>this.maskRoundtrip()],['mask-readback',()=>this.maskReadback('first')],
+          ['included-export',()=>this.includedExports()],['included-readback',()=>this.inclusionReadback('first')],
+          ['first-quit',()=>this.successfulQuit()],['inclusion-reopen',()=>this.inclusionReopen()],
+          ['reopened-mask-readback',()=>this.maskReadback('reopened')],['reopened-included-readback',()=>this.inclusionReadback('reopened')]
+        ]:this.mask?[
           ['mask-roundtrip',()=>this.maskRoundtrip()],['mask-readback',()=>this.maskReadback('first')],
           ['first-quit',()=>this.successfulQuit()],['mask-reopen',()=>this.maskReopen()],
           ['reopened-mask-readback',()=>this.maskReadback('reopened')]
         ]:[['export',()=>this.exports()],['readback',()=>this.readback('readback')],['first-quit',()=>this.quit()],
-        ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')]]),['final-quit',()=>this.mask?this.successfulQuit():this.quit()],
+        ['reopen',()=>this.reopen()],['reopened-readback',()=>this.readback('reopened-readback')]])]),['final-quit',()=>this.mask?this.successfulQuit():this.quit()],
         ['immutability',async()=>{await this.recheckBindings();assert.equal((await inventory(this.bundle)).sha256,this.initial.sha256);
           assert.equal((await inventory(this.frontDoor)).sha256,this.initial.sha256);
           assert.equal((await inventory(this.gate.candidate_bundle)).sha256,this.initial.sha256);
           assert.equal(await fileSha(this.input),this.fixtureReceipt.h5_sha256);assert.equal(await fileSha(this.managedSource),this.fixtureReceipt.h5_sha256);
-          assert.deepEqual(this.receipt.failures,[]);return {bundle_and_sources_unchanged:true};}]])await this.step(name,fn);
+          const extra=this.boundary?await this.boundary.immutability():{};
+          assert.deepEqual(this.receipt.failures,[]);return {bundle_and_sources_unchanged:true,...extra};}]])await this.step(name,fn);
       this.receipt.status='passed';await this.write();
     }catch(error){await this.finishFailure(error);process.exitCode=1;}
     finally {clearTimeout(watchdog);
@@ -1427,14 +2071,79 @@ class Acceptance {
       catch(error){this.receipt.status='failed';this.receipt.failures.push({kind:'observer-stop',message:error.message});await this.write();process.exitCode=1;}
     }
   }
+  // A failed initial capture can race the backend's private bind receipt.
+  // Keep this error terminal. Use only the otherwise unused diagnostic slot
+  // to let the already-started launcher reach its normal navigation.
+  async failedLaunchTiming(timeout) {
+    const hint=failedBindings.get(this);
+    failedBindings.delete(this);
+    if(!hint)return;
+    const {app,browser,owner,service,rootPid,rootCreated,backendCreated,read}=hint;
+    const end=Math.min(Date.now()+timeout,this.deadline,Date.parse(this.gate.valid_until));
+    const current=()=>{
+      if(!(Date.now()<end&&this.abort&&this.receipt.status==='failed'&&
+        this.receipt.checks.find(item=>item.name==='launch')?.status==='failed'&&
+        this.receipt.checks.find(item=>item.name==='project')?.status==='unrun'&&
+        !this.receipt.failures.some(row=>['controller-interrupt','total-deadline'].includes(row.kind))&&
+        !this.quitRequested&&!app.quitRequested&&!app.quitDelivered&&!app.exit&&!this.page&&!this.session&&
+        !this.project&&!this.firstSession&&this.app===app&&app.inspector&&app.attached&&app.browser===browser&&
+        hint.observer&&owner.observationSession===hint.observer&&
+        this.process===app.child&&app.child.pid===rootPid&&app.child.exitCode===null&&app.child.signalCode===null&&
+        this.owner===owner&&app.owner===owner&&owner.observationPhase==='work'&&owner.rootPid===rootPid&&
+        owner.rootCreated===rootCreated&&app.rootCreated===rootCreated&&browser.isConnected()))return false;
+      const rows=owner.snapshot();
+      const matches=(pid,ppid,birth,exe)=>{
+        const hits=rows.filter(row=>row.pid===pid),row=hits[0];
+        return hits.length===1&&row.ppid===ppid&&row.created===birth&&row.executable===exe&&
+          row.isolation.HOME===this.home&&(row.isolation.RIEKE_PREFERENCES_DIR??path.join(this.home,'.rieke-os'))===this.preferences;
+      };
+      return Number.isFinite(rootCreated)&&rootCreated>0&&Number.isFinite(backendCreated)&&backendCreated>=rootCreated&&
+        matches(rootPid,process.pid,rootCreated,path.join(this.bundle,'Contents/MacOS/Disco'))&&
+        matches(service.pid,rootPid,backendCreated,service.executable);
+    };
+    if(!current())return;
+    let timer,tick,wake;
+    const controller=new AbortController();
+    const watch=async()=>{
+      const target='http://127.0.0.1:'+service.port+'/';
+      while(!controller.signal.aborted&&current()){
+        const descriptor=await read(controller.signal);
+        if(controller.signal.aborted||Date.now()>=end)return 'expired';
+        if(!current())return;
+        assert.deepEqual(descriptor,service);
+        const pages=browser.contexts().flatMap(context=>context.pages());
+        const urls=pages.map(page=>page.mainFrame().url());
+        const candidates=urls.filter(url=>url!=='about:blank'&&!url.startsWith('file:'));
+        if(candidates.length)return candidates.length===1&&candidates[0]===target?'launcher-frame':'ambiguous';
+        await new Promise(resolve=>{wake=resolve;tick=setTimeout(resolve,50);});
+      }
+      if(Date.now()>=end)return 'expired';
+    };
+    try {
+      return await Promise.race([watch(),new Promise(resolve=>{
+        timer=setTimeout(()=>resolve('expired'),Math.max(1,end-Date.now()));
+      })]);
+    }finally{controller.abort();clearTimeout(timer);clearTimeout(tick);wake?.();}
+  }
   async captureFailureDiagnostics({timeout=5000}={}) {
     assert.ok(Number.isFinite(timeout)&&timeout>0&&timeout<=5000,'Bounded failure diagnostic timeout required');
     const policy={screenshot_withheld:true,screenshot_policy:'Failure diagnostics collect sanitized DOM only'};
-    if(!this.app||!this.page)return {status:'unavailable',reason:'No bound owned page',...policy};
+    if(!this.app||!this.page){
+      if(failedBindings.has(this)){
+        try{this.receipt.failed_launch_timing=await this.failedLaunchTiming(timeout)||'skipped';}
+        catch{this.receipt.failed_launch_timing='skipped';}
+      }
+      return {status:'unavailable',reason:'No bound owned page',...policy};
+    }
     const end=Date.now()+timeout,controller=new AbortController(),domName='failure-visible-page.json';
-    let timer,writeStarted=false;
+    let timer,writeStarted=false,boundary;
     const remaining=()=>{assert.ok(!controller.signal.aborted&&Date.now()<end,'Failure diagnostic deadline');return Math.max(1,end-Date.now());};
     const operation=(async()=>{
+      if(this.boundary){
+        try{writeStarted=true;const saved=await this.boundary.diagnostics.persist(this.args.output,{signal:controller.signal});remaining();boundary=saved;}
+        catch{boundary={status:'unavailable',unsealed_artifact:'task05-refusal-ledger.json'};}
+        remaining();
+      }
       const captured=await this.app.captureFailurePage(this.page,{timeout:remaining()});
       remaining();
       const dom=Buffer.from(JSON.stringify(captured.dom,null,2)+'\n');
@@ -1442,7 +2151,7 @@ class Acceptance {
       await fs.writeFile(path.join(this.args.output,domName),dom,{flag:'wx',mode:0o600,signal:controller.signal});
       remaining();
       const digest=sha(dom);remaining();
-      return {status:'captured',renderer_id:captured.renderer_id,dom:{path:domName,sha256:digest},...policy};
+      return {status:'captured',renderer_id:captured.renderer_id,dom:{path:domName,sha256:digest},...(boundary?{boundary}:{}),...policy};
     })();
     try {
       return await Promise.race([operation,new Promise((_,reject)=>{
@@ -1452,8 +2161,9 @@ class Acceptance {
       controller.abort();
       // Aborted writes may leave partial or late-completed bytes. Never hash or
       // qualify them, and never wait for them before the ordinary Quit attempt.
-      return {status:'unavailable',message:safeMessage(error),...policy,
-        ...(writeStarted?{unsealed_artifacts:[{path:domName,reason:'Diagnostic write did not complete within its bound'}]}:{})};
+      return {status:'unavailable',message:safeMessage(error),...policy,...(boundary?{boundary}:{}),
+        ...(writeStarted?{unsealed_artifacts:[{path:domName,reason:'Diagnostic write did not complete within its bound'},
+          ...(this.boundary&&!boundary?.sha256?[{path:'task05-refusal-ledger.json',reason:'Ledger write not sealed within diagnostic bound'}]:[])]}:{})};
     }finally{clearTimeout(timer);}
   }
   async finishFailure(error) {
@@ -1461,12 +2171,34 @@ class Acceptance {
     this.abort=true;
     this.finishing=(async()=>{
       this.receipt.status='failed';this.receipt.failures.push({kind:'workflow',message:error.message});await this.write();
+      if(this.barrierControl) {
+        try {this.receipt.barrier_helper_cleanup={status:'passed',evidence:await this.barrierControl.abort()};}
+        catch(cleanup){this.receipt.barrier_helper_cleanup={status:'failed',message:safeMessage(cleanup),fixture_retained:this.root};}
+        // A known terminal child may be observed without new UI mutations even
+        // after the work deadline. Unknown/active children retain the live app.
+        if(this.barrierAccepted&&!this.barrierSafeToQuit&&!this.barrierControl.terminalAttempted&&this.receipt.barrier_helper_cleanup.status==='passed') {
+          try {this.receipt.barrier_terminal=await this.barrierControl.terminal(this.barrierAccepted.job_uuid,{failure:true});this.barrierSafeToQuit=true;}
+          catch(cleanup){this.receipt.barrier_terminal={status:'unconfirmed',message:safeMessage(cleanup)};}
+        }
+        this.receipt.import_barrier=this.barrierControl.evidence();await this.write();
+      }
+      if(this.writerControl) {
+        try {this.receipt.writer_helper_cleanup={status:'passed',evidence:await this.writerControl.abort()};}
+        catch(cleanup){this.receipt.writer_helper_cleanup={status:'failed',message:safeMessage(cleanup),fixture_retained:this.root};}
+        this.receipt.writer_control=this.writerControl.evidence();await this.write();
+      }
       try {this.receipt.failure_diagnostics=await this.captureFailureDiagnostics();}
       catch(diagnostic) {this.receipt.failure_diagnostics={status:'unavailable',message:safeMessage(diagnostic)};}
       if(this.app) {
-        try {this.receipt.failure_cleanup={status:'passed',evidence:await this.quit()};}
+        try {
+          assert.ok(!this.barrierControl||(this.receipt.barrier_helper_cleanup?.status==='passed'&&
+            (!this.barrierImportAttempted||this.barrierSafeToQuit)),'Import barrier child/release uncertain; ordinary Quit refused');
+          this.receipt.failure_cleanup={status:'passed',evidence:await this.quit()};
+        }
         catch(cleanup) {this.receipt.failure_cleanup={status:'failed',message:safeMessage(cleanup),fixture_retained:this.root};}
         if(this.app){this.receipt.launcher_failure=this.app.evidence();this.receipt.instrumentation_cleanup=await this.app.disconnect();}
+        if(this.receipt.writer_helper_cleanup?.status==='failed'&&this.receipt.failure_cleanup?.status==='passed')
+          this.receipt.failure_cleanup={status:'failed',application:this.receipt.failure_cleanup.evidence,reason:'Writer helper cleanup unconfirmed',fixture_retained:this.root};
       }
       try {await this.owner?.stopObservation();}
       catch(observation){this.receipt.failures.push({kind:'observer-stop',message:observation.message});}

@@ -345,6 +345,30 @@ specific local bundle/fixture/Playwright paths. Do not launch them as generic sm
 checks or substitute a live user project. The
 [sampler test](diagnose_lazy_sampler.test.cjs) exercises its isolated lifecycle.
 
+## Owned writer-drain control
+
+[organization_fault_controls.py](organization_fault_controls.py) is an inert,
+separately gated native test control, not a general process or HTTP tool. Its only
+operation holds the new synthetic project's recording-registry flock and admits
+one exact owned-root strict drain. The [acceptance contract](../desktop/e2e/ORGANIZATION-ACCEPTANCE.md#optional-causally-active-writer-drain)
+owns the v4 authority, source-interpreter pins, private pipe protocol, timing,
+identity, failure and cleanup rules. Do not run it against an app from its filename
+or parser alone. Version-3 mask approval does not authorize it. Its
+[source controls](../python/tests/test_organization_fault_controls.py) use only
+owned temporary files/processes and fixed loopback HTTP doubles; they do not
+establish native/scientific qualification.
+
+## Owned import-barrier feasibility control
+
+The separate [import-barrier helper](organization_import_barrier.py) and
+[controller](../desktop/e2e/organization-import-barrier.cjs) implement only the
+v7 no-signal feasibility lane described in the
+[acceptance contract](../desktop/e2e/ORGANIZATION-ACCEPTANCE.md#optional-no-signal-import-barrier-feasibility).
+They do not inherit writer-drain, root-control or signal authority. Exact parent
+approval is required for native execution; source controls use SQL/process doubles.
+The source environment and every driver file must be gate-pinned. Missing optional
+authentication support fails closed with no dependency installation or fallback.
+
 ## Metadata qualification tooling
 
 Start with the existing [README](metadata_qualification/README.md),
@@ -403,6 +427,17 @@ These cover product behavior; they do not prove these browser scripts ran. Respe
 the trace script's serialized numeric/E2E/UI window before a scoped run.
 
 ## Evidence identity and changes
+
+The synthetic export oracle `organization_e2e_readback.py` retains its default
+full63 mode. Its sole included-subset mode is
+`--scenario inclusion-mask-export-v1 --expectation <bound-json>`: fixed exclusions
+59/61, 61 retained epochs and 15,616 analytic sample checks per format. The
+[organization acceptance contract](../desktop/e2e/ORGANIZATION-ACCEPTANCE.md#included-only-export-scenario-b)
+owns the v6 gate, two complete A prerequisites, sealed expectation/support files,
+first/reopened artifact identities and limits. Source controls in
+`python/tests/test_organization_inclusion_readback.py` author independent owned
+SQLite/MAT/H5 shapes; they never call production export writers or qualify native
+UI behavior.
 
 Use the single [benchmark registry](../benchmarks/registry.json) and
 [benchmark guide](../docs/dev/benchmarks.md). Preserve historical source commits,

@@ -68,7 +68,7 @@ test('v1 retains its single clean source requirement',async t=>{
 });
 
 test('unknown versions are refused before any source lookup',async()=>{
-  for(const version of [0,4,'2','3',null])await assert.rejects(
+  for(const version of [0,8,'2','3','4','7',null])await assert.rejects(
     verifySourceBindings({format:'disco-organization-execution-gate',version},'/does-not-exist'),
     /Unsupported organization execution gate version/);
 });
@@ -211,4 +211,62 @@ test('v3 enforces v2 runtime parity and additionally binds the independent JSON 
   gate.harness_files[checker]=hash('checker');
   await fs.writeFile(path.join(f.candidate,'desktop/runtime-store.py'),'changed');
   await assert.rejects(verifySourceBindings(gate,f.harness),/Candidate source must be committed and clean/);
+});
+
+test('v5 seals its scenario helper while retaining exact candidate/runtime parity',async t=>{
+  const f=await fixture(t),helper='desktop/e2e/organization-source-boundary.cjs';
+  const gate={...f.gate,version:5,scenario:'live-complete-selection-frozen-browse-v1',
+    control_authority:['ordinary-ui-pinned-selection-frozen-browse'],second_fixture:{directory:'/owned/fixture-b',
+      namespace:'db649560-152a-5fa9-9975-1046efab2e73',fixture_receipt_sha256:'a'.repeat(64),
+      oracle_sha256:'b'.repeat(64),h5_sha256:'c'.repeat(64)}};
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  await fs.writeFile(path.join(f.harness,helper),'inert scenario helper');git(f.harness,'add',helper);
+  git(f.harness,'commit','--quiet','-m','Scenario helper');
+  gate.harness_commit=git(f.harness,'rev-parse','HEAD');gate.harness_files[helper]=hash('inert scenario helper');
+  await verifySourceBindings(gate,f.harness);
+  gate.harness_files[helper]=hash('changed');await assert.rejects(verifySourceBindings(gate,f.harness),/Harness hash differs/);
+  gate.harness_files[helper]=hash('inert scenario helper');
+  gate.harness_files['tools/organization_mask_readback.py']=hash('unrelated checker');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  delete gate.harness_files['tools/organization_mask_readback.py'];
+  await fs.writeFile(path.join(f.candidate,'desktop/runtime-store.py'),'changed');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Candidate source must be committed and clean/);
+});
+
+test('v4 preserves candidate parity and binds both dedicated writer-control owners',async t=>{
+  const f=await fixture(t);
+  const helpers=['tools/organization_fault_controls.py','desktop/e2e/organization-writer-control.cjs'];
+  const gate={...f.gate,version:4,scenario:'writer-drain-v1',control_authority:['owned-recording-flock','strict-root-drain-once']};
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  for(const name of helpers) {
+    await fs.writeFile(path.join(f.harness,name),'owned helper');
+    git(f.harness,'add',name);gate.harness_files[name]=hash('owned helper');
+  }
+  git(f.harness,'commit','--quiet','-m','Writer helper bindings');
+  gate.harness_commit=git(f.harness,'rev-parse','HEAD');
+  await verifySourceBindings(gate,f.harness);
+  await assert.rejects(verifySourceBindings({...gate,control_authority:['ordinary-ui-mask-roundtrip']},f.harness));
+  gate.harness_files[helpers[0]]=hash('drift');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Harness hash differs/);
+});
+
+test('v7 binds only its barrier and inert writer decoder beyond the baseline harness',async t=>{
+  const f=await fixture(t);
+  const files=['tools/organization_import_barrier.py','desktop/e2e/organization-import-barrier.cjs',
+    'desktop/e2e/organization-writer-control.cjs'];
+  const gate={...f.gate,version:7,scenario:'import-barrier-feasibility-v1',
+    control_authority:['owned-import-advisory-lock','scoped-import-wait-observation']};
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  for(const file of files){
+    await fs.writeFile(path.join(f.harness,file),'inert '+file);git(f.harness,'add',file);
+    gate.harness_files[file]=hash('inert '+file);
+  }
+  git(f.harness,'commit','--quiet','-m','Barrier source controls');
+  gate.harness_commit=git(f.harness,'rev-parse','HEAD');
+  await verifySourceBindings(gate,f.harness);
+  for(const file of files){
+    await assert.rejects(verifySourceBindings({...gate,harness_files:{...gate.harness_files,[file]:hash('drift')}},f.harness),/Harness hash differs/);
+  }
+  gate.harness_files['tools/organization_fault_controls.py']=hash('unrelated');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
 });
