@@ -26,6 +26,7 @@ import architecture_guard as architecture
 import desktop_release_plan
 import desktop_source_ci
 import integration_scope
+import scientific_scenario_coverage as coverage
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +34,9 @@ FORMAT = 'disco-verification'
 PLAN_BYTE_LIMIT = 4 * 1024 * 1024
 PROFILES = ('diagnostic', 'source', 'pr')
 INPUTS = (
+    'desktop/scientific-scenarios-v2.json', 'desktop/scientific-scenarios-v3.json',
+    'tools/scientific_scenario_runs.py', 'tools/scientific_scenario_coverage.py',
+    'tools/scientific_scenario_readbacks.py', 'tools/scientific_scenario_recovery.py',
     'tools/verify.py', 'tools/architecture_guard.py', 'tools/architecture_module_policy.py',
     'tools/integration_scope.py', 'tools/desktop_release_plan.py',
     'tools/integration_reuse.py', 'tools/desktop_source_ci.py', 'desktop/scientific-scenarios.json',
@@ -609,17 +613,26 @@ def scientific(root, profile, expected, output):
     before = snapshot(root)
     if before['dirty']:
         raise ValueError('Scientific coverage validator checkout must be clean')
-    manifest = root / 'desktop/scientific-scenarios.json'
+    version = coverage.PROFILES.get(profile, 1)
+    suffix = '' if version == 1 else f'-v{version}'
+    manifest = root / f'desktop/scientific-scenarios{suffix}.json'
     validator = root / 'tools/desktop_source_ci.py'
-    policy_hashes = {str(path.relative_to(root)): sha(path) for path in (manifest, validator, Path(__file__))}
+    validators = [validator] if version == 1 else [
+        root / f'tools/scientific_scenario_{name}.py' for name in coverage.MODULES]
+    policy_hashes = {str(path.relative_to(root)): sha(path) for path in (*validators, Path(__file__), manifest)}
     output = exclusive_output(root, output)
     try:
         if Path(os.path.abspath(expected)).is_relative_to(root):
             raise ValueError('Scientific expectation must be outside the validator checkout')
-        result = desktop_source_ci.read_scientific_coverage(manifest, expected,
-            validator_sha256=policy_hashes['tools/desktop_source_ci.py'], profile=profile)
-    except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as error:
-        result = {'format': 'disco-scientific-coverage', 'version': 1, 'profile': profile,
+        if version == 1:
+            result = desktop_source_ci.read_scientific_coverage(manifest, expected,
+                validator_sha256=policy_hashes['tools/desktop_source_ci.py'], profile=profile)
+        else:
+            digest = coverage.digest({path.name: policy_hashes[str(path.relative_to(root))]
+                                      for path in (*validators, Path(__file__))})
+            result = coverage.validate(manifest, expected, validator_sha256=digest, profile=profile)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError, OverflowError, RecursionError) as error:
+        result = {'format': 'disco-scientific-coverage', 'version': version, 'profile': profile,
                   'status': 'failed', 'error': str(error), 'qualification': 'none',
                   'independent_review': 'not-performed'}
     after = snapshot(root)
@@ -650,7 +663,7 @@ def main(argv=None):
     item.add_argument('--candidate', type=Path, required=True)
     item.add_argument('--output', type=Path, required=True)
     item = sub.add_parser('scientific', help='Read-only coverage validation; does not qualify a PR or release')
-    item.add_argument('--profile', choices=desktop_source_ci.SCIENTIFIC_PROFILES, required=True)
+    item.add_argument('--profile', choices=desktop_source_ci.SCIENTIFIC_PROFILES + tuple(coverage.PROFILES), required=True)
     item.add_argument('--expected', type=Path, required=True, help='Externally reviewed identity and artifact bindings')
     item.add_argument('--output', type=Path, required=True)
     item = sub.add_parser('validate-plan', help='Read-only validation of a saved PR plan against this checkout')
