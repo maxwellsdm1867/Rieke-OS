@@ -2854,6 +2854,3 @@ _PROTOCOL_SUMMARY_READS = {name: getattr(WorkspaceService, name) for name in
 _CANONICAL_TRACE_READER = WorkspaceService.trace
 
 _CANONICAL_TRACE_BATCH = WorkspaceService.trace_batch
-
-_CANONICAL_SOURCE_CHECKS = (('preverify_epoch_source', WorkspaceService.preverify_epoch_source),
-                            ('preverify_sources', WorkspaceService.preverify_sources))

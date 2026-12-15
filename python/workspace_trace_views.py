@@ -27,6 +27,8 @@ _METHODS = {
     'trace': WorkspaceService.trace,
     'trace_batch': WorkspaceService.trace_batch,
 }
+_CANONICAL_SOURCE_CHECKS = (('preverify_epoch_source', WorkspaceService.preverify_epoch_source),
+                            ('preverify_sources', WorkspaceService.preverify_sources))
 _CANONICAL_SAMPLE_READER = trace_service.read_response_window
 _CANONICAL_WINDOW_READER = trace_service._response_window_reader
 _INDEX_METHODS = {
@@ -82,6 +84,11 @@ class TraceViews:
         self.keys = {}
         self.bytes = 0
         self.publication = None
+
+    def canonical_main_reader(self):
+        return self._canonical() and all(
+            getattr(getattr(self.service, name, None), '__func__', None) is original
+            for name, original in _CANONICAL_SOURCE_CHECKS)
 
     def _canonical(self):
         service = self.service

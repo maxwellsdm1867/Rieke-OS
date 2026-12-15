@@ -175,7 +175,7 @@ def import_worker_process(command, log, app):
 
 
 def create_app(project_dir, retinanalysis_dir, *, service=None, store=None, explorer_history=None, data_stores=None, protocol_suggestions=None, shared_annotations=None, desktop_session_lock=None, on_created=None):
-    from workspace_service import WorkspaceService, _CANONICAL_SOURCE_CHECKS
+    from workspace_service import WorkspaceService
     from disco.decisions.curation import CurationStore, RevisionConflict
     from disco.decisions.explorer import ExplorerHistory
     from disco.projects.datastores import DataStores
@@ -2031,9 +2031,7 @@ def create_app(project_dir, retinanalysis_dir, *, service=None, store=None, expl
         # Consult the current sealed reader identities at use time. A custom
         # page, serializer, recording reader or source policy cannot opt in.
         return (type(service) is WorkspaceService and type(app.json) is ExactMetadataJSON
-                and selected_state._native_contract() and app.extensions['trace_views']._canonical()
-                and all(getattr(getattr(service, name, None), '__func__', None) is original
-                        for name, original in _CANONICAL_SOURCE_CHECKS))
+                and selected_state._native_contract() and app.extensions['trace_views'].canonical_main_reader())
 
     @app.get("/api/protocols/<protocol_uuid>/epochs")
     def epoch_page(protocol_uuid):
