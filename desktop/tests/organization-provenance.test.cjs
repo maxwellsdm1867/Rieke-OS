@@ -68,7 +68,7 @@ test('v1 retains its single clean source requirement',async t=>{
 });
 
 test('unknown versions are refused before any source lookup',async()=>{
-  for(const version of [0,7,'2','3','4',null])await assert.rejects(
+  for(const version of [0,8,'2','3','4','7',null])await assert.rejects(
     verifySourceBindings({format:'disco-organization-execution-gate',version},'/does-not-exist'),
     /Unsupported organization execution gate version/);
 });
@@ -248,4 +248,25 @@ test('v4 preserves candidate parity and binds both dedicated writer-control owne
   await assert.rejects(verifySourceBindings({...gate,control_authority:['ordinary-ui-mask-roundtrip']},f.harness));
   gate.harness_files[helpers[0]]=hash('drift');
   await assert.rejects(verifySourceBindings(gate,f.harness),/Harness hash differs/);
+});
+
+test('v7 binds only its barrier and inert writer decoder beyond the baseline harness',async t=>{
+  const f=await fixture(t);
+  const files=['tools/organization_import_barrier.py','desktop/e2e/organization-import-barrier.cjs',
+    'desktop/e2e/organization-writer-control.cjs'];
+  const gate={...f.gate,version:7,scenario:'import-barrier-feasibility-v1',
+    control_authority:['owned-import-advisory-lock','scoped-import-wait-observation']};
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
+  for(const file of files){
+    await fs.writeFile(path.join(f.harness,file),'inert '+file);git(f.harness,'add',file);
+    gate.harness_files[file]=hash('inert '+file);
+  }
+  git(f.harness,'commit','--quiet','-m','Barrier source controls');
+  gate.harness_commit=git(f.harness,'rev-parse','HEAD');
+  await verifySourceBindings(gate,f.harness);
+  for(const file of files){
+    await assert.rejects(verifySourceBindings({...gate,harness_files:{...gate.harness_files,[file]:hash('drift')}},f.harness),/Harness hash differs/);
+  }
+  gate.harness_files['tools/organization_fault_controls.py']=hash('unrelated');
+  await assert.rejects(verifySourceBindings(gate,f.harness),/Complete reviewed harness/);
 });

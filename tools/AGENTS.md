@@ -358,6 +358,17 @@ or parser alone. Version-3 mask approval does not authorize it. Its
 owned temporary files/processes and fixed loopback HTTP doubles; they do not
 establish native/scientific qualification.
 
+## Owned import-barrier feasibility control
+
+The separate [import-barrier helper](organization_import_barrier.py) and
+[controller](../desktop/e2e/organization-import-barrier.cjs) implement only the
+v7 no-signal feasibility lane described in the
+[acceptance contract](../desktop/e2e/ORGANIZATION-ACCEPTANCE.md#optional-no-signal-import-barrier-feasibility).
+They do not inherit writer-drain, root-control or signal authority. Exact parent
+approval is required for native execution; source controls use SQL/process doubles.
+The source environment and every driver file must be gate-pinned. Missing optional
+authentication support fails closed with no dependency installation or fallback.
+
 ## Metadata qualification tooling
 
 Start with the existing [README](metadata_qualification/README.md),

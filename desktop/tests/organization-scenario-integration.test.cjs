@@ -10,9 +10,10 @@ const filename = path.resolve(__dirname, '../e2e/organization-acceptance.e2e.cjs
 const {Acceptance} = compileFunction(fs.readFileSync(filename, 'utf8') + '\nreturn {Acceptance};',
   ['require', 'module', '__dirname'])(createRequire(filename), {exports: {}}, path.dirname(filename));
 
-test('merged writer import keeps bounded bodies without acquiring mask lifecycle authority', async () => {
+for (const scenario of ['writer-drain-v1', 'import-barrier-feasibility-v1'])
+test(`merged ${scenario} import keeps bounded bodies without acquiring mask lifecycle authority`, async () => {
   for (const mode of ['valid', 'oversized', 'malformed', 'unavailable']) {
-    const a = new Acceptance({scenario: 'writer-drain-v1'}), page = new EventEmitter();
+    const a = new Acceptance({scenario}), page = new EventEmitter();
     const url = 'http://127.0.0.1:4199/api/imports';
     Object.assign(a, {page, session: 'owned-session', writerSubmission: {url}});
     a.observePage(page);
@@ -75,7 +76,8 @@ test('v4 managed observer requires the exact approvals, source pins and package'
   await assert.rejects(check({},{...runtime,psutil_files:{}}),{code:'ERR_ASSERTION'});
 });
 
-test('writer cold launch binds the v2 trace observer before renderer reads',async()=>{
+for(const [version,scenario] of [[4,'writer-drain-v1'],[7,'import-barrier-feasibility-v1']])
+test('full63 cold launch binds the v2 trace observer before renderer reads '+scenario,async()=>{
   const stub=name=>{
     if(name==='playwright/package.json')return {version:'1.63.0'};
     if(name==='./organization-ownership.cjs')return {OwnedProcesses:class{},databaseIdentityPolicy:async()=>({})};
@@ -84,8 +86,8 @@ test('writer cold launch binds the v2 trace observer before renderer reads',asyn
   };
   const Runner=compileFunction(fs.readFileSync(filename,'utf8')+'\nreturn Acceptance;',
     ['require','module','__dirname'])(stub,{exports:{}},path.dirname(filename));
-  const a=new Runner({scenario:'writer-drain-v1'}),page=new EventEmitter(),calls=[];
-  Object.assign(a,{gate:{version:4,harness_files:{}},firstSession:'first',session:'first',project:'project',
+  const a=new Runner({scenario}),page=new EventEmitter(),calls=[];
+  Object.assign(a,{gate:{version,harness_files:{}},firstSession:'first',session:'first',project:'project',
     projectPath:'/owned/synthetic-project',runtimeStore:{},assertActive(){},budget:value=>value,
     recheckBindings:async()=>{},reserveRuntime:async()=>{}});
   page.setDefaultTimeout=()=>{};
@@ -100,4 +102,25 @@ test('writer cold launch binds the v2 trace observer before renderer reads',asyn
   assert.deepEqual(calls,['session','observed']);
   assert.equal(a.reopenTraces.session,'new');assert.equal(a.reopenTraces.project,'project');
   assert.equal(a.mask,undefined);assert.equal(a.boundary,undefined);assert.equal(a.inclusion,undefined);
+});
+
+test('v7 observer rejects unverified driver, broader authority or different candidate',async()=>{
+  const {databaseIdentityPolicy}=require('../e2e/organization-ownership.cjs');
+  const pin={version:'3.11.13',python_sha256:'a'.repeat(64),psutil_version:'7.2.2'};
+  const driver={name:'pymysql',version:'1.2.3',files:{'__init__.py':'b'.repeat(64)}};
+  const runtime={python_sha256:pin.python_sha256,driver_version:driver.version,driver_files:driver.files};
+  const gate={format:'disco-organization-execution-gate',version:7,scenario:'import-barrier-feasibility-v1',
+    parent_review:'approved',status:'passed',quiet_window_reference:'inert',valid_until:new Date(Date.now()+60000).toISOString(),
+    control_authority:['owned-import-advisory-lock','scoped-import-wait-observation'],import_barrier:{source_runtime:pin,driver},
+    candidate_commit:'bb69c7ecc26a7db78d6192bedef2009fa41c051d',
+    bundle_inventory_sha256:'216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d'};
+  const check=(patch,verified)=>databaseIdentityPolicy({...gate,...patch},undefined,undefined,verified);
+  assert.equal(await check({}),null);
+  for(const patch of [{parent_review:'pending'},{quiet_window_reference:''},{valid_until:'expired'},{status:'failed'},
+    {scenario:'writer-drain-v1'},{candidate_commit:'d'.repeat(40)},{bundle_inventory_sha256:'e'.repeat(64)},
+    {import_barrier:{source_runtime:pin,driver:{...driver,version:'1.2.2'}}}]){
+    assert.equal(await check(patch,runtime),null);
+  }
+  await assert.rejects(check({control_authority:[...gate.control_authority,'other']},runtime),{code:'ERR_ASSERTION'});
+  await assert.rejects(check({},{...runtime,driver_files:{}}),{code:'ERR_ASSERTION'});
 });

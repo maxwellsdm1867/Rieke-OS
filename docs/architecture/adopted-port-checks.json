@@ -776,6 +776,7 @@
         "tools/organization_e2e_*.py",
         "tools/organization_mask_readback.py",
         "tools/organization_fault_controls.py",
+        "tools/organization_import_barrier.py",
         "tools/verify.py",
         "tools/desktop_source_ci.py",
         "docs/dev/scientific-coverage.md"
@@ -948,6 +949,22 @@
             "node:path",
             "desktop/e2e/organization-ownership.cjs"
           ]
+        },
+        {
+          "language": "python",
+          "file": "tools/organization_import_barrier.py",
+          "allow": [
+            "__future__", "argparse", "datetime", "fcntl", "hashlib", "importlib.metadata", "importlib.util",
+            "json", "math", "os", "pathlib", "re", "selectors", "socket", "stat", "sys", "threading", "time", "uuid", "psutil", "pymysql"
+          ]
+        },
+        {
+          "language": "javascript",
+          "file": "desktop/e2e/organization-import-barrier.cjs",
+          "allow": [
+            "node:assert/strict", "node:child_process", "node:crypto", "node:fs/promises", "node:path",
+            "desktop/e2e/organization-writer-control.cjs", "desktop/e2e/organization-ownership.cjs"
+          ]
         }
       ],
       "tests": {
@@ -975,6 +992,7 @@
           "python/tests/test_organization_readback_library.py",
           "python/tests/test_organization_mask_readback.py",
           "python/tests/test_organization_fault_controls.py",
+          "python/tests/test_organization_import_barrier.py",
           "python/tests/test_organization_inclusion_readback.py",
           "python/tests/test_scientific_coverage.py",
           "python/tests/test_verify.py",
@@ -1013,6 +1031,7 @@
           "desktop/tests/organization-library.test.cjs",
           "desktop/tests/organization-mask.test.cjs",
           "desktop/tests/organization-writer-drain.test.cjs",
+          "desktop/tests/organization-import-barrier.test.cjs",
           "desktop/tests/organization-scenario-integration.test.cjs",
           "desktop/tests/organization-inclusion-export.test.cjs",
           "desktop/tests/organization-boundary-diagnostics.test.cjs",

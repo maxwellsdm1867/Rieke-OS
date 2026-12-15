@@ -7,6 +7,90 @@ native tests or runtime provisioning are authorized merely by this file existing
 Parent reviews exact source, scripts, fixture/schema, runtime, app bytes and quiet
 window before each execution stage. Preserve failed/unrun evidence.
 
+## Optional no-signal import-barrier feasibility
+
+`--scenario import-barrier-feasibility-v1` requires a distinct **version 7**
+execution gate with only `owned-import-advisory-lock` and
+`scoped-import-wait-observation` authorities, in that order. It replaces only the
+import step in the full 63-epoch oracle/export/readback/Quit/reopen workflow. It
+does not signal, interrupt, invoke root fault controls, issue SQL shutdown/KILL,
+write scientific data, change production code, or qualify recovery. Passing two
+fresh native repetitions may support a separately reviewed future fault proposal;
+it never grants permission to execute that proposal.
+
+The gate additionally hashes `tools/organization_import_barrier.py`,
+`desktop/e2e/organization-import-barrier.cjs`, and the inert decoding/runtime
+admission dependency `desktop/e2e/organization-writer-control.cjs`. No writer
+control is instantiated. `feasibility_prerequisites` binds exactly two `mask`
+and two `writer` receipt references (`path`, `sha256` each): all sixteen checks,
+both ordinary exits, exact candidate/bundle/fixture, distinct homes and projects
+must have passed. Missing prerequisites block preflight before any clone/launch.
+Require matching harness commits within each pair, distinct process sessions,
+and complete ordinary retirement and exit evidence. Revalidate these hashes and
+the source pins at launch, readback and immutability. Require the existing sealed
+bb69c7ec managed package and observation policy before cloning and both launches.
+Cold reopen retains the v2 document and trace checks. The import_barrier fields are
+
+- `schema_version: 1`, `source_sha256` matching the sealed donor-free original H5;
+- `source_runtime`, the existing separate Python 3.11.13/psutil 7.2.2 descriptor
+  with executable, pyvenv and complete package-file hashes;
+- `driver`: name `pymysql`, version `1.2.3`, canonical package `root`, complete
+  `.py/.so/.dylib` `files` map, dist-info `metadata` and `metadata_sha256`, and
+  `absent_optional_modules: ["cryptography", "nacl"]`;
+- `hold_seconds: 20`, `witness_seconds: 10`,
+  `lock_name: "recording_workspace_import"`,
+  `wait_query: "SELECT GET_LOCK('recording_workspace_import', 30)"`,
+  `wait_state: "User lock"`, and `driver_init_sql: ["SET NAMES utf8mb4"]`.
+
+The pinned unmodified driver emits the one approved connection-local charset
+statement during handshake. It receives `autocommit=None`, no initialization
+command, no SQL mode, default file or selected database. Authentication requiring
+absent optional support fails; no retry/subclass/fallback is permitted. The
+remaining fixed SQL is server/connection identity, GET_LOCK with timeout zero,
+IS_USED_LOCK, RELEASE_LOCK and endpoint-filtered processlist reads only.
+MySQL 8.4 documents the admitted `User lock` state in
+[General Thread States](https://dev.mysql.com/doc/refman/8.4/en/general-thread-states.html).
+The candidate's `--skip-name-resolve` is required; hostname aliases and any other
+wait-state literal fail rather than being inferred.
+
+The external source helper runs with isolated import flags and no bytecode writes,
+an owned cwd/HOME/preferences, private pipes, nonce and strict sequence. The actual
+root service command is the bundled interpreter, `-B`, the bound desktop script,
+and closed options including `--host 127.0.0.1`. The project monitor uses that
+interpreter and script without `-B` or `--host`, with its exact project path and
+required positive `--ready-fd`. These distinct shapes follow the production
+supervisor and monitor constructors. Isolation reads each actual process's HOME
+and optional preferences override; only an absent override resolves to that
+observed HOME's `.rieke-os`. A present empty, relative or foreign override fails.
+Source controls exercise the real supervisor start method over inert surfaces
+and the monitor's actual command expression; they do not launch either process.
+The actual UI import is submitted only after its exact owned database connection holds the
+advisory lock and acknowledges positive IS_USED_LOCK ownership. The helper binds
+the scientific child's PID/birth/executable/UID/parent/full expected command,
+source hash, progress and project/session to its established TCP endpoint and one
+exact waiting SQL row. It rechecks identities around that witness. Child/monitor
+open lease descriptors plus nonblocking lock denial are corroboration only:
+`child_kernel_lock_ownership_proven` is always false.
+
+The ten-second witness cutoff and twenty-second release cap begin conservatively
+before lock acquisition. Release occurs immediately after witnessing, before
+readbacks. An independent timer closes only the helper's own TCP socket at the
+cap; deadline closure is failed evidence, never confirmed SQL release or a
+real-time scheduling guarantee. EOF, authentication, observation, pipe and release
+failures remain failures. The helper never controls the app, importer or database
+process lifetime.
+
+Normal UI Quit requires actual terminal complete/committed import, the witnessed
+child's absence and the live owned monitor. Lease acquirability is deliberately
+not required while that monitor holds it. Uncertain helper release, child identity
+or completion retains the live owned fixture and records failed cleanup; ordinary
+Quit is not attempted. Socket-only instrumentation disconnection does not stop
+those processes. Cleanup registration remains blocked until all owned resources
+have independently exited. Source controls in
+`python/tests/test_organization_import_barrier.py` and
+`desktop/tests/organization-import-barrier.test.cjs` use doubles and do not prove
+Darwin visibility, native timing, authentication, actual waiting or recovery.
+
 Start with root AGENTS and `docs/dev/releasing-rieke-os.md`,
 `docs/dev/macos-compatibility.md` and existing ownership rules. Do not change
 product runtime, source profile, guard catalog, security policy or cleanup logic
@@ -248,7 +332,7 @@ membership expectations remain unchanged.
 ## Managed database identity observation
 
 For the reviewed bb69c7ecc26a7db78d6192bedef2009fa41c051d package only,
-managed organization gates 2, 3, 4, 5 and 6 may observe the production database
+managed organization gates 2, 3, 4, 5, 6 and 7 may observe the production database
 identity read. The opt-in requires the pinned inventory, supervisor source
 and reviewed app.asar, plus matching candidate and packaged bytes of
 workspace_desktop.py and workspace_native_mysql.py. This rule grants no
@@ -395,7 +479,7 @@ environment values, argv or raw exception text. The inert
 `organization-environment-policy.test.cjs` controls exercise these distinctions;
 they do not establish the cause of an earlier failed native observation.
 
-During work on managed bb69c7ec gates 2, 3, 4, 5 and 6, each ownership probe
+During work on managed bb69c7ec gates 2, 3, 4, 5, 6 and 7, each ownership probe
 enumerates the process list once. Keep a private frozen copy of each
 discovery record, including records seen before their parents. Resolve
 descendants against that same census until the graph stops growing.
@@ -456,7 +540,7 @@ or helper admission.
 
 The one observation exception to ordinary Python HOME and preferences
 applies only during work in the pinned managed bb69c7ec generation on gates
-2, 3, 4, 5 and 6. The startup ABI check in workspace_trace_native.py uses an empty
+2, 3, 4, 5, 6 and 7. The startup ABI check in workspace_trace_native.py uses an empty
 environment. Require an empty dictionary on the first successful syscall
 without a preceding denial, plus exactly the empty raw Darwin psutil
 environment string. A missing HOME alone is insufficient. An ordinarily
@@ -492,7 +576,7 @@ temporary-directory prefix. It reads only owned service/runtime descriptors, not
 native-credentials.json. Socket files must disappear on normal shutdown; the
 empty private socket directory may remain as production normally leaves it.
 
-For the hash-pinned bb69c7ec package and managed gates 2, 3, 4, 5 and 6 only,
+For the hash-pinned bb69c7ec package and managed gates 2, 3, 4, 5, 6 and 7 only,
 successful live native socket verification also seals a same-sweep inventory
 of bundled mysqld, its project Python, the root Python service and anchored
 Electron. Verify both active service registries, the single bound deferred
@@ -657,7 +741,7 @@ restored hidden project rail is exposed only through its visible Show sidebar
 control before checking that name. Exact project/session readiness and native
 socket ownership still precede subsequent navigation and scientific reads.
 
-On version 2 baseline and version 4 writer reopen, bind the new service session before attaching
+On version 2 baseline, version 4 writer and version 7 feasibility reopen, bind the new service session before attaching
 the first renderer observer. Before Project overview, protocol, Inspect, Split
 tree, Next Epochs page and epoch focus, and again after painting, require 400 ms
 of stable observed request sequence after all initiated renderer traces finish
