@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import select
 import signal
+import struct
 import sys
 import time
 from contextlib import closing
@@ -117,6 +118,37 @@ def _check_wait(barrier, witness):
                                                base.WAIT_STATE, base.WAIT_QUERY),), 'child_wait_changed')
 
 
+def _descriptor(world, child, proof, expected):
+    """Darwin arm64 SDK sys/proc_info.h, vnode_fdinfo.pvi.vi_stat."""
+    require(sys.platform == 'darwin' and world.lease_stat() == world.lease_identity, 'lease_changed')
+    lib = ct.CDLL('/usr/lib/libproc.dylib')
+    vnode = ct.create_string_buffer(176)
+    size = lib.proc_pidfdinfo(child.pid, proof['child_fd'], 1, vnode, ct.sizeof(vnode))
+    require(size == ct.sizeof(vnode), 'lease_descriptor_incomplete')
+    dev, mode, links, ino, uid = struct.unpack_from('=IHHQI', vnode, 24)
+    require((str(dev), str(ino), mode, links, uid) ==
+            (proof['device'], proof['inode'], 0o100000 | proof['mode'], 1, os.getuid()), 'lease_vnode')
+    # PROC_ALL_PIDS, exact path. Never infer absence from a partial buffer.
+    holders = (ct.c_int * 128)()
+    count = lib.proc_listpidspath(1, 0, os.fsencode(world.lease), 0, holders, ct.sizeof(holders))
+    require(0 < count < ct.sizeof(holders) and count == len(expected)*ct.sizeof(ct.c_int)
+            and set(holders[:len(expected)]) == expected, 'lease_census')
+    require(world.lease_stat() == world.lease_identity and child.is_running()
+            and child.pid == world.last_child['pid']
+            and base.kernel_birth(child) == world.last_child['kernel_created'], 'lease_child_changed')
+
+
+def _channel(pipe):
+    require(not pipe.buffer and not pipe.selector.select(0), 'controller_channel')
+
+
+def _endpoint(child, world, witness):
+    sockets = [(c.laddr.ip, c.laddr.port, c.raddr.ip, c.raddr.port)
+               for c in child.net_connections(kind='tcp') if c.raddr
+               and c.raddr.port == witness['child_endpoint'][3] and c.status == world.psutil.CONN_ESTABLISHED]
+    require(sockets == [tuple(witness['child_endpoint'])], 'child_endpoint_changed')
+
+
 def _sole_holder(world, app, child, db, proof):
     lease = world.lease
     require(world.lease_stat() == world.lease_identity, 'lease_changed')
@@ -159,11 +191,13 @@ def _after_exit(barrier, witness, job, deadline):
             and base.kernel_birth(db) == world.runtime['process_created'] and db.cmdline() == world.runtime['argv'],
             'orphan_identity')
     require(base.file_bytes(world.project/'database/native-runtime.json') == world.runtime_bytes, 'database_changed')
-    require(tuple(witness['child_endpoint']) in [(c.laddr.ip,c.laddr.port,c.raddr.ip,c.raddr.port)
-            for c in child.net_connections(kind='tcp') if c.raddr and c.status == world.psutil.CONN_ESTABLISHED],
-            'child_endpoint_changed')
+    _endpoint(child, world, witness)
     _check_wait(barrier, witness)
+    _descriptor(world, child, witness['lease'], {child.pid})
     _sole_holder(world, app, child, db, witness['lease'])
+    child = world.process({**witness['child'], 'executable':binding['monitor']['executable']}, 1)
+    _descriptor(world, child, witness['lease'], {child.pid})
+    _endpoint(child, world, witness)
     _check_wait(barrier, witness)
     require(time.monotonic() < deadline, 'post_deadline')
     return dict(monitor_pid=witness['monitor_pid'], child_pid=child.pid, database_pid=db.pid,
@@ -171,7 +205,7 @@ def _after_exit(barrier, witness, job, deadline):
                 child_connection_id=witness['child_connection_id'], child_fd=witness['lease']['child_fd'],
                 post_seconds=barrier.elapsed(), monitor_absent=True, recovery_required=True,
                 child_reparented=True, database_reparented=True, exclusive_probe_denied=True,
-                sole_owned_holder=True, wait_state=base.WAIT_STATE)
+                sole_owned_holder=True, descriptor_verified=True, wait_state=base.WAIT_STATE)
 
 
 def _interrupt(barrier, path, proof, job, original, parent_still_owned):
@@ -199,6 +233,8 @@ def _interrupt(barrier, path, proof, job, original, parent_still_owned):
         require(identity == proof['child'] and list(endpoint) == proof['child_endpoint'], 'renew_child')
         require(world.lease_witness(child, monitor) == proof['lease'], 'renew_lease')
         require({p.pid for p in monitor.children()} == {db.pid, child.pid}, 'unexpected_monitor_children')
+        _descriptor(world, child, proof['lease'], {child.pid, monitor.pid})
+        _endpoint(child, world, proof)
         world.identities()
         _check_wait(barrier, proof)
         token = _token_for_monitor(world)
@@ -224,7 +260,7 @@ def recover(barrier, path, witness, job, token, parent_still_owned):
             not released['deadline_expired'] and released['release_elapsed_seconds'] < 20, 'release_unconfirmed')
     barrier.world.d2_release_confirmed = True
     parent_still_owned()
-    retired = retirement.retire(barrier.world, job, witness['child'], time.monotonic()+105)
+    retired = retirement.retire(barrier.world, job, witness['child'], time.monotonic()+105, parent_still_owned)
     return dict(release=released, fault=fault, retirement=retired)
 
 
@@ -251,6 +287,7 @@ def execute(args, reader, writer):
                 and parent.uids().real == os.getuid() and parent.status() != psutil.STATUS_ZOMBIE, 'controller_identity')
         require(os.getcwd() == str(fixture) and os.environ.get('HOME') == str(fixture / 'home'), 'helper_isolation')
         def parent_still_owned():
+            _channel(pipe)
             current = psutil.Process(controller['pid'])
             require(os.getppid() == controller['pid'] and current.create_time() == controller['created']
                     and str(Path(current.exe()).resolve()) == controller['executable'] and current.uids().real == os.getuid()

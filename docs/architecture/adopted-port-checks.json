@@ -973,7 +973,7 @@
           "file": "tools/organization_interrupted_recovery.py",
           "allow": [
             "argparse", "contextlib", "ctypes", "datetime", "fcntl", "json", "os", "pathlib", "re",
-            "select", "signal", "sys", "time", "organization_import_barrier", "organization_recovery_retirement",
+            "select", "signal", "struct", "sys", "time", "organization_import_barrier", "organization_recovery_retirement",
             "tools.organization_import_barrier", "tools.organization_recovery_retirement"
           ],
           "require": ["organization_import_barrier", "organization_recovery_retirement"]

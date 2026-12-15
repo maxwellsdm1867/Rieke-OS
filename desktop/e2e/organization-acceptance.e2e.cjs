@@ -1199,7 +1199,7 @@ class Acceptance {
         const recoveryJob={job_uuid:job.job_uuid,owner_run_id:job.owner_run_id,source_sha256:witness.source_sha256};
         this.receipt.recovery_job=recoveryJob;
         await this.write();
-        await this.owner.armRecovery(binding,witness.child,witness.job_uuid);
+        await this.owner.armRecovery(binding,witness.child,witness.job_uuid,this.barrierControl);
         this.assertActive();
         assert.deepEqual(this.receipt.failures,[]);
         const recovered=await this.barrierControl.recover();

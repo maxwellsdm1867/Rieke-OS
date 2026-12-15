@@ -47,7 +47,7 @@ function fixture(change=()=>{}) {
     witness:{state:'witnessed',witness},
     recover:{state:'recovered',release,fault:{...shared,monitor_pid,child_pid:child.pid,child_connection_id:8,child_fd:3,
       claim_sha256:hash('claim'),decision_seconds:5.1,post_seconds:6,monitor_absent:true,recovery_required:true,
-      child_reparented:true,database_reparented:true,exclusive_probe_denied:true,sole_owned_holder:true,wait_state:'User lock'},
+      child_reparented:true,database_reparented:true,exclusive_probe_denied:true,sole_owned_holder:true,descriptor_verified:true,wait_state:'User lock'},
       retirement:{...shared,progress_sha256:hash('progress'),monitor_job_sha256:hash('monitor'),
         child_absent:true,lease_acquired:true,authorization_status:409,drain_status:409,clean_shutdown:true,
         database_absent:true,stale_service_removed:true}}
@@ -102,6 +102,7 @@ for(const [label,patch] of Object.entries({
   'prior child':r=>{r.fault.child_pid++;},
   'unbound child lease':r=>{r.fault.child_fd++;},
   'foreign waiter':r=>{r.fault.child_connection_id++;},
+  'unverified descriptor':r=>{delete r.fault.descriptor_verified;},
   'ambiguous lease':r=>{r.fault.sole_owned_holder=false;},
   'monitor present':r=>{r.fault.monitor_absent=false;},
   'reparent uncertainty':r=>{r.fault.database_reparented=false;},

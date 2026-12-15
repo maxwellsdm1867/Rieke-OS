@@ -40,7 +40,7 @@ function recovered(row,witness) {
     child_connection_id:witness.child_connection_id,child_fd:witness.lease.child_fd,
     claim_sha256:fault.claim_sha256,decision_seconds:fault.decision_seconds,post_seconds:fault.post_seconds,
     monitor_absent:true,recovery_required:true,child_reparented:true,database_reparented:true,
-    exclusive_probe_denied:true,sole_owned_holder:true,wait_state:'User lock'});
+    exclusive_probe_denied:true,sole_owned_holder:true,descriptor_verified:true,wait_state:'User lock'});
   digest(retirement.progress_sha256);digest(retirement.monitor_job_sha256);
   assert.notEqual(retirement.progress_sha256,retirement.monitor_job_sha256);
   assert.deepEqual(retirement,{...common,progress_sha256:retirement.progress_sha256,

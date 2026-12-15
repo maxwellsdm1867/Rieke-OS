@@ -1286,6 +1286,36 @@ def require_metadata(process, item, ancestors=None):
             prior_pid=item['pid'] in prior_pids, prior_parent_pid=item['ppid'] in prior_pids)
         raise AssertionError('Missing owned executable: ' + json.dumps(detail, sort_keys=True, separators=(',', ':')))
 
+# Capture the short-lived bundled version query immediately. This is only
+# a candidate until the same census proves retirement lineage and absence.
+def version_snapshot(discovery, item, exe):
+    helper = recovery['helper']
+    assert recovery.get('seals') and item['exe'] == exe
+    runtime = os.path.join(bundle, 'Contents/Resources/runtime')
+    assert exe in [os.path.join(runtime, 'mysql/bin', name) for name in ('mysqld', 'mysql', 'mysqldump')]
+    assert item['create_time'] >= helper['created'] and item['ppid'] == helper['pid']
+    def fresh():
+        proc = psutil.Process(item['pid'])
+        assert proc._ident == discovery._ident and proc.create_time() == item['create_time']
+        assert proc.ppid() == helper['pid'] and proc._proc.exe() == exe
+        assert proc.uids().real == proc.uids().effective == os.getuid()
+        assert proc.status() in ('running','sleeping','idle')
+        assert proc.cmdline() == [exe, '--no-defaults', '--version']
+        return proc
+    current = fresh()
+    env = current.environ()
+    assert env.get('HOME') == home and env.get('RIEKE_PREFERENCES_DIR') == preferences
+    assert env.get('RIEKE_DESKTOP_RUNTIME') == runtime
+    # subprocess.run inherits the source helper's anonymous stdin socketpair.
+    import socket
+    for connection in current.net_connections(kind='all'):
+        assert connection.family == socket.AF_UNIX and not connection.laddr and not connection.raddr
+        assert connection.status != psutil.CONN_LISTEN
+    fresh()
+    return dict(pid=item['pid'], ppid=item['ppid'], created=item['create_time'], executable=exe,
+        isolation=dict(HOME=home, RIEKE_PREFERENCES_DIR=preferences), ports=[], listeners=[], sockets=[])
+
+version_row = None
 rows = []
 missing_quit_row = None
 project_child_seen = False
@@ -1297,10 +1327,15 @@ for process, item in scan():
             assert missing_quit_row is None
             missing_quit_row = item.copy()
             continue
+        if recovery and item['ppid'] == recovery['helper']['pid']:
+            require_metadata(process, item)
         exe = os.path.realpath(item['exe'] or '')
         if item['pid'] != os.getpid() and exe.startswith(bundle + os.sep):
             if census is not None:
                 require_metadata(process, item)
+            if recovery and item['ppid'] == recovery['helper']['pid']:
+                assert version_row is None
+                version_row = version_snapshot(process, item, exe)
             rows.append(discovered_row(process, item, exe))
     except psutil.NoSuchProcess:
         if census is not None:
@@ -1432,10 +1467,41 @@ def recovery_inventory(live, anchors):
             assert prior[role] == seals[role]
         if adopted:
             anchors.add(pid)
+    # Only the witnessed source helper may own the three sequential checks
+    # in workspace_mysql_runtime._probe. It never anchors other descendants.
+    helper = recovery['helper']
+    pid = helper['pid']
+    if not prior or version_row:
+        current = psutil.Process(pid)
+        discovery, item = census[pid]
+        assert current._ident == discovery._ident and current._ident[1] > 0
+        assert current.create_time() == item['create_time'] == helper['created']
+        assert current.ppid() == item['ppid'] == os.getppid() == helper['parent']
+        assert current._proc.exe() == item['exe'] == helper['executable']
+        assert current.status() in ('running','sleeping','idle')
+        assert current.uids().real == current.uids().effective == os.getuid()
+        assert current.cmdline() == helper['argv'] and current.cwd() == os.path.dirname(home)
+        env = current.environ()
+        assert env.get('HOME') == home and env.get('RIEKE_PREFERENCES_DIR') == preferences
+        seals['helper'] = current._ident[1]
+    else:
+        seals['helper'] = prior['helper']
+    if prior:
+        assert prior['helper'] == seals['helper']
+    if version_row:
+        assert prior and orphaned and 'child' not in seals and 'database' in seals
+        probe = version_row['pid']
+        assert live[probe] == version_row and version_row['ppid'] == pid
+        assert not any(item['ppid'] == probe for _, item in census.values())
+        anchors.add(probe)
     return seals
 
 result = []
 for process, item, exe, operation in rows:
+    if version_row and item['pid'] == version_row['pid']:
+        assert not operation
+        result.append(version_row)
+        continue
     if item['pid'] in python_snapshots:
         result.append(python_snapshots.pop(item['pid'])[1])
         continue
@@ -1925,7 +1991,23 @@ class OwnedProcesses {
         if(!permit.seals)assert.ok(row);
         else if(row)assert.deepEqual(recovery[role],permit.seals[role]);
       }
-      if(permit.seals)assert.equal(recovery.reaper,permit.seals.reaper);
+      assert.ok(Number.isFinite(recovery.helper)&&recovery.helper>0);
+      if(permit.seals){
+        assert.equal(recovery.helper,permit.seals.helper);
+        assert.equal(recovery.reaper,permit.seals.reaper);
+      }
+      const versions=rows.filter(r=>r.ppid===permit.helper.pid);
+      assert.ok(versions.length<=1);
+      for(const row of versions){
+        assert.ok(permit.seals&&!recovery.monitor&&!recovery.child&&recovery.database&&!this.#retired);
+        const names=['mysqld','mysql','mysqldump'];
+        assert.equal(path.dirname(row.executable),path.dirname(permit.database.executable));
+        const index=names.indexOf(path.basename(row.executable));
+        assert.ok(index>=0&&(!permit.lastVersion||index>permit.lastVersion.index||
+          (index===permit.lastVersion.index&&permit.lastVersion.pid===row.pid)));
+        assert.ok(!row.ports.length&&!row.sockets.length&&!row.listeners.length&&!rows.some(r=>r.ppid===row.pid));
+        permit.lastVersion={index,pid:row.pid};
+      }
       permit.seals=recovery; // A missing role can never return.
     }
     this.maintenanceAbsences.push(...result.maintenance_absences);
@@ -2056,7 +2138,7 @@ class OwnedProcesses {
     if(this.mysqlInventory)assert.deepEqual(this.mysqlInventory,sealed);
     this.mysqlInventory=sealed;
   }
-  async armRecovery(binding,child,jobUuid){
+  async armRecovery(binding,child,jobUuid,control){
     if(this.pending)await this.pending;
     assert.ok(this.#recoveryEnabled&&!this.#recovery&&this.maintenance&&this.observationPhase==='work');
     assert.deepEqual(this.errors,[]);
@@ -2084,6 +2166,23 @@ class OwnedProcesses {
       child.created>=permit.database.created&&Number.isFinite(child.kernel_created)&&child.kernel_created>0);
     permit.child={pid:child.pid,created:child.created,kernel_created:child.kernel_created,ppid:permit.monitor.pid,executable:python};
     assert.equal(new Set([permit.app,permit.root,permit.monitor,permit.child,permit.database].map(r=>r.pid)).size,5);
+    const {identity,helperAnchor,pin,fixtureRoot,projectPath,projectUuid}=control;
+    assert.equal(control.gate.version,8);assert.equal(control.gate.scenario,'interrupted-import-recovery-v1');
+    assert.deepEqual(control.binding,binding);assert.deepEqual(control.scientificChild,child);
+    assert.equal(control.job.job_uuid,jobUuid);assert.equal(control.closed,false);
+    assert.equal(fixtureRoot,path.dirname(this.home));assert.equal(projectPath,this.mysqlInventory.project);
+    assert.equal(projectUuid,this.mysqlInventory.projectUuid);
+    assert.equal(identity.pid,control.child.pid);assert.equal(identity.uid,process.getuid());
+    assert.equal(identity.parent,process.pid);assert.equal(identity.executable,pin.python_realpath);
+    assert.deepEqual(helperAnchor,{pid:identity.pid,created:identity.created,parent:process.pid,identity_verified:true});
+    assert.ok(Number.isInteger(identity.pid)&&identity.pid>1&&identity.created>0&&identity.created<=child.created);
+    assert.ok(![permit.app,permit.root,permit.monitor,permit.child,permit.database].some(r=>r.pid===identity.pid));
+    const argv=[pin.python,'-I','-B','-X','pycache_prefix='+path.join(fixtureRoot,'barrier-bytecode'),
+      path.join(control.harnessRoot,'tools/organization_interrupted_recovery.py'),'recover-interrupted-import',
+      '--gate',control.gatePath,'--fixture-root',fixtureRoot,'--project-root',projectPath,
+      '--project-uuid',projectUuid,'--deadline-utc',new Date(control.deadline).toISOString()];
+    assert.deepEqual(control.child.spawnargs,argv);
+    permit.helper={pid:identity.pid,created:identity.created,parent:identity.parent,executable:identity.executable,argv};
     this.#recovery=permit;
     try{
       await this.capture();

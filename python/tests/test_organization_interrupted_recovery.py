@@ -49,7 +49,7 @@ class RecoveryTests(unittest.TestCase):
                      c_int=d.ct.c_int, byref=d.ct.byref)
         self.admit=d.admit
         self.stack.enter_context(patch.multiple(d, select=self.fake, ct=fake_ct, _token_for_monitor=self.token_check,
-                                  _after_exit=self.after, admit=Mock(), _check_wait=Mock()))
+                                  _after_exit=self.after, _descriptor=Mock(), _endpoint=Mock(), admit=Mock(), _check_wait=Mock()))
 
     def act(self):
         return d._interrupt(self.b, self.path, self.proof, self.job, self.token, self.owned)
@@ -101,6 +101,27 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(d.base.Refused,'exit_notice'): self.act()
         self.after.assert_not_called()
 
+    def test_closed_or_extra_input_before_delivery(self):
+        with tempfile.TemporaryFile() as writer:
+            reader, sender = os.pipe()
+            with os.fdopen(reader, 'rb') as incoming:
+                pipe = d.base.Pipe(incoming, writer, d.time.monotonic()+1)
+                self.addCleanup(pipe.selector.close)
+                with os.fdopen(sender,'wb'):
+                    d._channel(pipe)
+                    pipe.buffer.extend(b'extra')
+                    with self.assertRaisesRegex(d.base.Refused,'controller_channel'): d._channel(pipe)
+                    pipe.buffer.clear()
+                count = 0
+                def still_alive():
+                    nonlocal count
+                    count += 1
+                    if count == 2: d._channel(pipe)
+                self.owned.side_effect=still_alive
+                with self.assertRaisesRegex(d.base.Refused,'controller_channel'): self.act()
+                self.assertEqual(count,2)
+                self.send.assert_not_called()
+
     def test_parent_failure(self):
         self.owned.side_effect=ValueError
         with self.assertRaises(ValueError): self.act()
@@ -141,7 +162,7 @@ class PostExitTests(unittest.TestCase):
         w.lease_stat.return_value = {}
         w.psutil.pid_exists.return_value=False
         w.psutil.CONN_ESTABLISHED='ok'
-        w.process.side_effect = [self.app,self.child,self.db]
+        w.process.side_effect = [self.app,self.child,self.db,self.child]
         self.b=Mock(world=w)
         self.b.query.return_value=((9,'127.0.0.1:3','root','Query',d.base.WAIT_STATE,d.base.WAIT_QUERY),)
         self.proof=dict(monitor_pid=81,child=dict(kernel_created=43),child_endpoint=['a',3,'b',4],
@@ -150,6 +171,7 @@ class PostExitTests(unittest.TestCase):
             monitor_absent=True, recovery_required=True,monitor_pid=81)))
         stack.enter_context(patch.object(d.base,'file_bytes',return_value=b'{}'))
         stack.enter_context(patch.object(d.base,'kernel_birth',side_effect=[43,42]))
+        self.descriptor=stack.enter_context(patch.object(d,'_descriptor'))
         self.lock=stack.enter_context(patch.object(d.fcntl,'flock',side_effect=BlockingIOError))
 
     def observe(self):
@@ -175,3 +197,32 @@ class PostExitTests(unittest.TestCase):
         self.b.world.psutil.pid_exists.return_value=True
         with self.assertRaisesRegex(d.base.Refused,'monitor_present'): self.observe()
         self.lock.assert_not_called()
+
+
+class DescriptorTests(unittest.TestCase):
+    def test_vnode_and_census(self):
+        child=Mock(pid=83)
+        w=Mock(last_child=dict(pid=83,kernel_created=43),lease=Path('/toy'),lease_identity={})
+        w.lease_stat.return_value={}
+        proof=dict(device='4',inode='11',mode=0o600,child_fd=7)
+        lib=Mock()
+        def inspect(pid,fd,flavor,buf,size):
+            self.assertEqual((pid,fd,flavor,size),(83,7,1,176))
+            d.struct.pack_into('=IHHQI',buf,24,4,0o100600,1,11,os.getuid())
+            return 176
+        def holders(kind,info,path,flags,rows,size):
+            rows[0]=83
+            return 4
+        lib.proc_pidfdinfo.side_effect=inspect
+        lib.proc_listpidspath.side_effect=holders
+        with patch.object(d.sys,'platform','darwin'),patch.object(d.ct,'CDLL',return_value=lib),patch.object(d.base,'kernel_birth',return_value=43):
+            d._descriptor(w,child,proof,{83})
+            with self.assertRaisesRegex(d.base.Refused,'lease_vnode'):
+                d._descriptor(w,child,dict(proof,inode='12'),{83})
+            with self.assertRaisesRegex(d.base.Refused,'lease_census'):
+                d._descriptor(w,child,proof,{81,83})
+            lib.proc_pidfdinfo.side_effect=None
+            for n in [0,-1,175]:
+                lib.proc_pidfdinfo.return_value=n
+                with self.assertRaisesRegex(d.base.Refused,'incomplete'):
+                    d._descriptor(w,child,proof,{83})

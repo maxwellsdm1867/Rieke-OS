@@ -110,7 +110,15 @@ class RetirementTests(unittest.TestCase):
         self.w.d2_release_confirmed = True
 
     def finish(self):
-        return retire.retire(self.w, self.job, self.child, self.deadline)
+        return retire.retire(self.w, self.job, self.child, self.deadline, lambda: None)
+
+    def test_controller_gone_before_shutdown(self):
+        self.notice()
+        check = Mock(side_effect=[None, barrier.Refused('controller_channel')])
+        with self.assertRaisesRegex(barrier.Refused, 'retirement_database'):
+            retire.retire(self.w, self.job, self.child, self.deadline, check)
+        self.stop.assert_not_called()
+        self.assertEqual(check.call_count, 2)
 
     def test_ordered_retirement(self):
         self.notice()

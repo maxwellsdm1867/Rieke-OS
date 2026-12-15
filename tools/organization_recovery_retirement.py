@@ -401,7 +401,7 @@ def _production_stop(w):
         del os.environ['RIEKE_DESKTOP_RUNTIME']
 
 
-def _retire_database(w, job, child, digest, deadline):
+def _retire_database(w, job, child, digest, deadline, parent_still_owned):
     state = w._d2_retirement
     dbdir = w.project / 'database'
     expected = int(w.lease_identity['device']), int(w.lease_identity['inode'])
@@ -416,6 +416,7 @@ def _retire_database(w, job, child, digest, deadline):
             with _exclusive(dbdir / 'native.lock', state['native_lock']):
                 _check(w.lease_stat() == w.lease_identity)
             _check(_remaining(deadline) > 40)
+            parent_still_owned()
             _check(stop(w.project) is True)
         _root(w)
         owner = w.read(dbdir / 'native-owner.json')
@@ -433,7 +434,7 @@ def _retire_database(w, job, child, digest, deadline):
     _remaining(deadline)
 
 
-def retire(world, job, child, deadline):
+def retire(world, job, child, deadline, parent_still_owned):
     """One post-release refusal, terminal and database sequence. Fail closed."""
     w = world
     with _stage('release'):
@@ -446,12 +447,13 @@ def retire(world, job, child, deadline):
         _root(w)
         _database(w)
     with _stage('refusals'):
+        parent_still_owned()
         _refusals(w, deadline)
     with _stage('completion'):
         _await_child(w, child, deadline)
         digest = _completion(w, job, child)
     with _stage('database'):
-        _retire_database(w, job, child, digest, deadline)
+        _retire_database(w, job, child, digest, deadline, parent_still_owned)
         state['phase'] = 'retired'
         return dict(job_uuid=job['job_uuid'], progress_sha256=digest, monitor_job_sha256=state['job_hash'],
                     child_absent=True, lease_acquired=True, authorization_status=409, drain_status=409,

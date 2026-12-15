@@ -1682,7 +1682,11 @@ A prior run, this document and a passing source suite confer no authority.
 Before 10 seconds of advisory lock ownership, verify one accepted synthetic job,
 its waiting child connection, inherited lease and process ancestry. Seal the
 monitor's Darwin audit token, consume the gate once, repeat the checks and
-request SIGTERM once for that monitor alone. No PID fallback or retry is allowed.
+request SIGTERM once for that monitor alone. Check the importer descriptor's
+device and inode and the exact process list for the lease before and after
+monitor exit. This corroborates the denied lock probe without assigning kernel
+lock ownership. Check the controller and open command pipe again immediately
+before delivery and database retirement. No PID fallback or retry is allowed.
 Require kernel exit notice, authenticated recovery state, monitor absence,
 verified adoption by launchd, continued child wait and denied exclusive lease
 before 18 seconds. Confirm lock release and connection closure before 20 seconds.
