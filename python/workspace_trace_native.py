@@ -251,6 +251,20 @@ def initialize_desktop_helper(runtime):
         return _INITIALIZER
 
 
+def prepare_project_trace_reader():
+    """Resolve optional native bindings once in the loaded project process.
+
+    No path, dataset or sample is opened. A previous child probe cannot supply
+    this process's ctypes bindings. Actual reads still verify their own file,
+    dataset layout, compressed chunks, epoch, stream and publication.
+    """
+    helper = _load_helper()
+    if helper is None:
+        return False
+    from workspace_trace_chunk_iteration import _binding
+    return _binding(helper) is not None
+
+
 @lru_cache(maxsize=1)
 def _load_helper():
     """Packaged helper or explicit development build; never compile on demand."""

@@ -7,7 +7,7 @@ export const MAX_WHOLE_TRACE_CHUNK_SAMPLES=100000;
 
 // Demand-read only the focused stream. Each transport read retains its existing
 // bounded contract; the complete array belongs to one mounted resource lifetime.
-export async function readWholeTrace({request,epochUuid,stream,readContext,sourceSha256,signal,window={start:0,count:stream.sample_count},maxChunkSamples=MAX_TRACE_SAMPLES}){
+export async function readWholeTrace({request,epochUuid,stream,readContext,sourceSha256,signal,background=false,window={start:0,count:stream.sample_count},maxChunkSamples=MAX_TRACE_SAMPLES}){
   const total=stream.sample_count;
   if(!Number.isSafeInteger(total)||total<1)throw Error('Invalid recorded sample count.');
   if(!Number.isSafeInteger(window.start)||!Number.isSafeInteger(window.count)||window.start<0||window.count<1||window.start+window.count>total)throw Error('Invalid recorded sample window.');
@@ -18,11 +18,15 @@ export async function readWholeTrace({request,epochUuid,stream,readContext,sourc
   const chunkSize=imported?MAX_TRACE_SAMPLES:maxChunkSamples;
   let first;
   const parts=[],end=window.start+window.count;
-  let batchEnabled=!imported&&maxChunkSamples===MAX_WHOLE_TRACE_CHUNK_SAMPLES&&window.start===0&&window.count===total;
+  // The background worker admits ordinary windows only, even for a single chunk.
+  let batchEnabled=!background&&!imported&&maxChunkSamples===MAX_WHOLE_TRACE_CHUNK_SAMPLES&&window.start===0&&window.count===total;
   const invalid=()=>{throw Error('Trace identity, sample rate, units or window does not match the request. No plot is shown.');};
   const matchesHeader=chunk=>traceResponseMatches(chunk,readContext)&&chunk?.epoch_uuid===epochUuid&&chunk?.stream_uuid===stream.uuid&&
     chunk.sample_rate>0&&Number.isFinite(chunk.sample_rate)&&chunk.decimated===false&&chunk.total_samples===total&&
     typeof chunk.source_sha256==='string'&&!!chunk.source_sha256&&(!sourceSha256||chunk.source_sha256===sourceSha256)&&
+    (readContext!=null||!Object.hasOwn(chunk,'read_context')&&!Object.hasOwn(chunk,'candidate_scope_revision')&&
+      (stream.sample_rate===undefined||chunk.sample_rate===stream.sample_rate)&&
+      (stream.units===undefined||chunk.units===stream.units))&&
     (!imported||chunk.source_sha256===readContext.source_sha256)&&
     (!(imported||prepared)||chunk.sample_rate===stream.sample_rate&&
       (typeof stream.units==='string'||stream.units===null)&&chunk.units===stream.units)&&
@@ -33,7 +37,7 @@ export async function readWholeTrace({request,epochUuid,stream,readContext,sourc
     const count=Math.min(chunkSize,end-start),chunks=batchEnabled?Math.min(10,Math.ceil((end-start)/chunkSize)):1;
     // Batches also carry single 20k–100k windows, so those use binary64 rather than JSON.
     const path=traceRequestPath(epochUuid,stream,{start,count},readContext)+(batchEnabled?`&chunks=${chunks}`:'');
-    const response=await request(path,{signal,...(batchEnabled?{headers:{Accept:TRACE_BINARY_TYPE}}:{})});
+    const response=await request(path,{signal,...(background?{background:true}:{}),...(batchEnabled?{headers:{Accept:TRACE_BINARY_TYPE}}:{})});
     signal?.throwIfAborted();
     const batch=Object.hasOwn(response??{},'windows');
     if(batch){
@@ -63,7 +67,10 @@ export async function readWholeTrace({request,epochUuid,stream,readContext,sourc
     else{values=new Float64Array(window.count);let at=0;for(const part of parts){values.set(part,at);at+=part.length;}}
   }else{
     // JSON fallback retains null gaps and exact existing values, without coercion.
-    values=new Array(window.count);let at=0;for(const part of parts)for(const value of part)values[at++]=value;
+    values=new Array(window.count);let at=0;for(const part of parts)for(const value of part){
+      if(value!==null&&!Number.isFinite(value))invalid();
+      values[at++]=value;
+    }
   }
   combineDecodedTraceStatistics(values,parts);
   return {...first,start:window.start,count:window.count,values};

@@ -159,3 +159,23 @@ test('cleared focus leaves an idle prepared shell rather than a perpetual naviga
   assert.equal(h.root.find(node=>node.type==='div'&&String(node.props.className).includes('prepared-trace-detail')).props['aria-busy'],true,'real pending focus still reports navigation loading');
  }finally{await h.close();}
 });
+
+test('Main keeps the empty canvas hidden without reading until a real row is selected',async()=>{
+  const h=await harness();
+  const main={retainTraceCanvas:true,traceReadContext:undefined,readContext:null};
+  try{
+    await h.render(null,null,{...main,resource:{loading:false}});
+    assert.equal(h.bases.length,1);
+    assert.equal(h.requests.length,0);
+    const viewer=()=>h.root.findByProps({'aria-label':'Recorded response viewer'});
+    assert.equal(viewer().props.inert,true);
+    await h.render(epoch,null,main);
+    assert.equal(viewer().props.inert,false);
+    assert.equal(h.bases.length,1);
+    assert.equal(h.requests.length,1);
+    await h.render(null,null,{...main,resource:{loading:false}});
+    assert.equal(h.requests[0].signal.aborted,true);
+    assert.equal(viewer().props.inert,true);
+    assert.equal(h.bases.length,1);
+  }finally{await h.close();}
+});

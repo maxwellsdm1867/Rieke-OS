@@ -37,12 +37,46 @@ export function finiteSegments(values){
   values.forEach((value,index)=>{if(typeof value==='number'&&Number.isFinite(value))current.push({index,value});else if(current.length){segments.push(current);current=[];}});
   if(current.length)segments.push(current);return segments;
 }
+// For dense binary samples locate the pixel boundaries once per column.
+// Correct the estimate with the same floating-point expression used below:
+// exact boundaries can round to either side, including fractional DPRs.
+function denseTraceIndices(values,width,columns){
+  const count=values.length,indices=[];
+  let first=0;
+  for(let col=0;col<columns;col++){
+    let end=count;
+    if(col+1<columns){
+      end=Math.ceil((col+1)/width*(count-1));
+      while(end<count&&Math.floor(end/(count-1)*width)<=col)end++;
+      while(end>first&&Math.floor((end-1)/(count-1)*width)>col)end--;
+    }
+    if(end<=first)continue;
+    let min=first,max=first;
+    for(let i=first;i<end;i++){
+      const v=values[i];
+      if(!Number.isFinite(v))return null; // Use the gap-aware path.
+      if(v<values[min])min=i;
+      if(v>values[max])max=i;
+    }
+    indices.push(first);
+    const lo=Math.min(min,max),hi=Math.max(min,max);
+    if(lo!==first&&lo!==end-1)indices.push(lo);
+    if(hi!==lo&&hi!==first&&hi!==end-1)indices.push(hi);
+    if(end-1!==first)indices.push(end-1);
+    first=end;
+  }
+  return indices;
+}
 // Display geometry only: exact source samples remain owned by the viewer.
 // Each physical pixel column retains its first/last and both extrema, emitted
 // in recorded time order. A missing sample always ends a connected segment.
 export function traceDisplaySegments(values,physicalWidth,{exact=false}={}){
   const count=values?.length||0,columns=Math.ceil(physicalWidth);
   const reduced=!exact&&Number.isFinite(physicalWidth)&&physicalWidth>0&&count>4*columns;
+  if(reduced&&values instanceof Float64Array){
+    const indices=denseTraceIndices(values,physicalWidth,columns);
+    if(indices)return [indices];
+  }
   const segments=[];
   let segment=[],column=-1,first=-1,last=-1,min=-1,max=-1;
   const flush=()=>{

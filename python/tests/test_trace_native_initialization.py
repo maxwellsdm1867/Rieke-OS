@@ -260,3 +260,22 @@ class DesktopInitializationOrderingTests(unittest.TestCase):
     def test_configuration_and_server_errors_close_probe(self):
         self.assertEqual(self.run_main('configuration'), ['validated', 'probe-started', 'probe-closed'])
         self.assertEqual(self.run_main('server'), ['validated', 'probe-started', 'launcher', 'server', 'probe-closed'])
+
+
+class ProjectTraceReaderTests(unittest.TestCase):
+    def test_project_prepares_bindings_without_dataset_or_sample_io(self):
+        helper = object()
+        with patch.object(native, '_load_helper', return_value=helper), \
+                patch('workspace_trace_chunk_iteration._binding', return_value=object()) as bind, \
+                patch.object(native, '_read_native', side_effect=AssertionError('No sample read')), \
+                patch('h5py.File', side_effect=AssertionError('No recording opens')):
+            self.assertTrue(native.prepare_project_trace_reader())
+            bind.assert_called_once_with(helper)
+
+    def test_unavailable_helper_and_unsupported_chunk_abi_remain_optional(self):
+        with patch.object(native, '_load_helper', side_effect=[None, object()]), \
+                patch('workspace_trace_chunk_iteration._binding', return_value=None) as bind:
+            self.assertFalse(native.prepare_project_trace_reader())
+            bind.assert_not_called()
+            self.assertFalse(native.prepare_project_trace_reader())
+            bind.assert_called_once()

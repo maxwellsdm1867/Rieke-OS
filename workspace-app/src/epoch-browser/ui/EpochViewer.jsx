@@ -1,7 +1,7 @@
 import {useTraceViewPreference} from '../../traces/traceViewPreference.jsx';
 import ScientificContext from '../../components/ScientificContext.jsx';
 import {frozenTreePresentationScope} from '../frozenReadContext.js';
-import {useState} from 'react';
+import {useRef,useState} from 'react';
 import {Activity,ArrowLeft,Tags,X,LoaderCircle,AlertTriangle} from 'lucide-react';
 import {useNavigationLoading,useDelayedLoading} from '../../components/NavigationLoading.jsx';
 import './EpochViewer.css';
@@ -46,8 +46,11 @@ function PreparedTraceDetail({resource,epoch,trace,heading,navigation,curation})
   </div>;
 }
 
-export default function EpochViewer({className='epoch-inspector-mode',ariaLabel='Epoch inspection',onKeyDown,toolbar,toolbarChildren,viewFilters,onViewFilters,filterRevision,filterDisabled=false,hideFilterControl=false,before,layout,designMode=false,builder,columnTree,treePane,resource={},epoch,targets=[],selectionActions=null,navigation,traceRevision,tracePreference:providedTracePreference,onTracePreference,readContext=null,traceReadContext=undefined,traceEpoch=null,traceRequested=true,inclusion,detailDisabled=false,onQC,tags,detailExtras,metadata}){
+export default function EpochViewer({mainDisplay=false,retainTraceCanvas=false,className='epoch-inspector-mode',ariaLabel='Epoch inspection',onKeyDown,toolbar,toolbarChildren,viewFilters,onViewFilters,filterRevision,filterDisabled=false,hideFilterControl=false,before,layout,designMode=false,builder,columnTree,treePane,resource={},epoch,targets=[],selectionActions=null,navigation,traceRevision,tracePreference:providedTracePreference,onTracePreference,readContext=null,traceReadContext=undefined,traceEpoch=null,traceRequested=true,inclusion,detailDisabled=false,onQC,tags,detailExtras,metadata}){
   const [tracePreference,setTracePreference]=useTraceViewPreference(providedTracePreference,onTracePreference);
+  const mainCanvas=useRef(null);
+  const list=treePane?.listProps;
+  const listProps=retainTraceCanvas&&list?.onFocus?{...list,onFocus:(uuid,row,page,plain)=>list.onFocus(uuid,row,page,plain?tracePreference:undefined,mainCanvas.current)}:list;
   const [previewOpen,setPreviewOpen]=useState(true);
   const [tagsOpen,setTagsOpen]=useState(false);
   const cellSelection=useTreeCellSelection(designMode&&!readContext?columnTree:null);
@@ -68,6 +71,8 @@ export default function EpochViewer({className='epoch-inspector-mode',ariaLabel=
   const curation=<><div className="curation-bar">{inclusion&&<EpochAnalysisInclusion epoch={epoch} {...inclusion}/>} {!designMode&&!layout.metadataOpen&&(!layout.treeOpen||treePane?.treeMode)&&tags}</div>
 {detailExtras}</>;
   const preparedShell=!designMode&&traceReadContext?.kind==='prepared_display'&&!(!readContext&&targets.length);
+  const keepCanvas=retainTraceCanvas&&!designMode&&!readContext&&traceReadContext===undefined&&!targets.length;
+  const readyTrace=<Trace key="inspector-trace" mainCanvas={keepCanvas?mainCanvas:null} mainDisplay={mainDisplay&&keepCanvas} resetInteractionOnEmpty={keepCanvas} viewPreference={tracePreference} onViewPreference={setTracePreference} epoch={traceReadContext===null?null:shownEpoch} revision={traceRevision} readContext={traceReadContext===undefined?readContext:traceReadContext}/>;
   const detail=preparedShell?<PreparedTraceDetail resource={displayResource} epoch={shownEpoch}
     trace={{viewPreference:tracePreference,onViewPreference:setTracePreference,revision:traceRevision,readContext:traceReadContext}}
     heading={shownEpoch&&<EpochDetailHeading epoch={shownEpoch} disabled={detailDisabled||!epoch||resource.loading} onQC={onQC}/>}
@@ -75,9 +80,9 @@ export default function EpochViewer({className='epoch-inspector-mode',ariaLabel=
     curation={<StableContent {...resource} scope={curationScope} data={epoch}>{curation}</StableContent>}/>:<StableContent {...displayResource} data={shownEpoch}>{!readContext&&!designMode&&targets.length?<SelectionOverview count={targets.length}/>:shownEpoch?<>
     {designMode?<div className="tree-preview-identity"><strong>{datedCellLabel(shownEpoch)}</strong><span>Epoch {shownEpoch.epoch_number??'—'} · {shownEpoch.start_time?.split(/[T ]/)[1]?.slice(0,8)||'Time not recorded'}</span></div>:<EpochDetailHeading epoch={shownEpoch} disabled={detailDisabled||!epoch||resource.loading} onQC={onQC}/>}
     {navigation&&!designMode&&<EpochNavigation {...navigation}/>}
-    <Trace viewPreference={tracePreference} onViewPreference={setTracePreference} epoch={traceReadContext===null?null:shownEpoch} revision={traceRevision} readContext={traceReadContext===undefined?readContext:traceReadContext}/>
+    {readyTrace}
     {independentTrace?<StableContent {...resource} scope={curationScope} data={epoch}>{curation}</StableContent>:curation}
-  </>:<Empty title="Choose an epoch">Select an epoch from the tree to inspect its response and metadata.</Empty>}</StableContent>;
+  </>:<><Empty title="Choose an epoch">Select an epoch from the tree to inspect its response and metadata.</Empty>{keepCanvas&&readyTrace}</>}</StableContent>;
   const valuesEpoch=metadata?.loadingPolicy?metadata.loadingPolicy.values.data:epoch;
   const metadataPanel=metadata&&<MetadataPanel {...metadata} epoch={metadata.loadingPolicy?.row||epoch} tags={tags} context={valuesEpoch&&<ScientificContext epoch={valuesEpoch}/>}/>;
   return <div className={`inspector ${className}`} tabIndex={0} aria-label={ariaLabel} onKeyDown={onKeyDown}>
@@ -85,7 +90,7 @@ export default function EpochViewer({className='epoch-inspector-mode',ariaLabel=
     {before}
     {selectionActions&&<EpochSelectionBar {...selectionActions} targets={targets} onTags={()=>{if(designMode){cellSelection.clear();setTagsOpen(true);}toolbar?.onTags?.();}} onClear={metadata?.onClearSelection}/>}
     <EpochBrowserLayout {...layout} editing={designMode} retainDetail
-      tree={designMode?<><nav className="tree-design-controls" aria-label="Tree editing"><button onClick={toolbar?.onBrowse}><ArrowLeft size={15}/> {treePane?.treeMode?'Back to split tree':'Back to epochs'}</button>{!previewOpen&&hasPreview&&<button aria-label="Show raw recording preview" onClick={()=>setPreviewOpen(true)}><Activity size={15}/></button>}<button aria-label="Show tree selection tags" aria-expanded={tagsOpen} onClick={()=>setTagsOpen(value=>!value)}><Tags size={15}/></button></nav>{treeTags}<TreeBuilder {...builder}/>{treePane?.selectionTools}</>:<EpochTreePane {...treePane} childrenInTree={false}>{!layout.metadataOpen&&<StableContent {...resource} className="stable-tag-dock" data={epoch}>{tags}</StableContent>}</EpochTreePane>}
+      tree={designMode?<><nav className="tree-design-controls" aria-label="Tree editing"><button onClick={toolbar?.onBrowse}><ArrowLeft size={15}/> {treePane?.treeMode?'Back to split tree':'Back to epochs'}</button>{!previewOpen&&hasPreview&&<button aria-label="Show raw recording preview" onClick={()=>setPreviewOpen(true)}><Activity size={15}/></button>}<button aria-label="Show tree selection tags" aria-expanded={tagsOpen} onClick={()=>setTagsOpen(value=>!value)}><Tags size={15}/></button></nav>{treeTags}<TreeBuilder {...builder}/>{treePane?.selectionTools}</>:<EpochTreePane {...treePane} listProps={listProps} childrenInTree={false}>{!layout.metadataOpen&&<StableContent {...resource} className="stable-tag-dock" data={epoch}>{tags}</StableContent>}</EpochTreePane>}
       detail={<><div hidden={!designMode} style={!designMode?{display:'none'}:undefined} className="tree-design-content"><RetainedTreePresentation active={designMode} tree={{...columnTree,trailingPane:tracePane,trailingPaneKey:showPreview?columnTree?.selected:null, selectedCells:cellSelection.ids,onToggleCell:readContext?undefined:(...args)=>{cellSelection.toggle(...args);setTagsOpen(true);},onStatus:value=>{cellSelection.status(value);columnTree?.onStatus?.(value);},onMetadata:value=>{cellSelection.metadata(value);columnTree?.onMetadata?.(value);},onSelectEpoch:(...args)=>{setPreviewOpen(true);columnTree?.onSelectEpoch?.(...args);}}}/></div>{!designMode&&detail}</>}
       metadata={metadata&&(metadata.loadingPolicy?<div className="stable-content stable-metadata"><div className="stable-content-body">{metadataPanel}</div></div>:<StableContent {...resource} className="stable-metadata" data={epoch}>{metadataPanel}</StableContent>)}/>
   </div>;

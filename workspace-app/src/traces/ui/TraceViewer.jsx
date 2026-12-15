@@ -8,7 +8,7 @@ import {normalizeTraceViewPreference,useTraceViewPreference} from '../traceViewP
 import {useWorkspaceRequestScope} from '../../workspaceRequest.js';
 import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Activity,ArrowLeft,ArrowRight,Hand,LoaderCircle,MousePointer2,ZoomIn,ZoomOut} from 'lucide-react';
-import {api,number,useResource,requestTraceWindow,requestWholeTrace} from '../../api.js';
+import {api,number,useResource,requestTraceWindow,requestWholeTrace,requestMainDisplay,hasWholeTrace} from '../../api.js';
 import {clampWindow,dragWindow,formatTick,MAX_TRACE_SAMPLES,sampleAtPixel,ticks,timeRange,traceDisplaySegments,zoomWindow} from './traceGeometry.js';
 import './TraceViewer.css';
 import {readWholeTrace,MAX_WHOLE_TRACE_CHUNK_SAMPLES} from '../readWholeTrace.js';
@@ -62,13 +62,13 @@ function paintTrace(canvas,data,amplitude,statistics,displayGeometry=null){
 }
 
 // Keep the canvas mounted; retain the page preference while changing epoch identity.
-export default function Trace({epoch,revision=0,readContext=null,viewPreference,onViewPreference,resetInteractionOnEmpty=false}){
+export default function Trace({epoch,mainCanvas,mainDisplay=false,revision=0,readContext=null,viewPreference,onViewPreference,resetInteractionOnEmpty=false}){
   const owner=useWorkspaceRequestScope();
   const [preference,setPreference]=useTraceViewPreference(viewPreference,onViewPreference);
-  return <TraceViewer resetInteractionOnEmpty={resetInteractionOnEmpty} viewPreference={preference} onViewPreference={setPreference} epoch={epoch} revision={revision} readContext={readContext??(owner?epoch?.trace_read_context??owner.traceReadContext:null)??null}/>;
+  return <TraceViewer mainCanvas={mainCanvas} mainDisplay={mainDisplay} resetInteractionOnEmpty={resetInteractionOnEmpty} viewPreference={preference} onViewPreference={setPreference} epoch={epoch} revision={revision} readContext={readContext??(owner?epoch?.trace_read_context??owner.traceReadContext:null)??null}/>;
 }
 Trace.supportsFrozenReadContext=true;
-function TraceViewer({epoch,revision,readContext,viewPreference,onViewPreference,resetInteractionOnEmpty=false}){
+function TraceViewer({epoch,mainCanvas,mainDisplay,revision,readContext,viewPreference,onViewPreference,resetInteractionOnEmpty=false}){
   const owner=useWorkspaceRequestScope();
   const preference=viewPreference;
   const setPreference=onViewPreference;
@@ -99,13 +99,18 @@ function TraceViewer({epoch,revision,readContext,viewPreference,onViewPreference
   useEffect(()=>{if(!sameEpoch){setSelection({epoch:epoch?.epoch_uuid,stream:preferredStream});setEntryError('');}},[epoch?.epoch_uuid,sameEpoch,preferredStream]);
   const contextKey=traceCacheRevision(revision,readContext);
   const identity=JSON.stringify([contextKey,epoch?.epoch_uuid,epoch?.source_sha256,stream?.uuid,stream?.sample_count,stream?.sample_rate,stream?.units]);
-  const base=useRef(null),overlay=useRef(null),geometry=useRef(null),cursor=useRef(null),drag=useRef(null),frame=useRef(null),sampleReadout=useRef(null),timeReadout=useRef(null),responseReadout=useRef(null),cursorInput=useRef(null),surface=useRef(null);
-  const geometryCandidate=prepared&&whole&&Number.isSafeInteger(stream?.sample_count)&&stream.sample_count<=1000000&&/^[0-9a-f]{64}$/.test(epoch?.source_sha256??'');
+  const localBase=useRef(null),base=mainCanvas??localBase,overlay=useRef(null),geometry=useRef(null),cursor=useRef(null),drag=useRef(null),frame=useRef(null),sampleReadout=useRef(null),timeReadout=useRef(null),responseReadout=useRef(null),cursorInput=useRef(null),surface=useRef(null);
+  // Retain a warmed exact stream for Whole, zoom and cursor. Otherwise
+  // only the live Main page can opt into an exact screen-column projection.
+  const mainGeometry=!!(mainDisplay&&!owner&&!readContext&&whole&&stream?.sample_count>=100000&&
+    !hasWholeTrace(contextKey,epoch,stream));
+  const geometryCandidate=(prepared||mainGeometry)&&whole&&Number.isSafeInteger(stream?.sample_count)&&stream.sample_count<=1000000&&/^[0-9a-f]{64}$/.test(epoch?.source_sha256??'');
   const [rawFallback,setRawFallback]=useState(null);
   const fallbackCurrent=rawFallback?.identity===identity&&rawFallback.owner===owner;
   useLayoutEffect(()=>setRawFallback(previous=>previous?.identity===identity&&previous.owner===owner?previous:null),[identity,owner]);
-  const displayResource=usePreparedTraceGeometry({canvas:base,enabled:geometryCandidate,requestEnabled:!fallbackCurrent,
-    identity,owner,request:owner?.request??api,epochUuid:epoch?.epoch_uuid,sourceSha256:epoch?.source_sha256,stream,readContext});
+  const mainRequest=useMemo(()=>(path,options)=>requestMainDisplay(path,options,contextKey),[contextKey]);
+  const displayResource=usePreparedTraceGeometry({canvas:base,main:mainGeometry,enabled:geometryCandidate,requestEnabled:!fallbackCurrent,
+    identity,owner,request:mainGeometry?mainRequest:owner?.request??api,epochUuid:epoch?.epoch_uuid,sourceSha256:epoch?.source_sha256,stream,readContext});
   const {physicalWidth,useGeometry,path:displayPath,revision:displayIdentity}=displayResource;
   const unavailable=fallbackCurrent||displayResource.data===GEOMETRY_UNAVAILABLE;
   useLayoutEffect(()=>{if(displayResource.data===GEOMETRY_UNAVAILABLE)setRawFallback({identity,owner});},[displayResource.data,identity,owner]);
@@ -128,7 +133,7 @@ function TraceViewer({epoch,revision,readContext,viewPreference,onViewPreference
     if(owner||imported||!stream)return undefined;
     return {request:(path,{signal})=>requestTraceWindow(path,{revision:contextKey,signal,epoch,stream,window:readWindow})};
   },[chunked,owner,canonical,epoch?.epoch_uuid,epoch?.source_sha256,stream?.uuid,stream?.sample_count,stream?.sample_rate,stream?.units,contextKey,readWindow.start,readWindow.count,imported,prepared]);
-  const ordinaryResource=useResource(prepared?null:requestPath,identity,0,{cache:false,requestPort});
+  const ordinaryResource=useResource(prepared||!rawEnabled?null:requestPath,identity,0,{cache:false,requestPort});
   const preparedResource=usePreparedTraceRead(prepared&&rawEnabled?requestPath:null,identity,requestPort);
   const rawResource=prepared?preparedResource:ordinaryResource;
   const resource=rawEnabled?rawResource:displayResource,activePath=rawEnabled?requestPath:displayPath;
@@ -141,7 +146,7 @@ function TraceViewer({epoch,revision,readContext,viewPreference,onViewPreference
   const valid=!!displayGeometry||data&&data.sample_rate>0&&Number.isFinite(data.sample_rate)&&(!(imported||prepared)||data.sample_rate===stream?.sample_rate&&(typeof stream?.units==='string'||stream?.units===null)&&data.units===stream.units)&&data.values?.length===data.count;
   const exactCursor=useExactTraceCursor({enabled:!!displayGeometry,identity,owner,request:owner?.request??api,epochUuid:epoch?.epoch_uuid,sourceSha256:epoch?.source_sha256,stream,readContext});
   const cursorHelp=useId();
-  const authorityKey=prepared?rawEnabled?identity:displayIdentity:traceCacheRevision('paint',readContext);
+  const authorityKey=prepared||mainGeometry?rawEnabled?identity:displayIdentity:traceCacheRevision('paint',readContext);
   const painted=useRef(false),paintedAuthority=useRef(authorityKey);
   const canRetainPaint=painted.current&&paintedAuthority.current===authorityKey;
   const dataRef=useRef(null);dataRef.current=valid?data:null;
@@ -294,7 +299,8 @@ function TraceViewer({epoch,revision,readContext,viewPreference,onViewPreference
     if(!entryStart.trim()||!entryCount.trim()||!Number.isSafeInteger(start)||!Number.isSafeInteger(count)||start<0||start>=total||count<1||count>total){setEntryError(`Use a start index from 0 to ${number(total-1)} and 1–${number(total)} samples.`);return;}
     moveWindow({start,count});
   }
-  return <section className="trace-viewer trace-section" aria-label="Recorded response viewer">
+  const empty=resetInteractionOnEmpty&&!epoch&&!prepared;
+  return <section inert={empty} aria-hidden={empty||undefined} style={empty?{visibility:'hidden',height:0,minHeight:0,margin:0,paddingBlock:0,borderBlockWidth:0,overflow:'hidden'}:undefined} className="trace-viewer trace-section" aria-label="Recorded response viewer">
     <header className="tv-controls" aria-label="Response and viewing controls">
       <div className="tv-response-line">
         <h3 title={displayGeometry?'Whole-epoch display follows screen resolution; exact cursor and zoom samples load on demand.':'All recorded samples are retained. The display follows screen resolution; cursor values remain exact.'}><Activity size={14}/> Response</h3>

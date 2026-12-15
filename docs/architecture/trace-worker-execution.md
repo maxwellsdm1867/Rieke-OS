@@ -151,10 +151,10 @@ NULLPAD or NULLTERM unit strings only. For NULLTERM, the helper zeros bytes afte
 the first NUL exactly as H5 converts to NumPy NULLPAD strings; full-width strings
 and quantity bits remain unchanged. UTF-8/padded/custom H5 types retain generic H5.
 
-Prepared foreground display and exact batch routes pass an explicit, per-call
-`foreground=True` hint only after view admission. Canonical service/native readers
-default to false; global, background, custom and ordinary direct callers retain
-their previous scheduling. An additive optional ABI-4
+Prepared foreground display and exact batch routes, plus the canonical Main
+display route, pass an explicit, per-call `foreground=True` hint only after
+admission. Canonical service/native readers default to false. Global raw,
+background, custom and ordinary direct callers retain their previous scheduling. An additive optional ABI-4
 `disco_trace_extract_foreground_v1` entry uses the same exact decoder but requests
 macOS user-initiated QoS only inside spawned extraction threads. The calling
 thread, single-worker synchronous path, HDF5 enumeration and M4 reduction are
@@ -286,6 +286,18 @@ a finite physical plot width in `(0, 16384]`, and the explicit
 before reduction, and the display source witness closes after reduction. No tag,
 draft or current membership read is added to the click path.
 
+Canonical Main protocol epoch pages advertise `main_trace_display: true` only
+with the sealed native reader and protocol policy. The optional foreground
+`GET /api/epochs/<epoch_uuid>/display` requires that same M4 Accept type
+and exactly one each of `stream_uuid`, `count`, `physical_width`, `algorithm`
+and `source_sha256`. The global route verifies the requested recording hash,
+epoch, response and complete extent against the canonical batch under the DB
+lock. A second source and publication check covers the reduction. Its DTM1
+frame omits `read_context`. The prepared encoder still requires the complete
+historical context. Only a verified view with no screen-column reduction
+returns `409 trace_geometry_unavailable` for raw fallback. Custom readers and
+background requests cannot use Main geometry. Raw trace access is unchanged.
+
 For each screen column, reduction preserves the first, earliest minimum, earliest
 maximum and last original sample indices in sorted unique order. The floating
 bin expression matches the existing browser renderer without rounding the physical
@@ -357,7 +369,7 @@ bounds the absolute cursor-help element so it cannot enlarge scroll extents.
 Focused heading, navigation, dimensions and curation scopes stay unchanged.
 SelectionOverview and legacy/detail-design routing keep their existing priority.
 
-Only this shell opts into Trace's resetInteractionOnEmpty presentation policy.
+This shell and Main opt into Trace's resetInteractionOnEmpty presentation policy.
 A committed empty state releases held pointer captures and resets Zoom before
 paint, preserving the previous unmount semantics. Global Whole/Sample, window
 and response preferences remain unchanged; generic Trace callers default out.

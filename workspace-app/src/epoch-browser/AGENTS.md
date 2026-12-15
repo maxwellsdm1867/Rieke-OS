@@ -383,3 +383,14 @@ external callers remain unchecked. String fields remain interchangeable at
 compile time. A presentation key cannot serve as a context object, but a string
 in a revision field still requires the existing runtime checks. Static transport
 types do not authenticate a server response, a selection or a saved receipt.
+
+## Main epoch click handoff
+
+A plain Inspector cell click may start a canonical whole trace or width-specific display read from its
+revision-checked page while React opens the detail pane. The mounted trace
+joins the exact same stream, source and revision through the existing
+shared read pool. The click consumer releases at the next effect commit.
+A hidden empty Main canvas owns no read. Predicate membership, modifiers,
+scoped requests, imported snapshots, Sample mode and frozen Workbench
+capabilities stay on their own paths. See the epoch-click harness for
+cold, preloaded, invalidated and rapid navigation checks.

@@ -55,3 +55,15 @@ test('cursor failure is not a missing/guessed sample and explicit retry remains 
   await h.render({enabled:false});assert.equal(h.current.sample(123).state,'pending');await act(async()=>h.current.read(123,{immediate:true}));assert.equal(h.requests.length,2);
  }finally{await h.close();}
 });
+
+for(const mismatch of [{units:'mV'},{sample_rate:20000},{candidate_scope_revision:'other'},{read_context:context}])
+ test('Main cursor rejects mismatched '+Object.keys(mismatch)[0],async()=>{
+  const h=await harness();
+  try{
+   await h.render({readContext:null,request:async()=>({epoch_uuid:uid(6),stream_uuid:stream.uuid,source_sha256:source,
+    start:100000,count:1,total_samples:stream.sample_count,sample_rate:stream.sample_rate,units:stream.units,
+    decimated:false,values:[42],...mismatch})});
+   await act(async()=>h.current.read(100000,{immediate:true}));
+   assert.equal(h.current.sample(100000).state,'error');
+  }finally{await h.close();}
+ });

@@ -105,3 +105,16 @@ test('QC display reduction preserves pixel-boundary extrema, clipping plateaus a
   }
  }
 });
+
+test('dense float64 bins match the gap-aware path exactly, including roundoff and ties',()=>{
+  for(const n of [13,1001,4097,20001,300000,600000]){
+    const samples=Float64Array.from({length:n},(_,i)=>i%13===0?-0:Math.round(10*Math.sin(i*.178)));
+    for(const width of [.5,1,3,17.01,99.99999999999999,512,911.125]){
+      assert.deepEqual(traceDisplaySegments(samples,width),traceDisplaySegments(Array.from(samples),width));
+    }
+  }
+  const gap=Float64Array.of(1,3,0,-1,NaN,2,Infinity,5,6,6,3,9);
+  for(const exact of [true,false]){
+    assert.deepEqual(traceDisplaySegments(gap,2,{exact}),traceDisplaySegments([...gap],2,{exact}));
+  }
+});
