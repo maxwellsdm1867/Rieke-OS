@@ -248,6 +248,8 @@ def processes(fields):
         if mode=='orphan':leaf.info['ppid']=leaf.parent=500
         if mode=='cycle':leaf.info['ppid']=leaf.parent=200;worker.info['ppid']=worker.parent=300
         if mode=='missing-exe':leaf.info['exe']=None
+        if mode=='empty-exe':leaf.info['exe']=''
+        if mode=='relative-exe':leaf.info['exe']='secret'
         if mode=='missing-birth':leaf.info['create_time']=None
         if mode=='missing-parent':leaf.info['ppid']=None
         if mode=='early-unknown':
@@ -276,6 +278,7 @@ psutil=types.ModuleType('psutil');psutil.NoSuchProcess=Gone;psutil.ZombieProcess
 psutil.STATUS_ZOMBIE='zombie';psutil.STATUS_DEAD='dead';psutil.CONN_LISTEN='LISTEN'
 def fresh(pid):
     global fresh_count
+    if pid==300 and mode in ('missing-exe','empty-exe','relative-exe'):raise RuntimeError('secret lookup')
     if pid==300 and mode=='leaf-gone':raise Gone('secret')
     if pid==300 and mode=='leaf-unknown':raise type('secretException',(Gone,),{})('secret')
     if pid==300 and mode=='leaf-denied':raise Denied()
@@ -301,7 +304,7 @@ if mode!='unreviewed':
 if managed:
     os.getppid=lambda:50
     observation['trace_enabled']=True
-    observation['prior_pids']={'leaf-network':[100,300],'leaf-env':[200]}.get(mode,[500])
+    observation['prior_pids']={'leaf-network':[100,300],'leaf-env':[200],'empty-exe':[200,300]}.get(mode,[500])
 sys.argv=['probe',bundle,home,home+'/.rieke-os','100','1100',json.dumps({'runtime_store_sha256':'1'*64}) if managed else 'null',home+'/state',json.dumps(observation)]
 `;
   const program=mock+'\n'+moduleObject.exports.TestProbe+'\nsys.stderr.write(json.dumps(events))';
@@ -402,3 +405,13 @@ test('guarded permission recovery retains the direct executable proof on every h
   assert.deepEqual(events.filter(([,pid])=>pid===200),[['env',200],['env',200],['network',200]]);
   const denied=pythonSweep('retry-image');assert.notEqual(denied.status,0);assert.equal(denied.stdout,'');
 });
+
+for(const [mode,image] of [['missing-exe','missing'],['empty-exe','empty'],['relative-exe','relative']])
+  test('missing descendant image fails with immutable metadata only '+mode,()=>{
+    const result=pythonSweep(mode,true);
+    assert.notEqual(result.status,0);assert.equal(result.stdout,'');
+    const line=result.stderr.trim().split('\n').at(-1),prefix='AssertionError: Missing owned executable: ';
+    assert.ok(line.startsWith(prefix)&&line.length<256,result.stderr);
+    assert.deepEqual(JSON.parse(line.slice(prefix.length)),{stage:'descendant',image,parent_image:'python',
+      parent_is_root:false,parent_is_root_child:true,prior_pid:mode==='empty-exe',prior_parent_pid:mode==='empty-exe'});
+  });

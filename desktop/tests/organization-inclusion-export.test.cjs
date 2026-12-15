@@ -252,3 +252,45 @@ test('B retains mask lifecycle ownership and exact restored trace oracle in the 
   await assert.rejects(a.awaitObservedReads('before-mask-reopen-overview'));
   assert.equal(a.receipt.failures[0].stage,'body-read');
 });
+
+for(const fault of ['none','previous','capture','observed','stale','root','service','foreign','no-listener','path','disabled','session','late'])
+  test('B verifies ownership before one Create & open click '+fault,async()=>{
+    const a=acceptance(),events=[],page=a.page;
+    delete a.assertActive;a.deadline=Date.now()+10000;a.gate.valid_until=new Date(a.deadline).toISOString();
+    a.bundle='/owned/Disco.app';a.projectPath='/owned/projects/synthetic-project';
+    a.receipt.mask_service_bindings=[{session_id:a.session,owned_loopback_listener:true,
+      root_pid:100,root_created:10,pid:200,created:11,port:5000}];
+    const rows=[{pid:100,created:10,ppid:process.pid,executable:a.bundle+'/Contents/MacOS/Disco'},
+      {pid:200,created:11,ppid:100,executable:a.bundle+'/Contents/Resources/runtime/python/bin/python3.11',
+        ports:[5000],listeners:[{port:5000,host:'127.0.0.1'}]}];
+    if(fault==='root')rows[0].created++;
+    if(fault==='service')rows[1].ppid=99;
+    if(fault==='foreign')rows[1].listeners.push({port:5000,host:'0.0.0.0'});
+    if(fault==='no-listener')rows[1].listeners=[];
+    const owner=a.owner={errors:[],databaseIdentity:{},rootPid:100,rootCreated:10,observationPhase:'work',
+      lastInventory:fault==='stale'?rows:[],observationFailed:error=>owner.errors.push(error.message),
+      capture:async()=>{events.push('capture');if(fault==='capture')throw Error(fault);owner.lastInventory=rows;return rows;}};
+    a.app={assertHealthy(){},evaluate:async()=>{},verifyRendererSecurity:async current=>{
+      assert.equal(current,page);
+      owner.pending={then(resolve,reject){
+        events.push('prior');owner.pending=null;
+        if(fault==='previous')return reject(Error(fault));
+        if(fault==='observed')owner.errors.push('prior failure');
+        resolve();
+      }};
+    }};
+    const create={click:async()=>events.push('click'),isVisible:async()=>true,isEnabled:async()=>{
+      if(fault==='session')a.session='other';
+      if(fault==='late')a.maskRequestStates.set(1,{finished:false});
+      return fault!=='disabled';
+    }};
+    const form={locator:()=>({inputValue:async()=>fault==='path'&&events.length?'other':a.projectPath}),
+      getByRole:(_role,options)=>options?.name==='Create & open'?create:{first:()=>({fill:async()=>{}}),click:async()=>{}}};
+    page.setDefaultTimeout=()=>{};page.isClosed=()=>false;page.locator=()=>form;
+    page.getByRole=()=>({click:async()=>{},getByRole:()=>({check:async()=>{},fill:async()=>{},click:async()=>{}})});
+    a.bindRenderer=async()=>{throw Error('after-click');};
+    await assert.rejects(a.createProject(),error=>fault==='none'?error.message==='after-click':error.message!=='after-click');
+    assert.deepEqual(events,['prior',...(['previous','observed'].includes(fault)?[]:['capture']),...(fault==='none'?['click']:[])]);
+    assert.equal(a.receipt.inclusion_launcher_verified,fault==='none'?true:undefined);
+    if(['previous','capture'].includes(fault))assert.deepEqual(owner.errors,[fault]);
+  });

@@ -1240,11 +1240,27 @@ def scan():
             census[process.pid] = (process, item)
         yield process, item
 
-def require_metadata(process, item):
+def census_image(exe):
+    images = {'Contents/MacOS/Disco':'electron', 'Contents/Resources/runtime/mysql/bin/mysqld':'mysql',
+              'Contents/Resources/runtime/python/bin/python3.11':'python'}
+    for suffix, role in [('', 'helper'), (' (Renderer)', 'renderer'), (' (GPU)', 'gpu'), (' (Plugin)', 'plugin')]:
+        name = 'Disco Helper' + suffix
+        images['Contents/Frameworks/' + name + '.app/Contents/MacOS/' + name] = role
+    return images.get(exe[len(bundle)+1:], 'other') if exe.startswith(bundle + os.sep) else 'other'
+
+def require_metadata(process, item, ancestors=None):
     assert type(item['pid']) is int and 0 < item['pid'] < 2**31 and item['pid'] == process.pid
     assert type(item['ppid']) is int and 0 < item['ppid'] < 2**31 and item['pid'] != item['ppid']
     assert type(item['create_time']) in (int,float) and 0 < item['create_time'] < 253402300800
-    assert type(item['exe']) is str and os.path.isabs(item['exe']), 'Missing owned executable'
+    image = item['exe']
+    if type(image) is not str or not os.path.isabs(image):
+        parent = ancestors[item['ppid']] if ancestors is not None else None
+        detail = dict(stage='descendant' if parent else 'bundle',
+            image='missing' if image is None else 'invalid' if type(image) is not str else 'empty' if not image else 'relative',
+            parent_image=census_image(parent[2]) if parent else 'unknown',
+            parent_is_root=item['ppid'] == root_pid, parent_is_root_child=bool(parent and parent[1]['ppid'] == root_pid),
+            prior_pid=item['pid'] in prior_pids, prior_parent_pid=item['ppid'] in prior_pids)
+        raise AssertionError('Missing owned executable: ' + json.dumps(detail, sort_keys=True, separators=(',', ':')))
 
 rows = []
 missing_quit_row = None
@@ -1296,7 +1312,7 @@ while changed:
             if process.pid in absent_helpers:
                 continue
             if census is not None and item['ppid'] in owned:
-                require_metadata(process, item)
+                require_metadata(process, item, owned)
             if item['pid'] != os.getpid() and item['ppid'] in owned and item['pid'] not in owned:
                 exe = os.path.realpath(item['exe'] or '')
                 operation = None
@@ -1324,12 +1340,7 @@ def census_refusal(item, exe, stage, error):
     # Discovery labels only. Never consult a disappearing process again or
     # treat a prior PID match as identity, lineage or proof of absence.
     pid, parent = item['pid'], item['ppid']
-    images = {'Contents/MacOS/Disco':'electron', 'Contents/Resources/runtime/mysql/bin/mysqld':'mysql',
-              'Contents/Resources/runtime/python/bin/python3.11':'python'}
-    for suffix, role in [('', 'helper'), (' (Renderer)', 'renderer'), (' (GPU)', 'gpu'), (' (Plugin)', 'plugin')]:
-        name = 'Disco Helper' + suffix
-        images['Contents/Frameworks/' + name + '.app/Contents/MacOS/' + name] = role
-    detail = dict(image=images.get(exe[len(bundle)+1:], 'other'), stage=stage,
+    detail = dict(image=census_image(exe), stage=stage,
         error='zombie' if isinstance(error, psutil.ZombieProcess) else 'missing' if type(error) is psutil.NoSuchProcess else 'other',
         relationship='root' if pid == root_pid else 'root-child' if parent == root_pid else
             'owned-parent' if parent in owned else 'unanchored',

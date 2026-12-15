@@ -861,6 +861,43 @@ class Acceptance {
       return data.status==='ready';
     },{timeout:Math.max(1,end-Date.now())});
   }
+  async verifyInclusionLauncher(form,button) {
+    const {owner,page,app,session,projectPath}=this;
+    assert.ok(this.gate.version===6&&this.inclusion&&this.mask&&!this.firstSession&&!this.project);
+    assert.equal(this.receipt.mask_service_bindings.length,1);
+    const [binding]=this.receipt.mask_service_bindings;
+    assert.ok(binding.session_id===session&&binding.owned_loopback_listener&&owner.databaseIdentity);
+    await this.awaitObservedReads('before-inclusion-project');
+    await app.verifyRendererSecurity(page);
+    // A capture already running can predate the form. Preserve its outcome,
+    // then require a distinct, complete work inventory before mutation.
+    try{
+      if(owner.pending)await owner.pending;
+    }catch(error){owner.observationFailed(error);throw error;}
+    this.assertActive();
+    assert.ok(!owner.pending&&owner.observationPhase==='work');
+    const previous=owner.lastInventory;
+    const rows=await owner.capture().catch(error=>{owner.observationFailed(error);throw error;});
+    assert.ok(rows===owner.lastInventory&&rows!==previous,'Fresh launcher census required');
+    const root=rows.find(row=>row.pid===binding.root_pid),service=rows.find(row=>row.pid===binding.pid);
+    assert.ok(root&&root.ppid===process.pid&&root.created===binding.root_created&&
+      root.pid===owner.rootPid&&root.created===owner.rootCreated&&
+      root.executable===path.join(this.bundle,'Contents/MacOS/Disco'),'Launcher root changed');
+    const listeners=service?.listeners.filter(row=>row.port===binding.port);
+    assert.ok(service&&service.ppid===root.pid&&service.created===binding.created&&
+      service.executable===path.join(this.bundle,'Contents/Resources/runtime/python/bin/python3.11')&&
+      service.ports.includes(binding.port)&&listeners.length&&listeners.every(row=>['127.0.0.1','::1'].includes(row.host)),
+      'Launcher service changed');
+    assert.equal(await form.locator('#new-project-directory').inputValue(),projectPath);
+    assert.ok(await button.isVisible()&&await button.isEnabled(),'Project action unavailable');
+    this.assertActive();
+    assert.ok(this.page===page&&!page.isClosed()&&this.owner===owner&&this.app===app&&this.session===session&&
+      this.projectPath===projectPath&&owner.observationPhase==='work'&&!owner.pending&&owner.lastInventory===rows,
+      'Launcher changed before project creation');
+    assert.deepEqual(this.receipt.failures,[]);
+    assert.ok([...this.maskRequestStates.values()].every(state=>this.maskReadComplete(state)));
+    this.receipt.inclusion_launcher_verified=true;
+  }
   async createProject() {
     await this.page.getByRole('button',{name:/^Create a new project/}).click();
     const form=this.page.locator('.onboarding-create-form');await form.getByRole('textbox').first().fill(this.projectName);
@@ -873,7 +910,9 @@ class Acceptance {
     await picker.getByRole('button',{name:'Use new folder',exact:true}).click();
     assert.equal(await form.locator('#new-project-directory').inputValue(),this.projectPath);
     this.assertActive();
-    await form.getByRole('button',{name:'Create & open',exact:true}).click();
+    const create=form.getByRole('button',{name:'Create & open',exact:true});
+    if(this.inclusion)await this.verifyInclusionLauncher(form,create);
+    await create.click();
     await this.bindRenderer(this.projectName);
     this.project=(await this.api('/api/projects')).current_project_uuid; assert.ok(this.project);
     await this.projectReady();

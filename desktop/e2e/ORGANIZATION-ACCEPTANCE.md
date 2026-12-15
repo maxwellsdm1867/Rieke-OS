@@ -415,6 +415,11 @@ booleans for prior PID and parent PID membership. These are discovery facts
 only and never establish identity or authorize absence. Do not inspect the
 process again or report arguments, paths, identifiers or exception text.
 
+An owned row without an absolute executable still fails during metadata
+validation. Its diagnostic identifies only the scan stage, image availability,
+parent image class, root relationship and prior PID membership. Derive those
+categories from the census without another process lookup.
+
 The census is a bounded sample. New arrivals after enumeration belong to
 a later independent capture. Preserve each completed row and its endpoints
 through final exit checks. A previously owned PID seen again must remain
@@ -936,6 +941,13 @@ owned roots and projects, and four distinct process sessions. Every A step,
 both ordinary Quits, admission retirement and both independent mask readbacks
 must pass. Recheck the receipts at launch, readback and immutability.
 A separate post-exit audit cannot replace a failed step.
+
+Before the v6 Create & open action, require completion of outstanding mask
+reads and any pending ownership probe. One new work capture must verify the
+same anchored Electron root and original session backend, parent, births and
+loopback listener. Require the same launcher, target path and enabled control.
+Capture failures remain failures. The regular observer keeps its schedule.
+No retry or inferred absence is permitted.
 
 B starts in a fresh project with the original 63 epochs. Repeat the full A
 UI workflow including review of ordinal 0, exclusion of 59 and 61, export
