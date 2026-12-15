@@ -161,6 +161,8 @@ def process(pid):
         if mode!='project-reappeared':gone.add(200)
         raise Gone('secret argv')
     if mode.startswith('mysql-') and pid==300:
+        project_probes.append(pid)
+        assert project_probes==[300]
         if mode=='mysql-live':return processes[pid]
         if mode=='mysql-zombie':raise Zombie('secret argv')
         if mode=='mysql-denied':raise Denied('secret argv')
@@ -178,18 +180,27 @@ def process(pid):
         return Proc(processes[pid].row)
     return processes[pid]
 psutil.Process=process; psutil.process_iter=lambda fields:[p for p in processes.values() if p.pid not in gone]
-if mode.startswith('project-drain-'):
+if mode.startswith(('project-drain-','mysql-drain-')):
+    database_wait=mode.startswith('mysql-')
+    fault=mode.split('-')[-1]
     filename=os.path.join(spec['home'],'state/backend/desktop-services.json')
+    if database_wait:filename=os.path.join(spec['home'],'projects/synthetic-project/database/native-runtime.json')
     empty=json.dumps(dict(version=1,services=[],database_operations=[]))
     def publish():
-        if mode=='project-drain-same':
+        if database_wait:
+            if fault=='same':os.rename(filename,filename+'.old')
+            else:os.unlink(filename)
+            if fault=='bad':
+                with open(filename,'x') as f:f.write('{}')
+            return
+        if fault=='same':
             with open(filename,'w') as f:f.write(empty)
             return
         with open(filename+'.tmp','x') as f:
             os.fchmod(f.fileno(),0o600)
-            f.write('{}' if mode=='project-drain-bad' else empty)
+            f.write('{}' if fault=='bad' else empty)
         os.replace(filename+'.tmp',filename)
-    if mode=='project-drain-open':
+    if fault=='open':
         real_open=os.open
         def replace_after_open(path,flags):
             fd=real_open(path,flags)
@@ -201,24 +212,27 @@ if mode.startswith('project-drain-'):
     class Queue:
         def control(self,changes,count,timeout):
             global clock
-            assert project_probes==[300]
+            assert project_probes==([] if database_wait else [300])
             if changes:
                 assert count==timeout==0
                 self.watch,=changes
-                if mode=='project-drain-race':publish()
-                if mode=='project-drain-error':raise OSError('secret argv')
+                if fault=='race':publish()
+                if fault=='error':raise OSError('secret argv')
                 return []
-            assert count==1 and 0<timeout<=.2 and mode!='project-drain-race'
-            if mode=='project-drain-timeout':return []
-            if mode=='project-drain-slow':clock+=.251
-            if mode=='project-drain-flag':self.watch.flags|=128
-            if mode=='project-drain-wrong':self.watch.ident+=1
-            if mode=='project-drain-unexpected':self.watch.fflags=64
-            if mode!='project-drain-stale':publish()
+            assert count==1 and 0<timeout<=.2 and fault!='race'
+            if fault=='timeout':return []
+            if fault=='slow':clock+=.251
+            if fault=='flag':self.watch.flags|=128
+            if fault=='wrong':self.watch.ident+=1
+            if fault=='unexpected':self.watch.fflags=64
+            if fault=='combined':self.watch.fflags=17
+            if fault=='linkonly':self.watch.fflags=16
+            if fault=='extraneous':self.watch.fflags=65
+            if fault!='stale':publish()
             return [self.watch]
         def close(self):pass
     sys.modules['select']=types.SimpleNamespace(kqueue=Queue,kevent=lambda fd,**kw:types.SimpleNamespace(ident=fd,**kw),
-        KQ_FILTER_VNODE=1,KQ_EV_ADD=1,KQ_EV_ONESHOT=2,KQ_EV_CLEAR=4,KQ_EV_EOF=8,KQ_NOTE_DELETE=1,KQ_NOTE_RENAME=2)
+        KQ_FILTER_VNODE=1,KQ_EV_ADD=1,KQ_EV_ONESHOT=2,KQ_EV_CLEAR=4,KQ_EV_EOF=8,KQ_NOTE_DELETE=1,KQ_NOTE_RENAME=2,KQ_NOTE_LINK=16)
 if mode.startswith('project-'):
     def project_scans(fields):
         if mode=='project-conflict':
@@ -678,7 +692,12 @@ async function mysqlFixture(t){
   const f=await databaseFixture(t);
   f.child.exe=null;f.child.args=['secret argv'];f.parent.birth=[1001,1001];f.record.services[0].created_at=f.parent.created;
   const identity=({pid,ppid,created},port)=>({pid,ppid,created,...(port?{port}:{})});
-  f.mysqlQuit={session:'00000000-0000-4000-8000-000000000001',source_commit:dbCommit,
+  const db=path.join(f.project,'database');await fs.mkdir(db);
+  f.runtimeFile=path.join(db,'native-runtime.json');f.ownerFile=path.join(db,'native-owner.json');
+  f.requested='{"shutdown_requested": true}\n';
+  const clean='{"clean_shutdown": true}\n';
+  await fs.writeFile(f.ownerFile,clean,{mode:0o600});
+  f.mysqlQuit={shutdown_sha256:dbHash(f.requested),clean_sha256:dbHash(clean),session:'00000000-0000-4000-8000-000000000001',source_commit:dbCommit,
     registry_sha256:dbHash(JSON.stringify(f.children)),service_session_sha256:dbHash(f.record.session_id),root:identity(f.rootProcess),
     service:identity(f.service,4000),project:identity(f.parent,4001),child:identity(f.child,4002)};
   return f;
@@ -690,7 +709,7 @@ for(const mode of ['mysql-absent','mysql-empty'])test('prior verified mysql disa
   const proof=JSON.parse(result.stdout);
   assert.deepEqual(proof.rows.map(row=>row.pid),[100,150,200]);
   assert.deepEqual(proof.maintenance_absences,[]);
-  assert.deepEqual(proof.mysql_absences,[{session:f.mysqlQuit.session,pid:300,created:1002,ppid:200,parent_created:1001,verified_missing:true}]);
+  assert.deepEqual(proof.mysql_absences,[{runtime_timing:'already-unlinked',timeout_ms:0,elapsed_ms:0,session:f.mysqlQuit.session,pid:300,created:1002,ppid:200,parent_created:1001,verified_missing:true}]);
   assert.doesNotMatch(result.stdout,/mysqld|--project-dir|--session-id|secret argv/);
 });
 for(const [name,alter] of [
@@ -726,13 +745,39 @@ for(const [mode,stage] of [
   assert.ok(result.stderr.endsWith('MySQL Quit disappearance unconfirmed: '+stage+'\n'),result.stderr);
 });
 
+for(const mode of ['notice','race','open','timeout','error','wrong','unexpected','flag','stale','slow','same','bad',
+  'combined','linkonly','extraneous','drift','mode','link','dirty','owner-link','owner-mode','owner-missing'])
+  test('MySQL Quit requires exact runtime unlink and clean owner '+mode,async t=>{
+    const f=await mysqlFixture(t);
+    await fs.writeFile(f.runtimeFile,f.requested,{mode:0o600});
+    if(mode==='drift')f.mysqlQuit.shutdown_sha256='a'.repeat(64);
+    if(mode==='mode')await fs.chmod(f.runtimeFile,0o644);
+    if(mode==='dirty')await fs.writeFile(f.ownerFile,'{}');
+    if(mode==='owner-mode')await fs.chmod(f.ownerFile,0o644);
+    if(mode==='owner-missing')await fs.unlink(f.ownerFile);
+    if(mode.endsWith('link')){
+      const file=mode==='link'?f.runtimeFile:f.ownerFile;
+      await fs.rename(file,file+'.bak');await fs.symlink(file+'.bak',file);
+    }
+    const result=observe(f,{mode:'mysql-drain-'+mode});
+    const notified=mode==='notice'||mode==='combined';
+    if(notified||['race','open'].includes(mode)){
+      assert.equal(result.status,0,result.stderr);
+      const [event]=JSON.parse(result.stdout).mysql_absences;
+      assert.equal(event.runtime_timing,notified?'unlink-notified':'unlinked-at-registration');
+      assert.equal(event.timeout_ms,notified?200:0);
+    }else{
+      assert.notEqual(result.status,0);assert.equal(result.stdout,'');assert.match(result.stderr,/database-drain/);
+    }
+  });
+
 async function mysqlConsumer(t,fault=''){
   const f=await mysqlFixture(t),projectUuid=f.identity.project_uuid,instance='00000000-0000-4000-8000-000000000004';
   const directory='/tmp/rieke-mysql-'+process.getuid()+'-'+dbHash(f.project+instance).slice(0,24);
   const socket=directory+'/mysql.sock',aliases=[socket,'/private'+socket],ports=[],sockets=[],observations=[],exit=[];
   const executable=f.bundle+'/Contents/Resources/runtime/mysql/bin/mysqld';
   const descriptor={project_uuid:projectUuid,instance_uuid:instance};
-  const runtime={...descriptor,version:1,pid:300,process_created:1002,project_path:f.project,executable,port:4002,socket,bootstrap:false};
+  const runtime={...descriptor,argv:[executable],machine_id:dbHash('inert'),version:1,pid:300,process_created:1002,project_path:f.project,executable,port:4002,socket,bootstrap:false};
   const rows=[f.rootProcess,f.service,f.parent,{...f.child,exe:executable}].map(({pid,ppid,created,exe},i)=>{
     const port=3999+i;
     return {pid,ppid,created,executable:exe,isolation:{HOME:f.home,RIEKE_PREFERENCES_DIR:f.preferences},
@@ -740,7 +785,12 @@ async function mysqlConsumer(t,fault=''){
   });
   const filename=path.resolve(__dirname,'../e2e/organization-ownership.cjs'),moduleObject={exports:{}};
   const localRequire=createRequire(filename),{EventEmitter}=require('node:events');
-  const data={'service.json':descriptor,'native-runtime.json':runtime,'desktop-service.json':f.record,'desktop-services.json':f.children};
+  const dirty={...descriptor,version:1,machine_id:runtime.machine_id,mysql_series:'8.4',clean_shutdown:false,last_project_path:f.project};
+  if(fault==='dirty-instance')dirty.instance_uuid='other';
+  if(fault==='dirty-machine')dirty.machine_id='other';
+  if(fault==='dirty-clean')dirty.clean_shutdown=true;
+  if(fault==='shutdown')runtime.shutdown_requested=true;
+  const data={'native-owner.json':dirty,'service.json':descriptor,'native-runtime.json':runtime,'desktop-service.json':f.record,'desktop-services.json':f.children};
   if(fault==='runtime-birth')runtime.process_created++;
   if(fault==='runtime-exe')runtime.executable+='.other';
   if(fault==='socket-missing')rows[3].sockets=[];
@@ -748,15 +798,18 @@ async function mysqlConsumer(t,fault=''){
   if(fault==='registry-drift')f.record.services[0].project_uuid='other';
   if(fault==='parent-drift')rows[2].created++;
   if(fault==='no-parent')rows.splice(2,1);
+  // Preserve a Python float token that JSON.parse would normalize.
+  const bytes=value=>JSON.stringify(value).replace('"clean_shutdown":false','"clean_shutdown": false')
+    .replace('"process_created":1002,','"process_created": 1002.0,')+'\n';
   let quitting=false;
   function mockRequire(name){
     if(name==='node:fs/promises')return {
       realpath:async p=>p===directory?'/private'+directory:p,
       lstat:async p=>{
         if(quitting){sockets.push(p);throw Object.assign(Error(),{code:'ENOENT'});}
-        return {uid:process.getuid(),mode:0o700,isDirectory:()=>p===directory,isFile:()=>p!==directory,isSymbolicLink:()=>false,size:100};
+        return {uid:process.getuid(),mode:p===directory?0o700:0o600,nlink:1,isDirectory:()=>p===directory,isFile:()=>p!==directory,isSymbolicLink:()=>false,size:100};
       },
-      readFile:async p=>{assert.ok(!quitting,'Quit must never reread registries');return JSON.stringify(data[path.basename(p)]);}
+      readFile:async p=>{assert.ok(!quitting,'Quit must never reread registries');return bytes(data[path.basename(p)]);}
     };
     if(name==='node:net')return {createConnection:({port})=>{
       ports.push(port);const sock=new EventEmitter();sock.destroy=()=>{};sock.setTimeout=()=>{};
@@ -771,7 +824,11 @@ async function mysqlConsumer(t,fault=''){
           const obs=JSON.parse(args.at(-1));observations.push(obs);
           value={rows:args[7]==='0'?[]:quitting?rows.slice(0,3):rows,maintenance_absences:[],singleton_refreshes:[]};
           if(quitting&&args[7]!=='0'){
-            const event={session:obs.session,pid:300,ppid:200,created:1002,parent_created:1001,verified_missing:true};
+            const event={runtime_timing:'already-unlinked',timeout_ms:0,elapsed_ms:3,session:obs.session,pid:300,ppid:200,created:1002,parent_created:1001,verified_missing:true};
+            if(fault==='long')event.timeout_ms=201;
+            if(fault==='late')event.elapsed_ms=250;
+            if(fault==='wait')event.runtime_timing='unlink-notified';
+            if(fault==='unknown')event.runtime_timing='unknown';
             if(fault==='untrusted-event')event.executable=executable;
             if(fault==='foreign-session')event.session='other';
             if(fault==='wrong-birth')event.created++;
@@ -811,6 +868,8 @@ async function mysqlConsumer(t,fault=''){
   owner.rootPid=100;owner.rootCreated=1000;
   await owner.capture();
   return {owner,exitProbe,observations,ports,sockets,aliases,exit,
+    shutdown:dbHash(bytes({...runtime,shutdown_requested:true}).replace('"shutdown_requested":true',' "shutdown_requested": true')),
+    clean:dbHash(bytes({...dirty,clean_shutdown:true}).replace('"clean_shutdown":true','"clean_shutdown": true')),
     seal:()=>owner.verifyNativeSocket(f.project,projectUuid),
     quit:async()=>{await owner.beginQuitObservation();quitting=true;return owner.capture();}};
 }
@@ -821,6 +880,9 @@ test('MySQL permit is specific to a verified socket and inventory, keeps the ori
   assert.equal(f.observations[1].mysql_quit.child.pid,300);assert.equal(f.owner.snapshot().length,4);
   const receipt=await f.owner.assertExited();assert.equal(receipt.mysql_absences.length,1);
   assert.equal(f.observations[2].mysql_quit,undefined);
+  assert.equal(f.observations[1].mysql_quit.shutdown_sha256,f.shutdown);
+  assert.equal(f.observations[1].mysql_quit.clean_sha256,f.clean);
+  for(const value of [f.shutdown,f.clean,dbHash('inert')])assert.ok(!JSON.stringify(receipt).includes(value));
   assert.deepEqual(f.ports,[4000,4001,4002]);assert.deepEqual(f.sockets,f.aliases);
   assert.deepEqual(f.exit.find(row=>row.pid===300),{pid:300,created:1002,mysql_quit:true});
   for(const mode of ['gone','zombie','live','reused']){
@@ -842,11 +904,11 @@ sys.modules['psutil']=types.SimpleNamespace(Process=Process,NoSuchProcess=Gone,Z
     else assert.notEqual(result.status,0);
   }
 });
-for(const fault of ['runtime-birth','runtime-exe','socket-missing','listener-missing','registry-drift','parent-drift','no-parent'])
+for(const fault of ['dirty-instance','dirty-machine','dirty-clean','shutdown','runtime-birth','runtime-exe','socket-missing','listener-missing','registry-drift','parent-drift','no-parent'])
   test('MySQL work proof rejects '+fault,async t=>{
     const f=await mysqlConsumer(t,fault);await assert.rejects(f.seal());assert.equal(f.owner.mysqlInventory,undefined);
   });
-for(const fault of ['untrusted-event','foreign-session','wrong-birth','duplicate','lost-parent','conflicting-child','lost-socket','lost-listener','changed-parent','unsealed'])
+for(const fault of ['long','late','wait','unknown','untrusted-event','foreign-session','wrong-birth','duplicate','lost-parent','conflicting-child','lost-socket','lost-listener','changed-parent','unsealed'])
   test('MySQL consumer rejects '+fault,async t=>{
     const f=await mysqlConsumer(t,fault);if(fault!=='unsealed')await f.seal();
     if(fault==='lost-socket')f.owner.sockets.clear();

@@ -719,10 +719,10 @@ mysql_absences, project_absences = [], []
 def quit_snapshot(item):
     try:
         assert database and observation['phase'] == 'quitting' and root_pid > 0
-        assert set(mysql) == {'session','source_commit','registry_sha256','service_session_sha256','root','service','project','child'}
+        assert set(mysql) == {'shutdown_sha256','clean_sha256','session','source_commit','registry_sha256','service_session_sha256','root','service','project','child'}
         assert mysql['session'] == observation['session'] and mysql['source_commit'] == database['source_commit']
         assert re.fullmatch('[0-9a-f]{64}', mysql['service_session_sha256'])
-        assert re.fullmatch('[0-9a-f]{64}', mysql['registry_sha256'])
+        assert all(re.fullmatch('[0-9a-f]{64}', mysql[key]) for key in ('registry_sha256','shutdown_sha256','clean_sha256'))
         root, service, project, child = [mysql[key] for key in ('root','service','project','child')]
         chain = [root, service, project, child]
         for index, facts in enumerate(chain):
@@ -792,6 +792,66 @@ def project_drain(backend, deadline):
             assert new.st_nlink == 1 and os.path.samestat(new, os.lstat(filename))
             assert not os.path.samestat(old, new) and data == empty
         return result, timeout_ms
+
+def database_drain(project, deadline):
+    # _await_shutdown publishes the clean owner before unlinking the exact
+    # shutdown-requested file. Only the following PID check proves absence.
+    import select
+    from contextlib import closing
+    directory = os.path.join(project, 'database')
+    path = os.path.join(directory, 'native-runtime.json')
+    owner = os.path.join(directory, 'native-owner.json')
+    assert sys.platform == 'darwin' and os.path.realpath(directory) == directory
+    parent = os.lstat(directory)
+    assert stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.getuid()
+    def opened(filename):
+        return os.fdopen(os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb')
+    def verify(stream, digest):
+        info = os.fstat(stream.fileno())
+        assert stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600
+        assert 0 < info.st_size <= 65536 and info.st_nlink in (0,1)
+        data = stream.read(65537)
+        assert len(data) == info.st_size and hashlib.sha256(data).hexdigest() == mysql[digest]
+        assert time.monotonic() < deadline
+        return info
+    def runtime_info():
+        try:
+            return os.lstat(path)
+        except FileNotFoundError:
+            return None
+    result, timeout_ms = 'already-unlinked', 0
+    try:
+        prior = opened(path)
+    except FileNotFoundError:
+        prior = None
+    if prior is not None:
+        with prior:
+            old = verify(prior, 'shutdown_sha256')
+            result = 'unlinked-at-registration'
+            if runtime_info() is not None:
+                flags = select.KQ_EV_ADD | select.KQ_EV_ONESHOT
+                watch = select.kevent(prior.fileno(), filter=select.KQ_FILTER_VNODE, flags=flags, fflags=select.KQ_NOTE_DELETE)
+                with closing(select.kqueue()) as queue:
+                    assert not queue.control([watch], 0, 0)
+                    current = runtime_info()
+                    if current is not None:
+                        assert os.path.samestat(old, current)
+                        timeout_ms = min(200, int((deadline - time.monotonic()) * 1000))
+                        assert timeout_ms > 0
+                        notice, = queue.control([], 1, timeout_ms / 1000)
+                        assert notice.ident == prior.fileno() and notice.filter == select.KQ_FILTER_VNODE
+                        assert not notice.flags & ~(flags | select.KQ_EV_CLEAR | select.KQ_EV_EOF)
+                        # Darwin can report the link count change with deletion.
+                        delete = select.KQ_NOTE_DELETE
+                        assert notice.fflags in (delete, delete | select.KQ_NOTE_LINK)
+                        result = 'unlink-notified'
+            assert os.fstat(prior.fileno()).st_nlink == 0
+    assert runtime_info() is None
+    with opened(owner) as stream:
+        current = verify(stream, 'clean_sha256')
+        assert current.st_nlink == 1 and os.path.samestat(current, os.lstat(owner))
+    assert runtime_info() is None and os.path.realpath(directory) == directory and os.path.samestat(parent, os.lstat(directory))
+    return result, timeout_ms
 
 def quit_disappearance(item, owned):
     stage = 'conflicting-inventory'
@@ -863,21 +923,24 @@ def quit_disappearance(item, owned):
             require_absent(mysql['child']['pid'], 'database')
             stage = 'project-drain'
             drain, timeout_ms = project_drain(backend, deadline)
-            assert time.monotonic() < deadline
+        else:
+            stage = 'database-drain'
+            drain, timeout_ms = database_drain(directory, deadline)
+        assert time.monotonic() < deadline
         require_absent(item['pid'], 'project' if project_missing else 'child')
         assert lineage('after') == fd
         event = dict(session=observation['session'], pid=item['pid'], ppid=item['ppid'],
             created=item['create_time'], parent_created=service['created'] if project_missing else project['created'],
             verified_missing=True)
+        stage = 'project-drain-deadline' if project_missing else 'database-drain-deadline'
+        remaining = deadline - time.monotonic()
+        assert 0 < remaining <= .25
+        event.update(timeout_ms=timeout_ms, elapsed_ms=int((.25 - remaining)*1000))
         if project_missing:
-            stage = 'project-drain-deadline'
-            remaining = deadline - time.monotonic()
-            assert 0 < remaining <= .25
-            project_absences.append(dict(event, registry_timing=drain, timeout_ms=timeout_ms,
-                elapsed_ms=int((.25 - remaining)*1000), database_pid=mysql['child']['pid'],
+            project_absences.append(dict(event, registry_timing=drain, database_pid=mysql['child']['pid'],
                 database_created=mysql['child']['created'], database_verified_missing=True))
         else:
-            mysql_absences.append(event)
+            mysql_absences.append(dict(event, runtime_timing=drain))
     except Exception:
         # Never let an ancestor failure reach the outer process-iteration catch.
         role = 'Project' if project_missing else 'MySQL'
@@ -1528,15 +1591,17 @@ class OwnedProcesses {
       const absent=new Set([pid,proof.child.pid]);
       const expected={session:observation.session,pid,ppid,created,verified_missing:true,
         parent_created:projectMissing?proof.service.created:proof.project.created};
-      if(projectMissing){
-        const timing=result[key]?.[0]?.registry_timing;
-        assert.ok(['already-empty','replaced-at-registration','replacement-notified'].includes(timing));
-        const {timeout_ms,elapsed_ms}=result[key][0];
-        assert.ok(Number.isInteger(timeout_ms)&&timeout_ms>=0&&timeout_ms<=200);
-        assert.equal(timeout_ms>0,timing==='replacement-notified');
-        assert.ok(Number.isInteger(elapsed_ms)&&elapsed_ms>=0&&elapsed_ms<250);
-        Object.assign(expected,{registry_timing:timing,timeout_ms,elapsed_ms,database_pid:proof.child.pid,database_created:proof.child.created,database_verified_missing:true});
-      }
+      const field=projectMissing?'registry_timing':'runtime_timing';
+      const labels=projectMissing?['already-empty','replaced-at-registration','replacement-notified']:
+        ['already-unlinked','unlinked-at-registration','unlink-notified'];
+      const timing=result[key]?.[0]?.[field];
+      assert.ok(labels.includes(timing));
+      const {timeout_ms,elapsed_ms}=result[key][0];
+      assert.ok(Number.isInteger(timeout_ms)&&timeout_ms>=0&&timeout_ms<=200);
+      assert.equal(timeout_ms>0,timing===labels[2]);
+      assert.ok(Number.isInteger(elapsed_ms)&&elapsed_ms>=0&&elapsed_ms<250);
+      Object.assign(expected,{[field]:timing,timeout_ms,elapsed_ms});
+      if(projectMissing)Object.assign(expected,{database_pid:proof.child.pid,database_created:proof.child.created,database_verified_missing:true});
       assert.ok(require('node:util').isDeepStrictEqual(result[key],[expected]),'Invalid Quit disappearance evidence');
       assert.ok(![...result.rows,...result.maintenance_absences].some(row=>absent.has(row.pid)||absent.has(row.ppid)));
       for(const prior of projectMissing?[proof.root,proof.service]:[proof.root,proof.service,proof.project]){
@@ -1714,7 +1779,8 @@ class OwnedProcesses {
       const stat=await fs.lstat(file);
       assert.ok(stat.isFile()&&stat.uid===process.getuid()&&stat.size<=65536);
       assert.equal(await fs.realpath(file),file);
-      return fs.readFile(file);
+      const {O_RDONLY,O_NOFOLLOW,O_NONBLOCK}=require('node:fs').constants;
+      return fs.readFile(file,{flag:O_RDONLY|O_NOFOLLOW|O_NONBLOCK});
     };
     const rows=this.lastInventory;
     const registry=JSON.parse(await read(path.join(this.userData,'desktop-service.json')));
@@ -1759,7 +1825,27 @@ class OwnedProcesses {
     const same=require('node:util').isDeepStrictEqual;
     assert.ok(same(registry,{...common,pid:service.pid,port:service.port,entry:path.join(resources,'application/python/workspace_desktop.py'),services}));
     assert.ok(same(backend,{version:1,services,database_operations:[]}));
+    // Bind the exact changes made by workspace_native_mysql._write. Keep
+    // private record contents out of the process observer and its receipts.
+    const native=async name=>{
+      const file=path.join(project,'database',name),stat=await fs.lstat(file);
+      assert.ok(stat.nlink===1&&(stat.mode&0o7777)===0o600);
+      return (await read(file)).toString('utf8');
+    };
+    const live=await native('native-runtime.json'),dirty=await native('native-owner.json');
+    assert.match(runtime.instance_uuid,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    assert.ok(typeof runtime.machine_id==='string'&&/^[0-9a-f]{64}$/.test(runtime.machine_id));
+    assert.ok(same(Object.keys(runtime).sort(),['argv','bootstrap','executable','instance_uuid','machine_id','pid','port',
+      'process_created','project_path','project_uuid','socket','version']));
+    assert.ok(Array.isArray(runtime.argv)&&runtime.argv[0]===mysqld);
+    assert.ok(same(JSON.parse(live),runtime)&&live.endsWith('}\n'));
+    assert.ok(same(JSON.parse(dirty),{version:1,project_uuid:projectUuid,instance_uuid:runtime.instance_uuid,
+      mysql_series:'8.4',clean_shutdown:false,last_project_path:project,machine_id:runtime.machine_id}));
+    const clean=dirty.replace('"clean_shutdown": false','"clean_shutdown": true');
+    assert.ok(clean!==dirty&&JSON.parse(clean).clean_shutdown===true);
     const proof={session:this.observationSession,source_commit:DATABASE_SOURCE.source_commit,root,service,project:parent,child,
+      shutdown_sha256:createHash('sha256').update(live.slice(0,-2)+', "shutdown_requested": true}\n').digest('hex'),
+      clean_sha256:createHash('sha256').update(clean).digest('hex'),
       registry_sha256:createHash('sha256').update(backendBytes).digest('hex'),
       service_session_sha256:createHash('sha256').update(registry.session_id).digest('hex')};
     const sealed={proof,sockets,project,projectUuid,projectSockets:[...rows.find(row=>row.pid===parent.pid).sockets]};

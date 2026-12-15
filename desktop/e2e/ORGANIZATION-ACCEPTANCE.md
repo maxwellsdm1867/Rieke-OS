@@ -489,17 +489,28 @@ birth and PPID chain, and actual HOME and effective preferences. The project
 and MySQL registry kernel birth values must agree with their inventory
 timestamps. Both MySQL socket spellings and prior endpoints remain mandatory
 cleanup evidence. Seal the SHA-256 of the verified backend registry bytes.
-The MySQL-only disappearance path does not reread service files.
+At live socket verification also bind the private 0600 native runtime and
+dirty owner to that project, instance, local machine and process inventory.
+Derive internal SHA-256 digests from the original bytes with only the
+production shutdown_requested addition and clean_shutdown change. Do not
+read credentials or emit these digests or machine identity in receipts.
 
 Only after entering ordinary Quit observation, if that exact previously
 verified mysqld PID, birth and PPID are rediscovered with no executable
-reported, the probe may make one immediate fresh PID lookup. NoSuchProcess
+reported, require native-runtime.json absent and native-owner.json exactly
+clean as sealed, without rereading service registries. If the runtime still
+exists, verify the exact shutdown-requested bytes and permit at most one
+Darwin vnode delete wait of up to 200 ms on that file. Require NOTE_DELETE
+alone or with NOTE_LINK from the same unlink. Require zero links and actual unlink,
+including when racing registration. Reject a replacement, rename, timeout,
+unexpected event or malformed evidence. Within 250 ms monotonic overall,
+including ancestry checks, make one fresh PID lookup after unlink. NoSuchProcess
 alone proves absence. Require matching live isolated ancestry before and
 after, including the project kernel birth, exact supervised Python commands
 and matching service session. A zombie, live or reused PID, identity drift,
 denial, missing parent, contradictory inventory or repeated event fails.
 The separate mysql_absences receipt retains only bounded observation-session
-and PID/birth facts. It grants no executable claim or new process admission.
+and PID/birth facts plus unlink timing, timeout and elapsed milliseconds. It grants no executable claim or new process admission.
 The original process record and all ordinary exit and cleanup proofs remain
 required. Even PID reuse at final exit is refused for this sealed identity.
 
