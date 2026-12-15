@@ -178,15 +178,13 @@ def try_enumerate_chunks(data, already_loaded_helper):
         return int(context.count), (physical, lengths, {}, order)
 
 
-def prepare_project_trace_reader():
+def prepare_project_trace_reader(helper):
     """Resolve optional native bindings once in the loaded project process.
 
     No path, dataset or sample is opened. A previous child probe cannot supply
     this process's ctypes bindings. Actual reads still verify their own file,
     dataset layout, compressed chunks, epoch, stream and publication.
     """
-    from workspace_trace_native import _load_helper
-    helper = _load_helper()
     if helper is None:
         return False
     return _binding(helper) is not None

@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import uuid
 
 import workspace_trace_native as native
-from workspace_trace_chunk_iteration import prepare_project_trace_reader
+from workspace_desktop import prepare_project_trace_reader
 
 
 class PendingChild:

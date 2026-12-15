@@ -124,7 +124,7 @@ def execute(args, work, result):
         heap = install(app)
         result['project_heap'] = 'dedicated-project-v1'
         try:
-            from workspace_trace_chunk_iteration import prepare_project_trace_reader
+            from workspace_desktop import prepare_project_trace_reader
             result['native_chunk_binding'] = prepare_project_trace_reader()
             result['stage'] = 'browser'
             serve(work, app, meta, args.output, result)
