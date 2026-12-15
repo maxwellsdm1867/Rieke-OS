@@ -46,11 +46,11 @@ function PreparedTraceDetail({resource,epoch,trace,heading,navigation,curation})
   </div>;
 }
 
-export default function EpochViewer({mainDisplay=false,retainTraceCanvas=false,className='epoch-inspector-mode',ariaLabel='Epoch inspection',onKeyDown,toolbar,toolbarChildren,viewFilters,onViewFilters,filterRevision,filterDisabled=false,hideFilterControl=false,before,layout,designMode=false,builder,columnTree,treePane,resource={},epoch,targets=[],selectionActions=null,navigation,traceRevision,tracePreference:providedTracePreference,onTracePreference,readContext=null,traceReadContext=undefined,traceEpoch=null,traceRequested=true,inclusion,detailDisabled=false,onQC,tags,detailExtras,metadata}){
+export default function EpochViewer({preparedOffer,mainDisplay=false,retainTraceCanvas=false,className='epoch-inspector-mode',ariaLabel='Epoch inspection',onKeyDown,toolbar,toolbarChildren,viewFilters,onViewFilters,filterRevision,filterDisabled=false,hideFilterControl=false,before,layout,designMode=false,builder,columnTree,treePane,resource={},epoch,targets=[],selectionActions=null,navigation,traceRevision,tracePreference:providedTracePreference,onTracePreference,readContext=null,traceReadContext=undefined,traceEpoch=null,traceRequested=true,inclusion,detailDisabled=false,onQC,tags,detailExtras,metadata}){
   const [tracePreference,setTracePreference]=useTraceViewPreference(providedTracePreference,onTracePreference);
   const mainCanvas=useRef(null);
   const list=treePane?.listProps;
-  const listProps=retainTraceCanvas&&list?.onFocus?{...list,onFocus:(uuid,row,page,plain)=>list.onFocus(uuid,row,page,plain?tracePreference:undefined,mainCanvas.current)}:list;
+  const listProps=(retainTraceCanvas||traceReadContext?.kind==='prepared_display')&&list?.onFocus?{...list,onFocus:(uuid,row,page,plain)=>list.onFocus(uuid,row,page,plain?tracePreference:undefined,mainCanvas.current)}:list;
   const [previewOpen,setPreviewOpen]=useState(true);
   const [tagsOpen,setTagsOpen]=useState(false);
   const cellSelection=useTreeCellSelection(designMode&&!readContext?columnTree:null);
@@ -74,7 +74,7 @@ export default function EpochViewer({mainDisplay=false,retainTraceCanvas=false,c
   const keepCanvas=retainTraceCanvas&&!designMode&&!readContext&&traceReadContext===undefined&&!targets.length;
   const readyTrace=<Trace key="inspector-trace" mainCanvas={keepCanvas?mainCanvas:null} mainDisplay={mainDisplay&&keepCanvas} resetInteractionOnEmpty={keepCanvas} viewPreference={tracePreference} onViewPreference={setTracePreference} epoch={traceReadContext===null?null:shownEpoch} revision={traceRevision} readContext={traceReadContext===undefined?readContext:traceReadContext}/>;
   const detail=preparedShell?<PreparedTraceDetail resource={displayResource} epoch={shownEpoch}
-    trace={{viewPreference:tracePreference,onViewPreference:setTracePreference,revision:traceRevision,readContext:traceReadContext}}
+    trace={{mainCanvas,preparedOffer,viewPreference:tracePreference,onViewPreference:setTracePreference,revision:traceRevision,readContext:traceReadContext}}
     heading={shownEpoch&&<EpochDetailHeading epoch={shownEpoch} disabled={detailDisabled||!epoch||resource.loading} onQC={onQC}/>}
     navigation={navigation&&<EpochNavigation {...navigation}/>}
     curation={<StableContent {...resource} scope={curationScope} data={epoch}>{curation}</StableContent>}/>:<StableContent {...displayResource} data={shownEpoch}>{!readContext&&!designMode&&targets.length?<SelectionOverview count={targets.length}/>:shownEpoch?<>

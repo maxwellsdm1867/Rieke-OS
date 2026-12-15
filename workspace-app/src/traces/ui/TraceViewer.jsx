@@ -62,13 +62,13 @@ function paintTrace(canvas,data,amplitude,statistics,displayGeometry=null){
 }
 
 // Keep the canvas mounted; retain the page preference while changing epoch identity.
-export default function Trace({epoch,mainCanvas,mainDisplay=false,revision=0,readContext=null,viewPreference,onViewPreference,resetInteractionOnEmpty=false}){
+export default function Trace({epoch,preparedOffer,mainCanvas,mainDisplay=false,revision=0,readContext=null,viewPreference,onViewPreference,resetInteractionOnEmpty=false}){
   const owner=useWorkspaceRequestScope();
   const [preference,setPreference]=useTraceViewPreference(viewPreference,onViewPreference);
-  return <TraceViewer mainCanvas={mainCanvas} mainDisplay={mainDisplay} resetInteractionOnEmpty={resetInteractionOnEmpty} viewPreference={preference} onViewPreference={setPreference} epoch={epoch} revision={revision} readContext={readContext??(owner?epoch?.trace_read_context??owner.traceReadContext:null)??null}/>;
+  return <TraceViewer preparedOffer={preparedOffer} mainCanvas={mainCanvas} mainDisplay={mainDisplay} resetInteractionOnEmpty={resetInteractionOnEmpty} viewPreference={preference} onViewPreference={setPreference} epoch={epoch} revision={revision} readContext={readContext??(owner?epoch?.trace_read_context??owner.traceReadContext:null)??null}/>;
 }
 Trace.supportsFrozenReadContext=true;
-function TraceViewer({epoch,mainCanvas,mainDisplay,revision,readContext,viewPreference,onViewPreference,resetInteractionOnEmpty=false}){
+function TraceViewer({epoch,preparedOffer,mainCanvas,mainDisplay,revision,readContext,viewPreference,onViewPreference,resetInteractionOnEmpty=false}){
   const owner=useWorkspaceRequestScope();
   const preference=viewPreference;
   const setPreference=onViewPreference;
@@ -109,7 +109,7 @@ function TraceViewer({epoch,mainCanvas,mainDisplay,revision,readContext,viewPref
   const fallbackCurrent=rawFallback?.identity===identity&&rawFallback.owner===owner;
   useLayoutEffect(()=>setRawFallback(previous=>previous?.identity===identity&&previous.owner===owner?previous:null),[identity,owner]);
   const mainRequest=useMemo(()=>(path,options)=>requestMainDisplay(path,options,contextKey),[contextKey]);
-  const displayResource=usePreparedTraceGeometry({canvas:base,main:mainGeometry,enabled:geometryCandidate,requestEnabled:!fallbackCurrent,
+  const displayResource=usePreparedTraceGeometry({canvas:base,preparedOffer,main:mainGeometry,enabled:geometryCandidate,requestEnabled:!fallbackCurrent,
     identity,owner,request:mainGeometry?mainRequest:owner?.request??api,epochUuid:epoch?.epoch_uuid,sourceSha256:epoch?.source_sha256,stream,readContext});
   const {physicalWidth,useGeometry,path:displayPath,revision:displayIdentity}=displayResource;
   const unavailable=fallbackCurrent||displayResource.data===GEOMETRY_UNAVAILABLE;

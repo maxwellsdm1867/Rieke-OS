@@ -1,3 +1,4 @@
+import {offerPreparedGeometry} from '../../traces/traceDisplayGeometry.js';
 import {startRowTrace} from '../rowTrace.js';
 import {selectPreparedTraceContext} from '../../traces/traceReadContext.js';
 import {useSemanticReset} from '../../useSemanticReset.js';
@@ -399,6 +400,14 @@ function InspectorContent({protocol,projectId,initialEpochUuid=null,cellScope,fi
           displayOffer={row:epochInfo,lifetime:displayLifetime,key:JSON.stringify([projectId,requestScope?.identity,preparedTraceReadContext,readContext?.selection_token,uuid])};
       }catch{/* An unusable display offer never replaces normal guarded navigation. */}
     }
+    if(displayOffer&&preference?.kind==='whole'&&!readPaused&&!designMode&&
+       retainedView?.active!==false&&uuid!==focused){
+      try{
+        rowRead.current=offerPreparedGeometry({epoch:epochInfo,readContext:preparedTraceReadContext,
+          owner:requestScope,request:api,preference,canvas});
+        displayOffer.transport=rowRead.current;
+      }catch{/* A missing transport never prevents the normal viewer read. */}
+    }
     setClickedDisplay(displayOffer);
     setListNavigationRequest(value=>value+1);
     const loadedMember=pageReady&&rows.data?.epochs?.some(row=>row.epoch_uuid===uuid&&row.cell_uuid===epochInfo?.cell_uuid);
@@ -627,7 +636,7 @@ function InspectorContent({protocol,projectId,initialEpochUuid=null,cellScope,fi
   const tagEntry=focusedEpoch&&<AnnotationTags composer={{values:annotationDrafts,onChange:rememberAnnotationDraft}} reconcileReceipt={!!onChange} epoch={focusedEpoch} revision={revision} disabled={designBlocked||busy||((readContext||filters?.metadata_predicate)&&!pageReady)||epoch.loading||!!pendingNavigation} onChange={annotationChanged} onFilter={onTagFilter} focusRequest={tagFocus} targetScope={cellTagRequest?'cell':targets.length?'selected':'epoch'} epochFocusRequest={epochTagFocus} onNavigateEpoch={navigateAndTag} selectedEpochs={targets} tools={!cellTagRequest&&!targets.length&&<TagExchangeControls epoch={focusedEpoch} disabled={designBlocked||busy} onChanged={annotationChanged}/>}>{!readContext&&<EpochTags value={tag} onValue={setTag} onAdd={value=>curate({tags_add:[value]})} onRemove={value=>curate({tags_remove:[value]},'focused')} selectedTags={focusedEpoch.curation?.tags||[]} busy={designBlocked||busy||!pageReady} scope={`dataset · ${actionScope}`} revision={revision}/> }</AnnotationTags>;
   const highlightedSelected=new Set(targets);
   const highlightTools=(locked=false)=>readContext&&<EpochHighlightTools count={highlightedEpochs.length} allSelected={highlightedEpochs.length>0&&highlightedEpochs.every(uuid=>highlightedSelected.has(uuid))} disabled={locked||busy||readPaused||!!draftSelection?.disabled||!cellsReady} onSelect={()=>applyHighlighted(true)} onDeselect={()=>applyHighlighted(false)}/>;
-  return <EpochViewer mainDisplay={rows.data?.main_trace_display===true} retainTraceCanvas={!incomingReadContext&&!requestScope&&!readContext&&preparedTraceReadContext===undefined} hideFilterControl viewFilters={filters} onViewFilters={onFilterChange} filterRevision={revision} filterDisabled={busy} className={designMode?'tree-design':'epoch-inspector-mode'} ariaLabel={designMode?'Tree overview workspace':'Epoch inspection workspace. Tab next epoch, Shift+Tab previous epoch; Up/Down or W/S also navigate.'} onKeyDown={epochKeys}
+  return <EpochViewer preparedOffer={clickedDisplayCurrent?clickedDisplay.transport:null} mainDisplay={rows.data?.main_trace_display===true} retainTraceCanvas={!incomingReadContext&&!requestScope&&!readContext&&preparedTraceReadContext===undefined} hideFilterControl viewFilters={filters} onViewFilters={onFilterChange} filterRevision={revision} filterDisabled={busy} className={designMode?'tree-design':'epoch-inspector-mode'} ariaLabel={designMode?'Tree overview workspace':'Epoch inspection workspace. Tab next epoch, Shift+Tab previous epoch; Up/Down or W/S also navigate.'} onKeyDown={epochKeys}
     toolbar={{portalTarget:toolbarTarget,treeControlsInPane:true,designMode:designMode,onBrowse:()=>{setDesignMode(false);setTreeOpen(true);},onDesign:openTreeDesign,onTags:openTagsForSelection,metadataOpen:metadataOpen,onToggleMetadata:()=>toggleMetadata(!metadataOpen),actions:[
         !!onReviewDetails&&{label:'Review details',run:onReviewDetails},
         {label:treeOpen?(designMode?'Hide tree editor':'Hide epoch list'):(designMode?'Show tree editor':'Show epoch list'),icon:GitBranch,run:()=>setTreeOpen(value=>!value)},

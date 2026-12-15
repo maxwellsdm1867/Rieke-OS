@@ -338,3 +338,9 @@ Main uses width-specific display geometry only on explicitly eligible global
 pages. Its cursor and zoom use exact samples. Verify source, rate, units and
 absence of scoped authority before admitting global tiles or preloads. Keep
 Workbench display requests bound to the prepared token.
+
+A plain Workbench click with an admitted page and prepared capability may
+start one display request using the existing canvas. Only the matching
+committed viewer can take it, once. Recheck owner, transport, source, stream,
+capability and width, then apply the normal response validation. Discard
+unclaimed requests on replacement or commit. See preparedTraceGeometryCommit.test.js.

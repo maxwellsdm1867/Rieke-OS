@@ -1,4 +1,4 @@
-import {traceRequestPath,traceResponseMatches} from './traceReadContext.js';
+import {traceRequestPath,traceResponseMatches,traceCacheRevision} from './traceReadContext.js';
 
 export const TRACE_GEOMETRY_TYPE='application/vnd.disco.trace-m4le.v1';
 export const TRACE_GEOMETRY_ALGORITHM='first-last-extrema-v1';
@@ -94,4 +94,34 @@ export async function readTraceGeometry(request,path,options,identity){
  catch(error){options.signal?.throwIfAborted();if(error.status===409&&error.data?.code==='trace_geometry_unavailable')return GEOMETRY_UNAVAILABLE;throw error;}
  options.signal?.throwIfAborted();
  return admitTraceGeometry(value,identity);
+}
+
+// One click may lend its pending transport to one committed viewer. Only
+// the viewer admits the result. There is no cross-view cache or raw fallback.
+export function offerPreparedGeometry({epoch,readContext,owner,request,preference,canvas}){
+ if(readContext?.kind!=='prepared_display'||preference?.kind!=='whole'||!canvas||
+    !/^[0-9a-f]{64}$/.test(epoch?.source_sha256??'')||typeof request!=='function')return null;
+ const responses=epoch.streams?.filter(s=>s.kind==='responses'&&s.sample_count>0);
+ const saved=preference.responseSelection;
+ const stream=(saved?.epoch_uuid===epoch.epoch_uuid&&responses?.find(s=>s.uuid===saved.stream_uuid))||responses?.[0];
+ const width=canvas.getBoundingClientRect().width;
+ const physicalWidth=Math.max(1,width-103)*(window.devicePixelRatio||1);
+ if(!width||!geometryEligible(stream?.sample_count,physicalWidth))return null;
+ const path=traceDisplayPath(epoch.epoch_uuid,stream,readContext,physicalWidth);
+ const key=traceCacheRevision(0,readContext),controller=new AbortController();
+ const {source_sha256:source}=epoch,{units,sample_rate:rate}=stream;
+ let pending=Promise.resolve(request(path,{signal:controller.signal,headers:{Accept:TRACE_GEOMETRY_TYPE}}));
+ pending.catch(()=>{}); // The viewer handles errors only if it takes this read.
+ return {
+  abort(){if(pending){pending=null;controller.abort();}},
+  take(next){
+   if(!pending||next.path!==path||next.owner!==owner||next.request!==request||
+      next.sourceSha256!==source||next.stream?.sample_rate!==rate||next.stream?.units!==units||
+      next.canvas!==canvas||next.signal.aborted||traceCacheRevision(0,next.readContext)!==key)return null;
+   const result=pending;pending=null;
+   const cancel=()=>controller.abort();
+   next.signal.addEventListener('abort',cancel,{once:true});
+   return result.finally(()=>next.signal.removeEventListener('abort',cancel));
+  }
+ };
 }

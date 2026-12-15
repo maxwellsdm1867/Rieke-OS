@@ -4668,7 +4668,8 @@
               "decodeTraceGeometry",
               "traceDisplayPath",
               "admitTraceGeometry",
-              "readTraceGeometry"
+              "readTraceGeometry",
+              "offerPreparedGeometry"
             ]
           }
         ]

@@ -394,3 +394,9 @@ A hidden empty Main canvas owns no read. Predicate membership, modifiers,
 scoped requests, imported snapshots, Sample mode and frozen Workbench
 capabilities stay on their own paths. See the epoch-click harness for
 cold, preloaded, invalidated and rapid navigation checks.
+
+A plain Workbench click with an admitted page and prepared capability may
+start one display request using the existing canvas. Only the matching
+committed viewer can take it, once. Recheck owner, transport, source, stream,
+capability and width, then apply the normal response validation. Discard
+unclaimed requests on replacement or commit. See preparedTraceGeometryCommit.test.js.

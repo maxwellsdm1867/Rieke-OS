@@ -6,7 +6,7 @@ import {geometryEligible,readTraceGeometry,traceDisplayPath} from './traceDispla
 // Measure and dispatch under one committed geometry lifetime. The
 // exact current canvas width is read before each new owner or width request;
 // there is no render-time I/O or dimension guess from another view.
-export function usePreparedTraceGeometry({canvas,main=false,enabled,requestEnabled=true,identity,owner,request,epochUuid,sourceSha256,stream,readContext}){
+export function usePreparedTraceGeometry({canvas,preparedOffer,main=false,enabled,requestEnabled=true,identity,owner,request,epochUuid,sourceSha256,stream,readContext}){
  const [state,setState]=useState(null),[nonce,setNonce]=useState(0);
  const reload=useCallback(()=>setNonce(value=>value+1),[]);
  const active=useRetainedView()?.active!==false;
@@ -31,7 +31,8 @@ export function usePreparedTraceGeometry({canvas,main=false,enabled,requestEnabl
    let pending;
    try{
     if(typeof request!=='function')throw Error('Prepared trace request authority is unavailable.');
-    pending=readTraceGeometry(request,path,{signal},{epochUuid,sourceSha256,stream,readContext,physicalWidth:width,main});
+    const offered=!main&&preparedOffer?.take({path,request,owner,sourceSha256,stream,readContext,canvas:canvas.current,signal});
+    pending=readTraceGeometry(offered?()=>offered:request,path,{signal},{epochUuid,sourceSha256,stream,readContext,physicalWidth:width,main});
    }catch(error){pending=Promise.reject(error);}
    // Fetch starts before the width publication schedules another render.
    publish({data:null,loading:true,error:null});

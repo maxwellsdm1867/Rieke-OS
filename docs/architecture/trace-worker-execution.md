@@ -385,3 +385,14 @@ including exact geometry/cursor oracles and accessibility/keyboard behavior.
 It is synthetic fixture evidence, not native recording or compositor evidence.
 Performance observations and retained failed comparisons are documented in the
 trace-read-spikes follow-up; setup work moves earlier rather than disappearing.
+
+### Prepared click handoff
+
+The display module's `offerPreparedGeometry` export starts a single pending
+geometry read for an explicitly clicked, admitted page row. This operation
+uses the page's prepared token, exact request owner and measured canvas width.
+It never loads samples for an unclicked row or changes selection authority.
+The viewer may claim it once in layout, matching the complete display identity.
+The ordinary geometry decoder and admission checks still run. An unclaimed
+offer is canceled on replacement, commit or unmount. The viewer owns abort
+after a successful transfer. See `preparedTraceGeometryCommit.test.js`.
