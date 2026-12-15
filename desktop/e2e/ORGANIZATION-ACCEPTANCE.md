@@ -80,6 +80,18 @@ real-time scheduling guarantee. EOF, authentication, observation, pipe and relea
 failures remain failures. The helper never controls the app, importer or database
 process lifetime.
 
+File refusals distinguish fixed file classes and predicates without exposing
+paths or contents. Missing, unlinked, multiply linked, changed or incorrectly
+owned evidence still fails. A failed barrier run remains failed even if its
+cleanup succeeds. After confirmed release and helper exit, a known job and
+child permit one terminal inspection. Only on failure may that inspection
+first observe the same owner and source through the active job states until
+the monitor publishes completion after reaping the importer. Allow at most
+15 seconds, reserving three seconds for inspection and 55 seconds for diagnosis
+and Quit within the controller cap. Recheck live ancestry, require the child
+PID absent and verify committed job and progress records. Never repeat an
+attempted terminal inspection, reacquire the lock or retry an invalid read.
+
 Normal UI Quit requires actual terminal complete/committed import, the witnessed
 child's absence and the live owned monitor. Lease acquirability is deliberately
 not required while that monitor holds it. Uncertain helper release, child identity

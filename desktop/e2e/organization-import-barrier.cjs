@@ -188,19 +188,44 @@ print(json.dumps(dict(pid=p.pid,created=p.create_time(),parent=p.ppid(),identity
 const TERMINAL = String.raw`
 import json,os,pathlib,psutil,stat,sys
 binding,child,project,job_uuid=json.loads(sys.argv[1]),json.loads(sys.argv[2]),pathlib.Path(sys.argv[3]),sys.argv[4]
-for role,parent in [('app',int(sys.argv[5])),('root',binding['app']['pid']),('monitor',binding['root']['pid'])]:
- r=binding[role];p=psutil.Process(r['pid'])
- assert p.create_time()==r['created'] and p.ppid()==parent and p.uids().real==os.getuid() and p.status()!=psutil.STATUS_ZOMBIE
- assert str(pathlib.Path(p.exe()).resolve())==r['executable']
-assert not psutil.pid_exists(child['pid'])
+def ancestry():
+ for role,parent in [('app',int(sys.argv[5])),('root',binding['app']['pid']),('monitor',binding['root']['pid'])]:
+  r=binding[role];p=psutil.Process(r['pid'])
+  assert p.create_time()==r['created'] and p.ppid()==parent and p.uids().real==os.getuid() and p.status()!=psutil.STATUS_ZOMBIE
+  assert str(pathlib.Path(p.exe()).resolve())==r['executable']
+ancestry()
 assert project.resolve(strict=True)==project and project.stat().st_uid==os.getuid()
 def read(relative):
  p=project/relative
  assert p.resolve(strict=True)==p
- info=p.stat()
- assert stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1 and 0<info.st_size<=65536
- return json.loads(p.read_text())
-job=read('logs/app-jobs/'+job_uuid+'.json')
+ with os.fdopen(os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+  info=os.fstat(stream.fileno())
+  assert stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1 and 0<info.st_size<=65536
+  raw=stream.read(65537)
+  current=p.lstat()
+  assert len(raw)==info.st_size and os.path.samestat(info,current) and current.st_uid==info.st_uid and current.st_nlink==1
+  return json.loads(raw.decode('utf-8'))
+job_path='logs/app-jobs/'+job_uuid+'.json'
+if len(sys.argv)==9:
+ # Failure only. The monitor publishes complete after reaping the importer.
+ import time
+ wait_ms=int(sys.argv[8])
+ assert 0<wait_ms<=15000
+ end=time.monotonic()+wait_ms/1000
+ while True:
+  job=read(job_path)
+  assert job['owner_run_id']==sys.argv[7] and job['source_sha256']==sys.argv[6]
+  assert not job.get('requires_reconciliation') and not job.get('warnings')
+  remaining=end-time.monotonic()
+  assert remaining>0
+  if job['status']=='complete':break
+  assert job['status'] in ('validating','refreshing_workspace','rerunning_protocols')
+  assert job['catalog_committed'] is (job['status']!='validating')
+  time.sleep(min(.1,remaining))
+ ancestry()
+assert not psutil.pid_exists(child['pid'])
+job=read(job_path)
+if len(sys.argv)==9:assert job['owner_run_id']==sys.argv[7]
 progress=read('logs/app-jobs/progress/'+job_uuid+'.json')
 assert job['status']=='complete' and job['catalog_committed'] is True and not job.get('requires_reconciliation') and not job.get('warnings')
 assert job['source_sha256']==sys.argv[6]
@@ -214,6 +239,7 @@ class ImportBarrier {
     assert.equal(gate.version,7); assert.equal(gate.scenario,SCENARIO); assert.deepEqual(gate.control_authority,AUTHORITY);
     assert.equal(gate.parent_review,'approved'); assert.equal(gate.status,'passed'); policySchema(gate.import_barrier);
     Object.assign(this,{gate,gatePath,harnessRoot,fixtureRoot,projectPath,projectUuid,binding,env,spawnProcess,inspect});
+    this.workDeadline=workDeadline;
     this.pin=gate.import_barrier.source_runtime; this.nonce=randomBytes(32).toString('hex'); this.sequence=0;
     this.deadline=Math.min(Date.now()+35000,Date.parse(gate.valid_until),workDeadline);
     assert.ok(Number.isFinite(this.deadline)&&this.deadline-Date.now()>=30000);
@@ -253,10 +279,10 @@ class ImportBarrier {
       this.child.stdin.write(raw,error=>{if(error)this.fail('Barrier pipe failed');});
     });
   }
-  async inspectSource(script,args) {
+  async inspectSource(script,args,timeout=3000) {
     try {
       const {stdout}=await this.inspect(this.pin.python,['-I','-B','-X','pycache_prefix='+path.join(this.fixtureRoot,'barrier-observer-bytecode'),
-        '-c',script,...args],{env:this.env,cwd:this.fixtureRoot,timeout:3000,maxBuffer:4096});
+        '-c',script,...args],{env:this.env,cwd:this.fixtureRoot,timeout,maxBuffer:4096});
       return strictJson(Buffer.from(stdout));
     } catch(error) {
       // The common no-signal runner never kills a timed-out inspector. Retain
@@ -290,7 +316,8 @@ class ImportBarrier {
     this.hold=row.hold;return row;
   }
   async witness(job) {
-    assert.ok(this.hold&&!this.witnessed);const row=await this.request('witness',{job});assert.equal(row.state,'witnessed');
+    assert.ok(this.hold&&!this.witnessed&&!this.job);this.job={...job};
+    const row=await this.request('witness',{job});assert.equal(row.state,'witnessed');
     const proof=row.witness;
     assert.equal(proof.job_uuid,job.job_uuid);assert.equal(proof.source_sha256,job.source_sha256);
     assert.equal(proof.session_id,this.binding.session_id);assert.equal(proof.project_uuid,this.projectUuid);
@@ -298,7 +325,7 @@ class ImportBarrier {
     assert.equal(proof.helper_connection_id,this.hold.connection_id);assert.equal(proof.child_endpoint[3],this.binding.database.port);
     assert.equal(proof.child.executable_path_sha256,sha(this.binding.monitor.executable));
     assert.equal(proof.lease.path_sha256,sha(path.join(this.projectPath,'.app-state-session.lock')));
-    this.scientificChild=proof.child;this.witnessed=true;this.job=job;return proof;
+    this.scientificChild=proof.child;this.witnessed=true;return proof;
   }
   async waitExit() {
     if(!this.child)return null;let timer;
@@ -316,11 +343,24 @@ class ImportBarrier {
     assert.ok(!this.inspectUnconfirmed,'Source inspector exit remains unconfirmed');
     assert.ok(!this.child||(this.released&&this.exit?.signal===null),'Own SQL release remains unconfirmed');return this.evidence();
   }
-  async terminal(jobUuid) {
+  async terminal(jobUuid,{failure=false}={}) {
+    assert.ok(!this.terminalAttempted,'Terminal observation already attempted');
+    this.terminalAttempted=true;
     assert.ok(this.scientificChild&&this.released&&this.closed,'Terminal observation requires confirmed helper release and child identity');
     uuid(jobUuid);await verifyPolicy(this.gate.import_barrier,[this.fixtureRoot,this.gate.candidate_bundle]);
-    const result=await this.inspectSource(TERMINAL,[JSON.stringify(this.binding),JSON.stringify(this.scientificChild),this.projectPath,jobUuid,
-      String(process.pid),this.gate.import_barrier.source_sha256]);
+    const args=[JSON.stringify(this.binding),JSON.stringify(this.scientificChild),this.projectPath,jobUuid,
+      String(process.pid),this.gate.import_barrier.source_sha256];
+    let wait=0;
+    if(failure){
+      assert.ok(!this.inspectUnconfirmed&&this.exit?.signal===null&&this.job?.job_uuid===jobUuid);
+      assert.equal(this.scientificChild.executable_path_sha256,sha(this.binding.monitor.executable));
+      assert.equal(this.job.source_sha256,this.gate.import_barrier.source_sha256);uuid(this.job.owner_run_id);
+      // Leave 55 s for failure diagnostics and Quit within the 11-minute cap.
+      wait=Math.min(15000,this.workDeadline+60000-Date.now()-55000-3000);
+      assert.ok(Number.isInteger(wait)&&wait>0,'No terminal observation budget');
+      args.push(this.job.owner_run_id,String(wait));
+    }
+    const result=await this.inspectSource(TERMINAL,args,3000+wait);
     assert.deepEqual(result,{terminal_complete:true,child_absent:true,monitor_alive:true,lease_acquirability_required:false});return result;
   }
 }

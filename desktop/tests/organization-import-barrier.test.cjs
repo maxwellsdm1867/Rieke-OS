@@ -98,14 +98,25 @@ test('ordinary Quit requires released helper and terminal child proof',async()=>
   instance.root='/owned';instance.barrierImportAttempted=true;instance.barrierAccepted={job_uuid:id};
   instance.write=async()=>{};instance.captureFailureDiagnostics=async()=>({status:'unavailable'});
   instance.quit=async()=>{quits++;return {};};instance.app={evidence:()=>({}),disconnect:async()=>({})};
-  instance.barrierControl={abort:async()=>({released:true}),evidence:()=>({}),terminal:async job=>{
-    assert.equal(job,id);terminal++;return {terminal_complete:true,child_absent:true,monitor_alive:true,lease_acquirability_required:false};}};
+  instance.barrierControl={abort:async()=>({released:true}),evidence:()=>({}),terminal:async(job,options)=>{
+    assert.deepEqual(options,{failure:true});assert.equal(job,id);terminal++;return {terminal_complete:true,child_absent:true,monitor_alive:true,lease_acquirability_required:false};}};
   await instance.finishFailure(Error('injected after terminal import'));
   assert.equal(terminal,1);assert.equal(quits,1);assert.equal(instance.receipt.failure_cleanup.status,'passed');
 });
+test('failed terminal inspection cannot be retried by failure cleanup',async()=>{
+  const a=new Acceptance({scenario:SCENARIO,output:'/unused'});
+  a.write=async()=>{};a.captureFailureDiagnostics=async()=>({});
+  a.root='/owned';a.barrierImportAttempted=true;a.barrierAccepted={job_uuid:id};
+  let calls=0;
+  a.app={evidence:()=>({}),disconnect:async()=>({})};a.quit=async()=>{calls++;};
+  a.barrierControl={abort:async()=>({}),terminalAttempted:true,terminal:async()=>{calls++;},evidence:()=>({})};
+  await a.finishFailure(Error('original terminal failure'));
+  assert.equal(calls,0);assert.equal(a.receipt.status,'failed');assert.equal(a.receipt.failure_cleanup.status,'failed');
+  assert.equal(a.receipt.failures[0].message,'original terminal failure');
+});
 test('terminal proof requires release, helper exit and witnessed child',async()=>{
   const control=controller();control.inspectSource=async()=>{throw Error('must not inspect');};await assert.rejects(control.terminal(id));
-  control.released=true;control.closed=true;await assert.rejects(control.terminal(id));
+  control.released=true;control.closed=true;await assert.rejects(control.terminal(id),/already attempted/);
 });
 test('native prerequisite admission refuses missing, incomplete, duplicate or mismatched receipts',async t=>{
   const io=require('node:fs/promises'),os=require('node:os');
@@ -155,4 +166,29 @@ test('native prerequisite admission refuses missing, incomplete, duplicate or mi
   rows[3].fixture_root='/owned/writer1';rows[3].checks[4].status='unrun';
   raw=JSON.stringify(rows[3]);await io.writeFile(reference.path,raw);reference.sha256=hash(raw);
   await assert.rejects(verifyPrerequisites(value));
+});
+test('failure-only terminal budget reserves diagnosis and Quit and rejects stale identity',async()=>{
+  const source=require.resolve('../e2e/organization-import-barrier.cjs');
+  // Only the verified source package is substituted. Do not spawn an inspector.
+  const Runner=compileFunction(fs.readFileSync(source,'utf8')+'\nverifyPolicy=async()=>{};return ImportBarrier;',
+    ['require','module'])(createRequire(source),{exports:{}});
+  for(const mode of ['normal','failure','wrong-image','late','signal']){
+    const control=new Runner({gate:gate(),binding:{monitor:{executable:'/inert/python'}},workDeadline:Date.now()+60000});
+    Object.assign(control,{closed:true,released:true,exit:{signal:mode==='signal'?'unknown':null},
+      scientificChild:{...child(),executable_path_sha256:hash(mode==='wrong-image'?'/other':'/inert/python')},
+      job:{job_uuid:id,owner_run_id:id,source_sha256:'a'.repeat(64)}});
+    if(mode==='late')control.workDeadline=Date.now()-3000;
+    let inspections=0;
+    control.inspectSource=async(_,args,timeout)=>{
+      inspections++;
+      assert.equal(timeout,mode==='normal'?3000:18000);
+      assert.equal(args.length,mode==='normal'?6:8);
+      if(mode==='failure')assert.deepEqual(args.slice(-2),[id,'15000']);
+      return {terminal_complete:true,child_absent:true,monitor_alive:true,lease_acquirability_required:false};
+    };
+    const attempt=control.terminal(id,{failure:mode!=='normal'});
+    if(['normal','failure'].includes(mode)){await attempt;assert.equal(inspections,1);}
+    else {await assert.rejects(attempt);assert.equal(inspections,0);}
+    await assert.rejects(control.terminal(id,{failure:true}),/already attempted/);
+  }
 });

@@ -348,6 +348,34 @@ class BarrierTests(unittest.TestCase):
             linked=root/'linked';linked.symlink_to(credential)
             with self.assertRaises(control.Refused):control.file_bytes(linked,private=True)
 
+    def test_file_refusals_keep_only_class_and_predicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp).resolve()/'progress'
+            folder.mkdir()
+            target=folder/'sensitive-name.json'
+            with self.assertRaisesRegex(control.Refused, '^file_progress_missing$'):
+                control.file_bytes(target)
+            target.write_bytes(b'')
+            with self.assertRaisesRegex(control.Refused, '^file_progress_empty$'):
+                control.file_bytes(target)
+            target.write_bytes(b'secret')
+            with self.assertRaisesRegex(control.Refused, '^file_progress_oversized$'):
+                control.file_bytes(target, 2)
+            with patch.object(control.os, 'getuid', return_value=-1), self.assertRaisesRegex(control.Refused, '^file_progress_uid$'):
+                control.file_bytes(target)
+            alias=folder/'project.json'
+            os.link(target,alias)
+            with self.assertRaisesRegex(control.Refused, '^file_project_links$'):
+                control.file_bytes(alias)
+            alias.unlink()
+            real_open=os.open
+            def unlink_after_open(path, flags):
+                fd=real_open(path, flags)
+                target.unlink()
+                return fd
+            with patch.object(control.os,'open',unlink_after_open), self.assertRaisesRegex(control.Refused, '^file_progress_unlinked$'):
+                control.file_bytes(target)
+
     def test_pipe_replay_nonce_and_eof_are_failures(self):
         reader,writer=os.pipe()
         with os.fdopen(reader,'rb') as incoming,os.fdopen(writer,'wb') as outgoing:
@@ -653,7 +681,7 @@ class WorldWitnessTests(unittest.TestCase):
         with patch.object(control.fcntl, 'flock', replaced), self.assertRaisesRegex(control.Refused, 'lease_path_replaced'):
             self.world.lease_witness(self.processes[9005], self.processes[9003])
 
-    def terminal(self, mode='good'):
+    def terminal(self, mode='good', wait=None):
         source = (ROOT / 'desktop/e2e/organization-import-barrier.cjs').read_text()
         marker = 'const TERMINAL = String.raw`'
         self.assertEqual(source.count(marker), 1)
@@ -663,7 +691,17 @@ class WorldWitnessTests(unittest.TestCase):
         # Only psutil is replaced; canonical sidecar reads use our real files.
         prefix = r'''
 import json,os,sys,types
-records=json.loads(sys.argv[1]);mode=sys.argv[7]
+records=json.loads(sys.argv[1]);mode=sys.argv.pop(7)
+if mode=='publish':
+    import pathlib,time
+    def publish(seconds):
+        assert 0<seconds<=.1
+        path=pathlib.Path(sys.argv[3])/'logs/app-jobs'/(sys.argv[4]+'.json')
+        job=json.loads(path.read_text())
+        assert job['status']=='validating'
+        job.update(status='complete',catalog_committed=True)
+        path.write_text(json.dumps(job))
+    time.sleep=publish
 class Process:
     def __init__(self,pid):
         self.role=next(role for role in ('app','root','monitor') if records[role]['pid']==pid)
@@ -680,9 +718,24 @@ sys.modules['psutil']=types.SimpleNamespace(Process=Process,STATUS_ZOMBIE='zombi
 '''
         result = subprocess.run([sys.executable, '-I', '-B', '-c', prefix + script,
             json.dumps(self.binding), json.dumps(self.world.last_child), str(self.project), self.job_uuid,
-            str(self.controller), self.source_sha256, mode], capture_output=True, text=True)
+            str(self.controller), self.source_sha256, mode,
+            *([] if wait is None else [self.owner_run_id,str(wait)])], capture_output=True, text=True)
         self.assertGreaterEqual(result.returncode, 0, 'Inert terminal checker must exit normally, without signals')
         return result
+
+    def test_failure_only_wait_requires_same_job_and_complete_publication(self):
+        self.world.child(self.job)
+        with self.changed(self.progress_path,stage='complete',commit_state='committed',catalog_committed=True,outcome='completed'):
+            self.assertNotEqual(self.terminal(wait=5).returncode,0)
+            for fields in [dict(status='failed'),dict(owner_run_id=str(uuid.uuid4())),dict(warnings=['warning']),
+                           dict(source_sha256='f'*64),dict(requires_reconciliation=True)]:
+                with self.changed(self.job_path,**fields):
+                    self.assertNotEqual(self.terminal('publish',wait=500).returncode,0)
+            result=self.terminal('publish',wait=500)
+            self.assertEqual(result.returncode,0,result.stderr)
+            for mode in ['child-live','child-pid-reused','monitor-reused']:
+                self.assertNotEqual(self.terminal(mode,wait=500).returncode,0)
+            self.assertNotEqual(self.terminal(wait=15001).returncode,0)
 
     def test_real_terminal_script_requires_child_absence_and_matching_committed_sidecars(self):
         self.world.child(self.job)

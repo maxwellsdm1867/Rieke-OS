@@ -2176,8 +2176,8 @@ class Acceptance {
         catch(cleanup){this.receipt.barrier_helper_cleanup={status:'failed',message:safeMessage(cleanup),fixture_retained:this.root};}
         // A known terminal child may be observed without new UI mutations even
         // after the work deadline. Unknown/active children retain the live app.
-        if(this.barrierAccepted&&!this.barrierSafeToQuit&&this.receipt.barrier_helper_cleanup.status==='passed') {
-          try {this.receipt.barrier_terminal=await this.barrierControl.terminal(this.barrierAccepted.job_uuid);this.barrierSafeToQuit=true;}
+        if(this.barrierAccepted&&!this.barrierSafeToQuit&&!this.barrierControl.terminalAttempted&&this.receipt.barrier_helper_cleanup.status==='passed') {
+          try {this.receipt.barrier_terminal=await this.barrierControl.terminal(this.barrierAccepted.job_uuid,{failure:true});this.barrierSafeToQuit=true;}
           catch(cleanup){this.receipt.barrier_terminal={status:'unconfirmed',message:safeMessage(cleanup)};}
         }
         this.receipt.import_barrier=this.barrierControl.evidence();await this.write();

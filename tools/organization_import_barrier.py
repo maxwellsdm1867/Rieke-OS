@@ -99,20 +99,39 @@ def directory(value):
 
 def file_bytes(value, limit=65536, *, private=False):
     value = Path(value)
-    require(value.is_absolute() and value.resolve(strict=True) == value, 'noncanonical_file')
-    fd = os.open(value, os.O_RDONLY | os.O_NOFOLLOW)
+    # Neither paths nor arbitrary filenames may enter the helper protocol.
+    role = {'project.json': 'project', 'catalog.json': 'catalog', 'service.json': 'descriptor',
+            'native-runtime.json': 'runtime', 'native-owner.json': 'owner', 'native-credentials.json': 'credentials',
+            'desktop-service.json': 'root', 'desktop-services.json': 'services', 'synthetic.h5': 'source'}.get(
+                value.name, {'app-jobs': 'job', 'progress': 'progress'}.get(value.parent.name, 'other'))
+    code = 'file_' + role + '_'
+    try:
+        return _owned_bytes(value, limit, private, code)
+    except FileNotFoundError:
+        raise Refused(code + 'missing') from None
+    except PermissionError:
+        raise Refused(code + 'denied') from None
+    except OSError:
+        raise Refused(code + 'io') from None
+
+
+def _owned_bytes(value, limit, private, code):
+    require(value.is_absolute() and value.resolve(strict=True) == value, code + 'noncanonical')
+    fd = os.open(value, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
-                and 0 < info.st_size <= limit, 'invalid_owned_file')
+        require(stat.S_ISREG(info.st_mode), code + 'type')
+        require(info.st_uid == os.getuid(), code + 'uid')
+        require(info.st_nlink == 1, code + ('unlinked' if info.st_nlink == 0 else 'links'))
+        require(0 < info.st_size <= limit, code + ('empty' if info.st_size == 0 else 'oversized'))
         if private:
-            require(stat.S_IMODE(info.st_mode) == 0o600, 'unprotected_credentials')
+            require(stat.S_IMODE(info.st_mode) == 0o600, code + 'mode')
         with os.fdopen(fd, 'rb', closefd=False) as handle:
             raw = handle.read(limit + 1)
-        require(0 < len(raw) <= limit, 'file_size_bound')
+        require(0 < len(raw) <= limit, code + 'read_size')
         current = value.stat(follow_symlinks=False)
         require((current.st_dev, current.st_ino, current.st_uid, current.st_nlink)
-                == (info.st_dev, info.st_ino, info.st_uid, info.st_nlink), 'file_replaced_during_read')
+                == (info.st_dev, info.st_ino, info.st_uid, info.st_nlink), code + 'replaced')
         return raw
     finally:
         os.close(fd)
