@@ -248,7 +248,7 @@ membership expectations remain unchanged.
 ## Managed database identity observation
 
 For the reviewed bb69c7ecc26a7db78d6192bedef2009fa41c051d package only,
-managed organization gates 2, 3 and 5 may observe the production database
+managed organization gates 2, 3, 5 and 6 may observe the production database
 identity read. The opt-in requires the pinned inventory, supervisor source
 and reviewed app.asar, plus matching candidate and packaged bytes of
 workspace_desktop.py and workspace_native_mysql.py. This rule grants no
@@ -395,7 +395,7 @@ environment values, argv or raw exception text. The inert
 `organization-environment-policy.test.cjs` controls exercise these distinctions;
 they do not establish the cause of an earlier failed native observation.
 
-During work on managed bb69c7ec gates 2, 3 and 5, each ownership probe
+During work on managed bb69c7ec gates 2, 3, 5 and 6, each ownership probe
 enumerates the process list once. Keep a private frozen copy of each
 discovery record, including records seen before their parents. Resolve
 descendants against that same census until the graph stops growing.
@@ -451,7 +451,7 @@ or helper admission.
 
 The one observation exception to ordinary Python HOME and preferences
 applies only during work in the pinned managed bb69c7ec generation on gates
-2, 3 and 5. The startup ABI check in workspace_trace_native.py uses an empty
+2, 3, 5 and 6. The startup ABI check in workspace_trace_native.py uses an empty
 environment. Require an empty dictionary on the first successful syscall
 without a preceding denial, plus exactly the empty raw Darwin psutil
 environment string. A missing HOME alone is insufficient. An ordinarily
@@ -487,7 +487,7 @@ temporary-directory prefix. It reads only owned service/runtime descriptors, not
 native-credentials.json. Socket files must disappear on normal shutdown; the
 empty private socket directory may remain as production normally leaves it.
 
-For the hash-pinned bb69c7ec package and managed gates 2, 3 and 5 only,
+For the hash-pinned bb69c7ec package and managed gates 2, 3, 5 and 6 only,
 successful live native socket verification also seals a same-sweep inventory
 of bundled mysqld, its project Python, the root Python service and anchored
 Electron. Verify both active service registries, the single bound deferred
@@ -911,7 +911,79 @@ does not change the scientific coverage adapter. Focused source controls are
 `node --test desktop/tests/organization-mask.test.cjs desktop/tests/organization-provenance.test.cjs`
 and `python -m unittest python.tests.test_organization_mask_readback`.
 
-The mask scenario alone records admitted request lifecycles from initiation.
+## Included-only export scenario B
+
+The explicit selector `--scenario inclusion-mask-export-v1` requires a version 6 gate.
+Only the fixed authorities `ordinary-ui-mask-roundtrip` and
+`ordinary-ui-included-export` in that order qualify. Its 19-step
+`disco-organization-inclusion-export` version 1 receipt remains separate from
+baseline full63, mask v3 and frozen browse v5. B grants no controller
+scientific POST, SQL write, fault or signal authority.
+
+The v6 gate retains the full v2 source, package, runtime and prerequisite
+bindings, plus the A mask checker in the exact executable file set. Require
+the sealed bb69c7ec managed package and the same verified process policy
+before cloning and on both launches. The fixed `inclusion_export` object is
+
+~~~json
+{"schema_version":1,"excluded_ordinals":[59,61],"reviewed_ordinals":[0],"formats":["wheeler-sqlite","matlab-mat"],"source_epochs":63,"included_epochs":61,"samples_per_response":256,"samples_per_format":15616}
+~~~
+
+The parent reviews two complete v3 A receipts and binds their exact
+`{path,sha256}` records in `evidence.mask_roundtrip_pair`. Require the same
+candidate, inventory and sealed fixture as B, a matched A harness, fresh
+owned roots and projects, and four distinct process sessions. Every A step,
+both ordinary Quits, admission retirement and both independent mask readbacks
+must pass. Recheck the receipts at launch, readback and immutability.
+A separate post-exit audit cannot replace a failed step.
+
+B starts in a fresh project with the original 63 epochs. Repeat the full A
+UI workflow including review of ordinal 0, exclusion of 59 and 61, export
+and reimport of the complete mask, and all seven invalid mask refusals.
+The A checker verifies the mask state within B. Only separate A runs qualify
+as prerequisites.
+
+For both Wheeler SQLite and MATLAB MAT, select All protocol recordings
+and include_unreviewed. Verify the dialog shows 63 matching, 61 included,
+2 excluded and 2 cells. Require a fresh unfiltered summary and one renderer
+POST after the action boundary carrying its query revision, optional
+annotation generation and saved split order. Reject duplicates, missing
+or foreign evidence and controller substitution. Bind the automatic download
+to the same renderer and its exact HTTP 201 dataset URL, hash and 61 epochs.
+Never retry uncertain delivery. Baseline downloads still require 63.
+
+Copy and rehash both original files exclusively into inclusion-first and
+inclusion-reopened as included-recordings.sqlite and included-recordings.mat.
+The closed expectation binds the exact gate, fixture, source, checker, oracle,
+bundle, project, protocol, profile, tag, exclusions and review, dataset and
+event identities and artifact hashes. Retain the mask expectation and result,
+final whole mask, curation snapshots and hashed shared-target snapshot.
+Keep raw attribution in the bounded snapshot. Receipts use stable identities
+and hashes.
+
+The independent read-only checker derives the 61 epochs from the original
+oracle minus ordinals 59 and 61. Check both ancestor chains and all 15,616
+analytic samples per format. Check all 16,128 source samples in the original
+and managed H5. For SQLite check integrity, foreign keys, exact streams,
+parameters, timestamps, ticks, lazy pointers, curation, annotations, revisions,
+recipe partition, bounded frozen-record decoding and declared H5 attributes.
+For MAT enumerate the actual hierarchy, reject foreign, duplicate or empty
+members and stimuli, then check chronology, recipe, curation and tag surfaces.
+The live shared tags remain on 61 and 62. Only 62 is exported with its
+original profile and revision 1.
+
+Verify unchanged inclusion, review, curation and shared-target digest after
+each export and cold reopen. Recheck both dataset identities, counts, formats,
+source hashes and original bytes on reopen without exporting again. Preserve
+ordinary Quit, immutability, cleanup and the 10-minute work and 11-minute
+controller deadlines. Future coverage requires two fresh complete B passes.
+The independent source controls in
+desktop/tests/organization-inclusion-export.test.cjs and
+python/tests/test_organization_inclusion_readback.py grant no native credit.
+
+## Mask request lifecycle for A and B
+
+The two mask scenarios record admitted request lifecycles from initiation.
 Successful completion requires both the terminal request-finished event and the
 bounded, parsed response body. A response/body alone, an empty fence or a saved
 download never replaces an action's required fresh renderer witness. The actual
@@ -936,7 +1008,7 @@ event completion rather than sleeps or browser-wide network idle. The observer
 stays attached after a fence resolves. The fence proves only completion of the
 observed request set, not that no future request can begin.
 
-On version 3 mask reopen only, reuse the baseline reopened root, route, session,
+On version 3 and version 6 mask reopen, reuse the baseline reopened root, route, session,
 source and exact trace checks before Project overview, protocol, Inspect and
 Split tree and at the mask focus, Previous Epochs page, leaf and focus-ready
 fences. Each existing mask completion check shares its five-second budget
@@ -962,6 +1034,13 @@ existing ordinary Quit path, followed by a final check for late/incomplete reads
 Failure cleanup calls ordinary Quit directly: a failed or expired fence cannot
 block its delivery or turn a failed run green. Every original scientific readback,
 download, process, socket, admission and native cleanup requirement remains.
+
+B adds protocol summary GET and included export POST to the same lifecycle.
+Require terminal completion and a bounded parsed body for each. Fence the
+dialog, format, scope, policy and single Save & export actions. Also fence
+the completed download and unchanged state before closing or proceeding.
+Both successful Quits use the fenced wrapper. Cleanup after failure still
+uses ordinary Quit directly.
 
 ## Task05 live selection and frozen browsing: gate version 5
 

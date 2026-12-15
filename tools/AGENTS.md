@@ -404,6 +404,17 @@ the trace script's serialized numeric/E2E/UI window before a scoped run.
 
 ## Evidence identity and changes
 
+The synthetic export oracle `organization_e2e_readback.py` retains its default
+full63 mode. Its sole included-subset mode is
+`--scenario inclusion-mask-export-v1 --expectation <bound-json>`: fixed exclusions
+59/61, 61 retained epochs and 15,616 analytic sample checks per format. The
+[organization acceptance contract](../desktop/e2e/ORGANIZATION-ACCEPTANCE.md#included-only-export-scenario-b)
+owns the v6 gate, two complete A prerequisites, sealed expectation/support files,
+first/reopened artifact identities and limits. Source controls in
+`python/tests/test_organization_inclusion_readback.py` author independent owned
+SQLite/MAT/H5 shapes; they never call production export writers or qualify native
+UI behavior.
+
 Use the single [benchmark registry](../benchmarks/registry.json) and
 [benchmark guide](../docs/dev/benchmarks.md). Preserve historical source commits,
 fixture seals, raw samples/logs, suite/schema/runtime/OS/hardware identities and

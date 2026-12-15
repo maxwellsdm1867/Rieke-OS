@@ -936,6 +936,7 @@
           "python/tests/test_startup_quit_import_reader.py",
           "python/tests/test_organization_readback_library.py",
           "python/tests/test_organization_mask_readback.py",
+          "python/tests/test_organization_inclusion_readback.py",
           "python/tests/test_scientific_coverage.py",
           "python/tests/test_verify.py",
           "python/tests/test_desktop_source_ci.py"
@@ -972,6 +973,7 @@
           "desktop/tests/organization-transport.test.cjs",
           "desktop/tests/organization-library.test.cjs",
           "desktop/tests/organization-mask.test.cjs",
+          "desktop/tests/organization-inclusion-export.test.cjs",
           "desktop/tests/organization-boundary-diagnostics.test.cjs",
           "desktop/tests/organization-frozen-branch.test.cjs",
           "desktop/tests/organization-main-readiness.test.cjs",

@@ -1482,8 +1482,14 @@ const DATABASE_SOURCE=Object.freeze({
   desktop_sha256:'eb49acd4ddf789c8ce3a5ccc860278724a97ef83c178201ca74481e128d1c5ab',
   mysql_sha256:'8ce6c92193bcb455ed8c2b87b4b24a58eff5256714cd34331abeafcdd9509d0e',
 });
-async function databaseIdentityPolicy(gate,bundle) {
-  if(![2,3,5].includes(gate.version)||gate.candidate_commit!==DATABASE_SOURCE.source_commit||
+async function databaseIdentityPolicy(gate,bundle,maskPrerequisites) {
+  if(gate.version===6){
+    if(gate.scenario!=='inclusion-mask-export-v1'||gate.parent_review!=='approved'||gate.status!=='passed'||
+       !(Date.parse(gate.valid_until)>Date.now())||!Array.isArray(maskPrerequisites)||maskPrerequisites.length!==2)return null;
+    assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip','ordinary-ui-included-export']);
+    assert.deepEqual(maskPrerequisites,gate.evidence.mask_roundtrip_pair);
+  }
+  if(![2,3,5,6].includes(gate.version)||gate.candidate_commit!==DATABASE_SOURCE.source_commit||
     gate.bundle_inventory_sha256!=='216c1b01f2d79ed7adec7642cbf7979707ca3c67c6eb4918948b50e3273a5a4d')return null;
   const resources=path.join(bundle,'Contents/Resources');
   const check=async(file,hash)=>{

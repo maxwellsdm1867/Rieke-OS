@@ -28,18 +28,71 @@ const BOUNDARY='live-complete-selection-frozen-browse-v1';
 const BOUNDARY_SOURCE='desktop/e2e/organization-source-boundary.cjs';
 const MASK_STEPS=[...STEPS.slice(0,9),'mask-roundtrip','mask-readback','first-quit',
   'mask-reopen','reopened-mask-readback','final-quit','immutability'];
+const INCLUSION='inclusion-mask-export-v1';
+const INCLUSION_RULE={schema_version:1,excluded_ordinals:[59,61],reviewed_ordinals:[0],
+  formats:['wheeler-sqlite','matlab-mat'],source_epochs:63,included_epochs:61,samples_per_response:256,samples_per_format:15616};
+const INCLUSION_STEPS=[...STEPS.slice(0,9),'inclusion-mask-state','mask-readback','included-export','included-readback',
+  'first-quit','inclusion-reopen','reopened-mask-readback','reopened-included-readback','final-quit','immutability'];
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const fileSha = async name => sha(await fs.readFile(name));
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 
 function gateVersion(gate) {
   assert.equal(gate.format,'disco-organization-execution-gate');
-  assert.ok([1,2,3,5].includes(gate.version),'Unsupported organization execution gate version');
+  assert.ok([1,2,3,5,6].includes(gate.version),'Unsupported organization execution gate version');
   if(gate.version===3) {
     assert.equal(gate.scenario,MASK,'Explicit mask gate required');
     assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip']);
   }
   if(gate.version===5)require('./organization-source-boundary.cjs').gateFields(gate);
+  if(gate.version===6) {
+    assert.equal(gate.scenario,INCLUSION);
+    assert.deepEqual(gate.control_authority,['ordinary-ui-mask-roundtrip','ordinary-ui-included-export']);
+    assert.deepEqual(gate.inclusion_export,INCLUSION_RULE,'Only the fixed included-export rule is admitted');
+  }
+}
+async function verifyMaskPair(gate) {
+  assert.equal(gate.version,6);gateVersion(gate);
+  const pair=gate.evidence?.mask_roundtrip_pair;assert.ok(Array.isArray(pair)&&pair.length===2,'Two complete A runs required');
+  const identities=[],sessions=new Set(),harnesses=new Set();
+  for(const evidence of pair) {
+    assert.deepEqual(Object.keys(evidence).sort(),['path','sha256']);
+    await regularFile(evidence.path);assert.ok((await fs.stat(evidence.path)).size<=2*1024*1024);
+    const bytes=await fs.readFile(evidence.path);
+    assert.equal(sha(bytes),evidence.sha256);
+    const value=JSON.parse(bytes);
+    assert.equal(value.execution_gate_version,3);assert.match(value.harness_commit,/^[a-f0-9]{40}$/);
+    harnesses.add(value.harness_commit);
+    assert.equal(value.format,'disco-organization-mask-roundtrip');assert.equal(value.version,1);
+    assert.equal(value.scenario,MASK);assert.equal(value.status,'passed');assert.deepEqual(value.failures,[]);
+    assert.equal(value.candidate_commit,gate.candidate_commit);assert.equal(value.bundle_inventory_sha256,gate.bundle_inventory_sha256);
+    assert.equal(value.fixture_receipt_sha256,gate.fixture_receipt_sha256);
+    assert.deepEqual(value.checks.map(row=>row.name),MASK_STEPS);assert.ok(value.checks.every(row=>row.status==='passed'));
+    const check=name=>value.checks.find(row=>row.name===name).evidence;
+    for(const [name,phase] of [['mask-readback','first'],['reopened-mask-readback','reopened']]){
+      const read=check(name);
+      assert.equal(read.scenario,MASK);assert.equal(read.status,'passed');assert.equal(read.phase,phase);
+      assert.equal(read.project_uuid,check('project').project_uuid);assert.equal(read.epochs,63);assert.equal(read.included,61);
+    }
+    assert.equal(check('mask-reopen').new_session,true);
+    for(const name of ['first-quit','final-quit']) {
+      const quit=check(name);assert.equal(quit.exit_code,0);assert.equal(quit.root_service_record_removed,true);
+      assert.equal(quit.pid_creation_time_verified,true);assert.equal(quit.actual_child_preferences_verified,true);
+      assert.equal(quit.runtime_admission_retired,true);
+    }
+    assert.ok(Array.isArray(value.process_sessions)&&value.process_sessions.length===2);
+    assert.ok(value.process_sessions.every(row=>row.exit_code===0));
+    for(const row of value.process_sessions){
+      assert.ok(typeof row.session_id==='string'&&row.session_id);
+      sessions.add(row.session_id);
+    }
+    assert.equal(value.process_sessions[0].session_id,check('launch').session_id);
+    identities.push([value.fixture_root,check('project').project_uuid,check('launch').session_id]);
+  }
+  assert.equal(sessions.size,4,'Four distinct A sessions required');
+  assert.equal(harnesses.size,1,'Matched A harness required');
+  for(let index=0;index<3;index++)assert.ok(identities[0][index]&&identities[1][index]&&identities[0][index]!==identities[1][index],'A runs must have fresh owned identities');
+  return pair.map(row=>({...row}));
 }
 async function canonicalDirectory(root,label) {
   assert.ok(typeof root==='string'&&path.isAbsolute(root)&&path.resolve(root)===root,`${label} must be an absolute canonical path`);
@@ -113,7 +166,7 @@ async function cleanSource(root,commit,label,timeout) {
 async function verifySourceBindings(gate,harnessRoot=ROOT,{timeout=10000}={}) {
   gateVersion(gate);
   const reviewedFiles=gate.version>=2?[...SOURCE_FILES,...RUNTIME_FILES]:SOURCE_FILES;
-  if(gate.version===3)reviewedFiles.push(CHECKER);
+  if([3,6].includes(gate.version))reviewedFiles.push(CHECKER);
   if(gate.version===5)reviewedFiles.push(BOUNDARY_SOURCE);
   if(gate.version===1) {
     const {stdout:head}=await run('git',['rev-parse','HEAD'],{cwd:harnessRoot,timeout});
@@ -171,7 +224,7 @@ function argumentsFrom(argv) {
   for (let i=0;i<argv.length;i+=2) {
     const key=argv[i]?.replace(/^--/,'');
     if(argv[i]==='--scenario') {
-      assert.ok(!values.scenario&&[MASK,BOUNDARY].includes(argv[i+1]),'One supported explicit scenario is required');
+      assert.ok(!values.scenario&&[MASK,BOUNDARY,INCLUSION].includes(argv[i+1]),'One supported explicit scenario is required');
       values.scenario=argv[i+1];continue;
     }
     assert.ok(argv[i]?.startsWith('--')&&allowed.has(key)&&argv[i+1]&&!values[key], 'Explicit unique path arguments required');
@@ -225,10 +278,11 @@ class Acceptance {
       failures:[],limits:['Synthetic correctness only; no performance or release qualification.',
       'Only owned native project-folder chooser return is substituted; no HTTP or scientific mocks.',
       'No paused legacy/Ovation/newH5port/nativeexport experiment.']};
-    if(args.scenario===MASK) {
+    if(args.scenario===MASK||args.scenario===INCLUSION) {
       this.mask=true;this.maskWrites=[];
-      Object.assign(this.receipt,{format:'disco-organization-mask-roundtrip',scenario:MASK,
-        checks:MASK_STEPS.map(name=>({name,status:'unrun'}))});
+      this.inclusion=args.scenario===INCLUSION;
+      Object.assign(this.receipt,{format:this.inclusion?'disco-organization-inclusion-export':'disco-organization-mask-roundtrip',scenario:args.scenario,
+        checks:(this.inclusion?INCLUSION_STEPS:MASK_STEPS).map(name=>({name,status:'unrun'}))});
     } else if(args.scenario!==undefined) {
       assert.equal(args.scenario,BOUNDARY);
       const {SourceBoundary,STEPS:boundarySteps}=require('./organization-source-boundary.cjs');
@@ -263,6 +317,7 @@ class Acceptance {
   }
   async recheckBindings() {
     await this.verifyLauncherDependencies();
+    if(this.inclusion)assert.deepEqual(await verifyMaskPair(this.gate),this.receipt.mask_prerequisites);
     assert.equal(await fileSha(this.args.gate),this.receipt.gate_sha256);
     assert.equal(await fileSha(path.join(this.args['fixture-directory'],'fixture-receipt.json')),this.receipt.fixture_receipt_sha256);
     assert.equal(await fileSha(this.oraclePath),this.fixtureReceipt.oracle_sha256);
@@ -306,13 +361,15 @@ class Acceptance {
   async preflight() {
     // Execution requires the exact parent-approved package/runtime/fixture gate below.
     const gate=JSON.parse(await fs.readFile(this.args.gate,'utf8')); this.gate=gate;
+    assert.equal(gate.version===6,!!this.inclusion,'Selector and v6 gate must agree');
     gateVersion(gate);
-    assert.equal(gate.version===3,!!this.mask,'Selector and v3 gate must agree');
+    assert.equal(gate.version===3,!!this.mask&&!this.inclusion,'Selector and v3 gate must agree');
     assert.equal(gate.version===5,!!this.boundary,'Selector and v5 gate must agree');
     if(gate.version>=2)await regularFile(this.args.gate);
     await this.verifyLauncherDependencies();
     assert.equal(gate.parent_review,'approved'); assert.equal(gate.status,'passed');
     assert.ok(gate.quiet_window_reference&&Date.parse(gate.valid_until)>Date.now(),'Current reviewed quiet window required');
+    if(this.inclusion)this.receipt.mask_prerequisites=await verifyMaskPair(gate);
     assert.equal(gate.candidate_bundle,await fs.realpath(this.args['candidate-bundle']));
     const sources=await verifySourceBindings(gate);
     for(const name of ['mapped_checks','source_closure','assembled_closure','native_audit','relocated_imports']) {
@@ -321,6 +378,8 @@ class Acceptance {
       assert.equal(await fileSha(evidence.path),evidence.sha256,`Evidence changed: ${name}`);
     }
     this.initial=await inventory(gate.candidate_bundle); assert.equal(this.initial.sha256,gate.bundle_inventory_sha256);
+    if(this.inclusion)assert.ok(await databaseIdentityPolicy(gate,gate.candidate_bundle,this.receipt.mask_prerequisites),
+      'Included export requires the sealed candidate before cloning');
     this.manifest=JSON.parse(await fs.readFile(path.join(gate.candidate_bundle,'Contents/Resources/runtime/runtime-manifest.json'),'utf8'));
     verifyCandidateManifest(gate,this.manifest);
     assert.equal(this.manifest.parser_commit,'5dc9018ff754e1a01f60d929ceaf4e7f40815e70');
@@ -413,8 +472,10 @@ class Acceptance {
     this.responses=[];this.pending=[];
     const preparedRuntime=await this.reserveRuntime();
     assert.equal(require('playwright/package.json').version,'1.63.0');
+    const databaseIdentity=this.runtimeStore?await databaseIdentityPolicy(this.gate,this.bundle,this.receipt.mask_prerequisites):null;
+    if(this.inclusion)assert.ok(databaseIdentity,'Included export requires the sealed managed candidate');
     this.owner=new OwnedProcesses({python:this.python,bundle:this.bundle,home:this.home,preferences:this.preferences,userData:this.userData,env:this.env,
-      databaseIdentity:this.runtimeStore?await databaseIdentityPolicy(this.gate,this.bundle):null,
+      databaseIdentity,
       maintenance:this.runtimeStore?{runtime_store_sha256:this.gate.harness_files['desktop/runtime-store.py']}:null});
     this.app=new OwnedApplication({bundle:this.bundle,userData:this.userData,env:this.env,owner:this.owner,budget:cap=>this.budget(cap),preparedRuntime,generation:this.generation?.id});
     this.quitRequested=false;
@@ -525,6 +586,7 @@ class Acceptance {
       const url=new URL(request.url());
       if(this.reopenTraces?.page===page&&request.isNavigationRequest())this.reopenTraces.documentRequest=true;
       this.observeMask(page,request,url,requests);
+      this.observeInclusion(page,request,url,requests);
       if(request.method()==='POST'&&url.pathname==='/api/annotation-profiles')this.receipt.failures.push({kind:'forbidden-profile-create'});
       if(this.boundary)return; // v5 independently decodes its exact prepared binary trace.
       if(url.pathname==='/api/tree-pages'||url.pathname==='/api/annotations/group'||url.pathname.startsWith('/api/annotations/group-')||url.pathname.endsWith('/trace')) {
@@ -687,6 +749,25 @@ class Acceptance {
     assert.deepEqual(this.receipt.failures,[]);
     return result;
   }
+  observeInclusion(page,request,url,requests) {
+    if(!this.inclusion||!this.protocol)return;
+    const root='/api/protocols/'+this.protocol,write=request.method()==='POST'&&/\/protocols\/[^/]+\/exports$/.test(url.pathname);
+    if(!write&&!(this.inclusionSummaryActive&&request.method()==='GET'&&url.pathname===root&&['fetch','xhr'].includes(request.resourceType())))return;
+    const expected=this.inclusionAction;
+    if(page!==this.page||url.origin!==new URL(this.page.url()).origin||
+      (write&&(!expected||request.url()!==expected.url||expected.write))) {
+      this.receipt.failures.push({kind:'unexpected-included-export-request'});return;
+    }
+    const row={url:request.url(),path:url.pathname,method:request.method(),session_id:this.session,
+      request_id:++this.requestSequence,inclusion_page:page,controller_read:this.controllerReads.has(url.pathname+url.search)};
+    if(write) {
+      const bytes=request.postDataBuffer();
+      if(!bytes||bytes.length>65536){this.receipt.failures.push({kind:'invalid-included-export-request'});return;}
+      try {row.posted=JSON.parse(bytes.toString('utf8'));}catch {this.receipt.failures.push({kind:'invalid-included-export-request'});return;}
+      expected.write=row;
+    }
+    requests.set(request,row);
+  }
   observeMask(page,request,url,requests) {
     if(!this.mask||!this.protocol)return;
     const root='/api/protocols/'+this.protocol;
@@ -739,7 +820,7 @@ class Acceptance {
   async bindRenderer(projectName,baselineReopen=false) {
     this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
     if(baselineReopen)await this.bindLaunchSession();
-    const maskReopen=this.mask&&this.gate?.version===3&&this.firstSession&&!this.reopenTraces&&!this.boundary;
+    const maskReopen=this.mask&&(this.inclusion?this.gate?.version===6:this.gate?.version===3)&&this.firstSession&&!this.reopenTraces&&!this.boundary;
     if(baselineReopen||maskReopen){
       assert.ok(this.session&&this.session!==this.firstSession);
       this.reopenTraces={project:this.project,path:this.projectPath,session:this.session,rows:[],action:'restore'};
@@ -1147,6 +1228,7 @@ class Acceptance {
     // Compare every field, including target/profile revisions, tag times and
     // attribution. Preserve a digest instead of exposing the OS display name.
     const targetHash=sha(JSON.stringify(ids.map(id=>shared.targets[id])));
+    if(this.inclusion)this.inclusionSharedTargets=JSON.stringify(ids.map(id=>shared.targets[id]));
     this.receipt.shared_targets_sha256??=targetHash;
     assert.equal(targetHash,this.receipt.shared_targets_sha256,'Shared annotation records changed');
     assert.deepEqual(Object.keys(shared.targets).sort(),[...ids].sort());
@@ -1386,9 +1468,15 @@ class Acceptance {
     const result=JSON.parse(await fs.readFile(output,'utf8'));
     assert.deepEqual(result,{status:'passed',phase,scenario:MASK,...ids,epochs:63,included:61,
       artifact_sha256,expected_sha256:sha(bytes)});
+    if(this.inclusion) {
+      this.inclusionMaskEvidence??={};
+      this.inclusionMaskEvidence[phase]={directory:dir,expected,output,expected_sha256:sha(bytes),result_sha256:await fileSha(output)};
+    }
     return result;
   }
-  async saveDownload(filename,format,click) {
+  async saveDownload(filename,format,click,mode='full63') {
+    assert.ok(['full63',INCLUSION].includes(mode),'Closed export membership mode required');
+    if(mode===INCLUSION)assert.ok(this.inclusion&&this.gate.version===6,'Included downloads require v6 admission');
     assert.ok(within(this.downloads,filename));await assert.rejects(fs.lstat(filename),{code:'ENOENT'});
     const owner=await rendererId(this.app,this.page),origin=new URL(this.page.url()).origin;
     assert.ok(Number.isInteger(owner)&&owner>0,'Download requires exact renderer identity');
@@ -1405,7 +1493,7 @@ class Acceptance {
       }));
     },{filename,owner,origin});
     const receipt=await click();
-    assert.equal(receipt.format,format);assert.equal(receipt.epoch_count,63);
+    assert.equal(receipt.format,format);assert.equal(receipt.epoch_count,mode===INCLUSION?61:63);
     for(const key of ['dataset_uuid','event_uuid'])assert.match(receipt[key]||'',/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i);
     assert.match(receipt.artifact_sha256||'',/^[a-f0-9]{64}$/);
     assert.equal(receipt.download_url,`/api/exports/${receipt.dataset_uuid}/download`);
@@ -1441,6 +1529,130 @@ class Acceptance {
       await dialog.getByRole('button',{name:'Close protocol export',exact:true}).click();
     }
     this.exportHashes=exports;return {all_protocol_epochs:63,formats:exports};
+  }
+  async includedExportWrite(format,summary,splitOrder,click) {
+    assert.equal(this.inclusion,true);assert.ok(!this.inclusionAction);
+    await this.awaitObservedReads('before-included-export-write');this.assertActive();assert.deepEqual(this.receipt.failures,[]);
+    const action=this.inclusionAction={url:new URL(`/api/protocols/${this.protocol}/exports`,this.page.url()).href};
+    const after=this.requestSequence,session=this.session,page=this.page;
+    try {
+      this.assertActive();await click();
+      const row=await this.poll(()=>{
+        assert.deepEqual(this.receipt.failures,[]);
+        return this.responses.find(row=>row.request_id>after&&row.inclusion_page===page&&row.session_id===session&&
+          !row.controller_read&&row.url===action.url&&row.request_id===action.write?.request_id&&
+          this.maskReadComplete(this.maskRequestStates.get(row.request_id)));
+      },{timeout:90000});
+      assert.equal(this.page,page);assert.equal(this.session,session);assert.equal(row.status,201);
+      const expected={format,review_policy:'include_unreviewed',filters:{},query_revision:summary.query_revision,
+        split_order:splitOrder.join(', '),name:'Synthetic included '+format,
+        ...(summary.annotation_generation?{annotation_generation:summary.annotation_generation}:{})};
+      assert.deepEqual(row.posted,expected,'Included export must use the actual whole-scope summary authority');
+      this.receipt.included_export_requests??=[];
+      this.receipt.included_export_requests.push({request_id:row.request_id,session_id:row.session_id,format,
+        query_revision:summary.query_revision,status:201,filters:{},review_policy:'include_unreviewed',split_order:expected.split_order});
+      return row.value;
+    }finally{this.inclusionAction=null;}
+  }
+  async assertInclusionState() {
+    const state=await this.maskSnapshot();
+    assert.deepEqual(state,{...this.snapshots.after,query_revision:state.query_revision},'Export changed fixed inclusion/review/curation state');
+    return {epochs:63,included:61,excluded:2,reviewed:1,shared_targets_sha256:this.receipt.shared_targets_sha256};
+  }
+  async includedExports() {
+    await this.awaitObservedReads('before-included-exports');
+    await this.assertInclusionState();const exports={};this.inclusionSummaryActive=true;
+    for(const [format,radio,filename] of [['wheeler-sqlite',/Wheeler SQL database/,'included-recordings.sqlite'],
+      ['matlab-mat',/MATLAB data \(\.mat\)/,'included-recordings.mat']]) {
+      await this.awaitObservedReads('before-included-export-dialog');
+      const after=this.requestSequence;
+      await this.page.getByRole('button',{name:'Export',exact:true}).first().click();
+      const dialog=this.page.getByRole('dialog',{name:'Export protocol',exact:true});
+      await this.awaitObservedReads('before-included-format-choice');
+      await dialog.getByRole('radio',{name:radio}).check();
+      await this.awaitObservedReads('before-included-whole-scope');
+      await dialog.getByRole('button',{name:'All protocol recordings',exact:true}).click();
+      await this.awaitObservedReads('before-included-policy');
+      await dialog.getByRole('combobox',{name:'Export membership policy',exact:true}).selectOption('include_unreviewed');
+      await dialog.getByRole('textbox',{name:'Export name',exact:true}).fill('Synthetic included '+format);
+      const summary=await this.poll(()=>{
+        assert.deepEqual(this.receipt.failures,[]);
+        return this.responses.filter(row=>row.request_id>after&&row.inclusion_page===this.page&&row.session_id===this.session&&
+          !row.controller_read&&row.path===`/api/protocols/${this.protocol}`&&row.method==='GET'&&!new URL(row.url).search&&
+          this.maskReadComplete(this.maskRequestStates.get(row.request_id))).at(-1);
+      });
+      assert.equal(summary.status,200);assert.ok(typeof summary.value.query_revision==='string'&&summary.value.query_revision);
+      for(const [key,expected] of Object.entries({epochs:63,included:61,excluded:2,cells:2}))assert.equal(summary.value.counts[key],expected);
+      for(const [label,value] of [['Matching epochs','63'],['Marked for export','61'],['Excluded from export','2'],['Ready to export','61']])
+        assert.equal(await dialog.getByText(label,{exact:true}).locator('..').locator('dd').textContent(),value);
+      await dialog.getByRole('heading',{name:'Export scope · 2 matching cells',exact:true}).waitFor();
+      const layout=await this.api(`/api/protocols/${this.protocol}/tree-layout`);
+      assert.ok(Array.isArray(layout.split_order)&&layout.split_order.length&&layout.split_order.every(value=>typeof value==='string'&&value));
+      exports[format]={...await this.saveDownload(path.join(this.downloads,filename),format,()=>this.includedExportWrite(
+        format,summary.value,layout.split_order,()=>dialog.getByRole('button',{name:'Save & export 61 epochs',exact:true}).click()),INCLUSION),format,filename};
+      await this.awaitObservedReads('included-export-download-complete');
+      await dialog.getByRole('button',{name:'Close protocol export',exact:true}).click();
+      await this.assertInclusionState();
+      await this.awaitObservedReads('included-export-state-verified');
+    }
+    this.inclusionSummaryActive=false;this.inclusionExports=exports;
+    assert.equal(new Set(Object.values(exports).map(row=>row.dataset_uuid)).size,2);
+    return {source_epochs:63,included_epochs:61,samples_per_format:15616,formats:exports};
+  }
+  async inclusionReadback(phase) {
+    await this.recheckBindings();await this.assertInclusionState();
+    const dir=path.join(this.args.output,'inclusion-'+phase);await fs.mkdir(dir,{mode:0o700});
+    const mask=this.inclusionMaskEvidence[phase],final=phase==='first'?'mixed-final.json':'mixed-reopened.json';
+    const copy=async(source,name,hash)=>{
+      await regularFile(source);assert.equal(await fileSha(source),hash);
+      const target=path.join(dir,name);await fs.copyFile(source,target,fs.constants.COPYFILE_EXCL);
+      assert.equal(await fileSha(target),hash);
+    };
+    await copy(this.args.gate,'gate.json',this.receipt.gate_sha256);
+    await copy(path.join(this.args['fixture-directory'],'fixture-receipt.json'),'fixture-receipt.json',this.receipt.fixture_receipt_sha256);
+    await copy(mask.expected,'mask-expected.json',mask.expected_sha256);await copy(mask.output,'mask-result.json',mask.result_sha256);
+    const maskSpec=JSON.parse(await fs.readFile(mask.expected,'utf8'));
+    await copy(path.join(mask.directory,'snapshots.json'),'snapshots.json',maskSpec.artifact_sha256['snapshots.json']);
+    await copy(path.join(mask.directory,final),final,this.hashes[final]);
+    assert.equal(sha(this.inclusionSharedTargets),this.receipt.shared_targets_sha256);
+    await fs.writeFile(path.join(dir,'shared-targets.json'),this.inclusionSharedTargets,{flag:'wx',mode:0o600});
+    const exports={};
+    for(const [format,item] of Object.entries(this.inclusionExports)) {
+      await copy(path.join(this.downloads,item.filename),item.filename,item.sha256);
+      exports[format]={format,dataset_uuid:item.dataset_uuid,event_uuid:item.event_uuid,epoch_count:61,
+        artifact_sha256:item.sha256,filename:item.filename};
+    }
+    const spec={format:'disco-organization-inclusion-expectation',version:1,scenario:INCLUSION,phase,
+      candidate_commit:this.gate.candidate_commit,harness_commit:this.gate.harness_commit,gate_sha256:this.receipt.gate_sha256,
+      bundle_inventory_sha256:this.initial.sha256,checker_sha256:this.gate.harness_files['tools/organization_e2e_readback.py'],
+      oracle_sha256:this.fixtureReceipt.oracle_sha256,fixture_receipt_sha256:this.receipt.fixture_receipt_sha256,h5_sha256:this.fixtureReceipt.h5_sha256,
+      project_uuid:this.project,protocol_uuid:this.protocol,profile_uuid:this.profile,tag:this.tag,excluded_ordinals:[59,61],reviewed_ordinals:[0],
+      source_revisions:[this.fixtureReceipt.h5_sha256],mask_expected_sha256:mask.expected_sha256,mask_result_sha256:mask.result_sha256,
+      final_mask_sha256:this.hashes[final],shared_targets_sha256:this.receipt.shared_targets_sha256,exports};
+    const expected=path.join(dir,'expectation.json'),output=path.join(dir,'result.json'),bytes=JSON.stringify(spec);
+    await fs.writeFile(expected,bytes,{flag:'wx',mode:0o600});
+    await run(this.python,['-I','-B',path.join(ROOT,'tools/organization_e2e_readback.py'),'--scenario',INCLUSION,'--expectation',expected,
+      '--oracle',this.oraclePath,'--sqlite',path.join(dir,'included-recordings.sqlite'),'--mat',path.join(dir,'included-recordings.mat'),
+      '--project-root',this.projectPath,'--projects-root',this.projects,'--project-uuid',this.project,'--source-sha256',this.fixtureReceipt.h5_sha256,
+      '--tag',this.tag,'--profile-uuid',this.profile,'--output',output],{env:this.env,timeout:this.budget(60000),maxBuffer:1024*1024});
+    const result=JSON.parse(await fs.readFile(output,'utf8'));
+    assert.equal(result.status,'passed');assert.equal(result.scenario,INCLUSION);assert.equal(result.phase,phase);
+    assert.equal(result.expected_sha256,sha(bytes));assert.equal(result.epochs,61);assert.equal(result.samples_per_format,15616);
+    assert.equal(result.source_epochs,63);assert.equal(result.source_samples,16128);assert.equal(result.all_samples_exact,true);
+    assert.equal(result.sqlite_sha256,exports['wheeler-sqlite'].artifact_sha256);assert.equal(result.mat_sha256,exports['matlab-mat'].artifact_sha256);
+    return result;
+  }
+  async inclusionReopen() {
+    const reopened=await this.maskReopen();await this.assertInclusionState();
+    const exports=(await this.api('/api/exports')).exports;assert.equal(exports.length,2);
+    for(const [format,expected] of Object.entries(this.inclusionExports)) {
+      const actual=exports.find(row=>row.dataset_uuid===expected.dataset_uuid);assert.ok(actual);
+      assert.equal(actual.format,format);assert.equal(actual.epoch_count,61);assert.equal(actual.artifact_sha256,expected.sha256);
+      assert.equal(actual.protocol_uuid,this.protocol);assert.equal(actual.project_uuid,this.project);
+      assert.deepEqual(actual.source_revisions,[this.fixtureReceipt.h5_sha256]);
+      assert.equal(await fileSha(path.join(this.downloads,expected.filename)),expected.sha256);
+    }
+    return {...reopened,same_two_export_artifacts:true,exported_epochs:61};
   }
   async readback(name) {
     await this.recheckBindings();
@@ -1598,7 +1810,12 @@ class Acceptance {
           ['boundary-reopen',()=>this.boundary.reopen()]
         ]:[['pages',()=>this.pages()],
         ['tree-selection',()=>this.treeSelection()],['trace',()=>this.trace()],['group-save',()=>this.groupSave()],
-        ...(this.mask?[
+        ...(this.inclusion?[
+          ['inclusion-mask-state',()=>this.maskRoundtrip()],['mask-readback',()=>this.maskReadback('first')],
+          ['included-export',()=>this.includedExports()],['included-readback',()=>this.inclusionReadback('first')],
+          ['first-quit',()=>this.successfulQuit()],['inclusion-reopen',()=>this.inclusionReopen()],
+          ['reopened-mask-readback',()=>this.maskReadback('reopened')],['reopened-included-readback',()=>this.inclusionReadback('reopened')]
+        ]:this.mask?[
           ['mask-roundtrip',()=>this.maskRoundtrip()],['mask-readback',()=>this.maskReadback('first')],
           ['first-quit',()=>this.successfulQuit()],['mask-reopen',()=>this.maskReopen()],
           ['reopened-mask-readback',()=>this.maskReadback('reopened')]
