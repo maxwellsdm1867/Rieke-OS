@@ -422,7 +422,9 @@ class Acceptance {
     // Bind the new service before restored renderers can issue observed reads.
     // Captured initiation identities are never relabeled after attachment.
     if(this.mask||this.boundary)await this.bindLaunchSession();
-    await this.bindRenderer();
+    const baselineReopen=this.gate.version===2&&!!this.firstSession&&!this.mask&&!this.boundary;
+    if(baselineReopen)await this.bindRenderer(undefined,true);
+    else await this.bindRenderer();
     await this.owner.capture();
     const actual=await this.app.evaluate(({app})=>({packaged:app.isPackaged,name:app.getName(),version:app.getVersion(),
       appPath:app.getAppPath(),home:process.env.HOME,userData:app.getPath('userData'),preferences:process.env.RIEKE_PREFERENCES_DIR,
@@ -432,7 +434,7 @@ class Acceptance {
     assert.ok(within(this.bundle,actual.appPath)); assert.equal(actual.electron,'44.9.2');
     if(!this.firstSession)await this.page.getByRole('heading',{name:'Your projects',exact:true}).waitFor({timeout:this.budget(90000)});
     assert.match(this.page.url(),/^http:\/\/127\.0\.0\.1:\d+/);
-    if(!this.mask&&!this.boundary)await this.bindLaunchSession();
+    if(!this.mask&&!this.boundary&&!baselineReopen)await this.bindLaunchSession();
     await this.screenshot('launcher-'+(this.firstSession?'reopen':'first'));
     return {packaged:true,version:actual.version,session_id:this.session,isolation_verified:true,...await this.verifyAdmission()};
   }
@@ -534,6 +536,11 @@ class Acceptance {
           resource_type:request.resourceType?.()||'unknown',navigation:request.isNavigationRequest?.()===true,
           initiated_order:++this.observationOrder,action_label:this.maskObservationLabel,action_sequence:this.maskFenceSequence,
           mask_lifecycle:this.mask===true});
+        if(this.reopenTraces&&row.path.endsWith('/trace')&&!row.controller_read){
+          row.reopen_trace=true;row.action_label=this.reopenTraces.action;
+          row.action_sequence=this.receipt.reopen_trace_fences.length;
+          this.reopenTraces.rows.push(row);
+        }
         if(row.mask_lifecycle) {
           if(this.maskRequestStates.size>=2048) {
             this.observedReadFailure(row,'request-bound',Error('Observation bound'));return;
@@ -550,6 +557,7 @@ class Acceptance {
       if(!provenance)return;
       this.checkMaskReadOwners();
       const state=this.maskRequestStates.get(provenance.request_id);
+      if(provenance.reopen_trace&&provenance.response_order)this.observedReadFailure(provenance,'duplicate-response');
       if(state?.response_order)this.observedReadFailure(provenance,'duplicate-response',Error('Duplicate response'));
       Object.assign(provenance,{status:response.status(),response_order:++this.observationOrder});
       if(state)state.response_order=provenance.response_order;
@@ -563,6 +571,10 @@ class Acceptance {
         this.checkMaskReadOwners();
         if(state)state.body_settled=true;
         provenance.body_settled_order=++this.observationOrder;
+        if(provenance.reopen_trace){
+          this.verifyReopenTrace(provenance,value);
+          provenance.trace_verified=true;
+        }
         this.responses.push({...provenance,value});
       }).catch(error=>{
         if(state)state.body_settled=true;
@@ -573,6 +585,10 @@ class Acceptance {
     });
     page.on('requestfinished',request=>{
       const row=requests.get(request),state=row?.mask_lifecycle&&this.maskRequestStates.get(row.request_id);
+      if(row?.reopen_trace){
+        if(row.terminal)this.observedReadFailure(row,'duplicate-terminal');
+        else {row.terminal='finished';row.finished_order=++this.observationOrder;}
+      }
       if(!state)return;
       this.checkMaskReadOwners();
       state.finished=true;row.finished_order=++this.observationOrder;
@@ -580,13 +596,14 @@ class Acceptance {
       this.checkMaskReadOwners();this.notifyMaskReads();
     });
     page.on('requestfailed',request=>{
-      const row=requests.get(request);if(!row?.mask_lifecycle)return;
+      const row=requests.get(request);if(!row?.mask_lifecycle&&!row?.reopen_trace)return;
       row.terminal='failed';row.failed_order=++this.observationOrder;
       this.observedReadFailure(row,'request-failed',Error(request.failure?.()?.errorText||'Request failed'));
     });
     page.on('close',()=>this.invalidateMaskPage(page,'page-closed'));
     page.on('framenavigated',frame=>{
       if(page.mainFrame?.()!==frame)return;
+      if(this.reopenTraces?.page===page)this.reopenTraces.navigated=true;
       const pending=[...this.maskRequestStates.values()].filter(state=>state.row.observer_page===page&&!this.maskReadComplete(state));
       if(!pending.length)return;
       this.receipt.mask_navigation_observations||=[];
@@ -604,7 +621,7 @@ class Acceptance {
     const category=/getResponseBody|No data found for resource/i.test(message)?'response-body-unavailable':
       /abort|cancel/i.test(message)?'request-cancelled':error?.name==='SyntaxError'?'invalid-json':'observation-unconfirmed';
     const clean=(value,limit)=>String(value??'').replace(/[^a-zA-Z0-9_./:-]/g,'_').slice(0,limit);
-    this.receipt.failures.push({kind:stage==='body-read'?'observed-response-read':'mask-request-observation',
+    this.receipt.failures.push({kind:stage==='body-read'?'observed-response-read':row.reopen_trace?'trace-request-observation':'mask-request-observation',
       message:category,stage,request_id:row.request_id,session_id:clean(row.session_id,64),owner_token:row.owner_token,
       method:clean(row.method,12),path:clean(row.path,256),resource_type:clean(row.resource_type,24),
       navigation:row.navigation===true,controller_read:row.controller_read,status:row.status??null,
@@ -711,8 +728,14 @@ class Acceptance {
       return row;
     }finally{this.maskAction=null;}
   }
-  async bindRenderer(projectName) {
+  async bindRenderer(projectName,baselineReopen=false) {
     this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
+    if(baselineReopen){
+      await this.bindLaunchSession();
+      assert.ok(this.session&&this.session!==this.firstSession);
+      this.reopenTraces={project:this.project,path:this.projectPath,session:this.session,rows:[],action:'restore'};
+      this.receipt.reopen_trace_fences=[];
+    }
     this.checkMaskReadOwners();this.notifyMaskReads();
     this.page.setDefaultTimeout(this.budget(20000));this.observePage(this.page);
     if(this.boundary)await this.boundary.diagnostics.attach(this.page,this.session,{timeout:this.budget(2000)});
@@ -846,10 +869,53 @@ class Acceptance {
     const refreshed=await this.poll(observe,{timeout:remaining()});remaining();
     assert.equal(refreshed,'ready','Reopened hierarchy remained stale after one root refresh');
   }
+  verifyReopenTrace(row,value) {
+    const url=new URL(row.url),epoch=this.oracle.epochs.find(item=>item.uuid===value.epoch_uuid);
+    assert.ok(epoch&&row.method==='GET'&&row.status===200&&!row.navigation);
+    assert.equal(row.path,'/api/epochs/'+epoch.uuid+'/trace');
+    assert.equal(url.searchParams.size,3);
+    assert.deepEqual(Object.fromEntries(url.searchParams),{stream_uuid:epoch.stream_uuid,start:'0',count:'256'});
+    assert.equal(value.stream_uuid,epoch.stream_uuid);assert.equal(value.source_sha256,this.fixtureReceipt.h5_sha256);
+    assert.equal(value.start,0);assert.equal(value.count,256);assert.equal(value.total_samples,256);assert.equal(value.sample_rate,10000);
+    assert.equal(value.units,'pA');assert.equal(value.decimated,false);
+    assert.deepEqual(value.values,Array.from({length:256},(_,i)=>epoch.ordinal+i/256));
+  }
+  async settleReopenTraces(action,timeout=5000) {
+    // Inspector schedules neighbor reads after 180 ms. Cache hits need no request.
+    const run=this.reopenTraces,limit=this.budget(Math.min(timeout,5000)),end=performance.now()+limit;
+    let sequence,settled;
+    const checkOwner=()=>{
+      assert.ok(performance.now()<end,'Reopened trace deadline');
+      assert.deepEqual(this.receipt.failures,[]);
+      assert.ok(this.reopenTraces===run&&!run.navigated&&this.project===run.project&&this.projectPath===run.path&&
+        this.session===run.session&&this.page===run.page&&!run.page.isClosed()&&
+        this.observerOwners.get(run.page)===run.owner&&new URL(run.page.url()).origin===run.origin);
+    };
+    await this.poll(()=>{
+      checkOwner();
+      let pending=false;
+      for(const row of run.rows){
+        assert.ok(row.observer_page===run.page&&row.owner_token===run.owner&&row.session_id===run.session&&
+          new URL(row.url).origin===run.origin&&row.terminal!=='failed','Reopened trace owner or transport changed');
+        if(row.terminal!=='finished'||!row.trace_verified)pending=true;
+      }
+      if(pending){sequence=undefined;return false;}
+      if(sequence!==this.requestSequence){sequence=this.requestSequence;settled=performance.now();return false;}
+      return performance.now()-settled>=400;
+    },{timeout:limit});
+    checkOwner();
+    assert.equal(sequence,this.requestSequence);
+    run.action=action;
+    this.receipt.reopen_trace_fences.push({action,session_id:run.session,owner_token:run.owner,through:sequence,quiet_ms:400});
+  }
   async openInspection() {
+    if(this.reopenTraces)await this.settleReopenTraces('overview');
     await this.page.getByRole('button',{name:'Project overview',exact:true}).click();
+    if(this.reopenTraces)await this.settleReopenTraces('protocol');
     await this.page.locator('.ov-protocol-row:visible').first().click();
+    if(this.reopenTraces)await this.settleReopenTraces('inspect');
     await this.page.getByRole('tab',{name:'Inspect',exact:true}).click();
+    if(this.reopenTraces)await this.settleReopenTraces('split-tree');
     await this.page.getByRole('button',{name:'Split tree',exact:true}).click();
     if(this.reopened)await this.waitForReopenedHierarchy();
     await this.page.getByRole('tree',{name:'Recording hierarchy',exact:true}).waitFor();
@@ -909,6 +975,12 @@ class Acceptance {
       assert.equal(JSON.stringify(before.ids),JSON.stringify(expected.slice(0,60)),'Reopened first page membership differs');
       const next=before.page.getByRole('button',{name:'Next Epochs page',exact:true});
       assert.equal(await next.count(),1,'One pager in the exact epoch page required');assert.ok(await next.isEnabled());
+      if(this.reopenTraces){
+        await this.settleReopenTraces('next',remaining());
+        const current=await pageFor(first);
+        assert.equal(current.observed.request_id,before.observed.request_id,'Reopened page changed during trace settlement');
+        assert.equal(this.requestSequence,this.receipt.reopen_trace_fences.at(-1).through);
+      }
       after=this.requestSequence;await next.click({timeout:remaining()});
     }
     const target=await pageFor(last,after);remaining();
@@ -948,10 +1020,12 @@ class Acceptance {
   }
   async trace() {
     const expected=this.oracle.epochs[60];await this.expandTo(expected.uuid);
+    if(this.reopenTraces)await this.settleReopenTraces('focus');
     // Shift selection already focuses this row; plain click on reopen focuses it.
     await this.page.locator(`[data-epoch-uuid="${expected.uuid}"]`).click();
     await this.page.getByRole('region',{name:'Recorded response viewer',exact:true}).waitFor();
     await this.page.waitForFunction(()=>{const canvas=document.querySelector('.tv-base');return canvas?.width>0&&!document.querySelector('.tv-loading')&&!document.querySelector('.tv-error');});
+    if(this.reopenTraces)await this.settleReopenTraces('painted');
     await Promise.all(this.pending);
     const painted=this.responses.filter(row=>row.path===`/api/epochs/${expected.uuid}/trace`&&row.status===200&&row.session_id===this.session&&!row.controller_read).at(-1);
     assert.ok(painted,'Actual renderer trace request was not observed');
@@ -1401,6 +1475,8 @@ class Acceptance {
       return false;
     },{timeout:90000});
     await this.bindRenderer(this.projectName);
+    if(this.reopenTraces)Object.assign(this.reopenTraces,{page:this.page,owner:this.observerOwners.get(this.page),
+      origin:new URL(this.page.url()).origin});
     assert.equal((await this.api('/api/projects')).current_project_uuid,this.project);
     await this.projectReady();
     await this.projectOwnership();

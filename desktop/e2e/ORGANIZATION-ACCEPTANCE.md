@@ -645,6 +645,17 @@ restored hidden project rail is exposed only through its visible Show sidebar
 control before checking that name. Exact project/session readiness and native
 socket ownership still precede subsequent navigation and scientific reads.
 
+Only on version 2 baseline reopen, bind the new service session before attaching
+the first renderer observer. Before Project overview, protocol, Inspect, Split
+tree, Next Epochs page and epoch focus, and again after painting, require 400 ms
+of stable observed request sequence after all initiated renderer traces finish
+and decode. This covers delayed 180 ms neighbor warming without assuming any
+cache misses. Each observation has at most five seconds within existing bounds.
+Require the same verified project, path, page owner, origin and session, GET 200,
+exact epoch and stream, source SHA-256 and all 256 analytic samples at 10 kHz
+in pA without decimation. Retain action and request sequence stamps. Headers
+alone cannot qualify. No refetch, controller substitution or failure waiver.
+
 Inspect tab reselection resets display modes, not saved tree authority. On cold
 reopen only, the controller observes one visible hierarchy owner. The exact
 retained stale-root message may invoke its own ordinary Show tree control once;

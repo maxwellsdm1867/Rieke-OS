@@ -28,7 +28,7 @@ test('owned launcher refuses hidden attachment and launcher health errors',async
 function acceptance({filesystem,clock=Date,timer=setTimeout}={}) {
   const filename=path.resolve(__dirname,'../e2e/organization-acceptance.e2e.cjs'),moduleObject={exports:{}};
   new vm.Script(fs.readFileSync(filename,'utf8')+'\nmodule.exports.TestAcceptance=Acceptance;module.exports.TestJSON=JSON;',{filename}).runInNewContext({
-    require:name=>name==='node:fs/promises'&&filesystem?filesystem:createRequire(filename)(name),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,Date:clock,setTimeout:timer,clearTimeout});
+    require:name=>name==='node:fs/promises'&&filesystem?filesystem:createRequire(filename)(name),module:moduleObject,__dirname:path.dirname(filename),process,Buffer,URL,AbortController,performance:{now:()=>clock.now()},Date:clock,setTimeout:timer,clearTimeout});
   const value=new moduleObject.exports.TestAcceptance({});value.budget=cap=>cap;value.fixtureJSON=moduleObject.exports.TestJSON;
   return value;
 }
@@ -852,3 +852,63 @@ test('stalled failed-launch descriptor cannot trigger frame access after Quit',a
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(calls,['capture','quit','stop']);
 });
+
+
+async function baselineTraceFixture(mode) {
+  let now=0;
+  const a=acceptance({clock:class extends Date {static now(){return now;}}}),page=observedPage(),origin='http://127.0.0.1:5000',actions=[];
+  const epoch={uuid:'epoch',ordinal:62,stream_uuid:'stream'};
+  Object.assign(a,{project:'project',projectPath:'/project',firstSession:'first',session:'first',
+    oracle:{epochs:[epoch]},fixtureReceipt:{h5_sha256:'source'},app:{firstWindow:async()=>page,verifyRendererSecurity:async()=>{}}});
+  a.bindLaunchSession=async()=>{assert.equal(page.listenerCount('request'),0);a.session=mode==='old'?'first':'second';};
+  page.url=()=>origin;page.isClosed=()=>false;page.mainFrame=()=>page;
+  const button=name=>({click:async()=>actions.push([name,now]),waitFor:async()=>{}});
+  page.getByRole=(_role,{name})=>button(name);page.locator=()=>({first:()=>button('protocol')});
+  await a.bindRenderer(undefined,true);
+  Object.assign(a.reopenTraces,{page,owner:a.observerOwners.get(page),origin});
+  const request={method:()=>'GET',url:()=>(mode==='origin'?origin+'1':origin)+
+    '/api/epochs/epoch/trace?stream_uuid=stream&start=0&count='+(mode==='query'?255:256)};
+  const value={epoch_uuid:'epoch',stream_uuid:'stream',source_sha256:'source',start:0,count:256,total_samples:256,sample_rate:10000,
+    units:'pA',decimated:false,values:Array.from({length:256},(_,i)=>epoch.ordinal+i/256)};
+  if(mode==='samples')value.values[255]++;
+  if(mode==='total')value.total_samples++;
+  if(mode==='source')value.source_sha256='other';
+  if(mode==='stream')value.stream_uuid='other';
+  let finish;
+  const response={request:()=>request,status:()=>mode==='status'?500:200,
+    json:()=>new Promise((resolve,reject)=>{finish=()=>mode==='body'?reject(Error('No data found for resource')):resolve(a.fixtureJSON.parse(JSON.stringify(value)));})};
+  a.poll=async(fn,{timeout})=>{
+    assert.equal(timeout,5000);
+    for(let i=0;i<=25;i++,now+=200){
+      if(now===200&&mode!=='cache'){
+        page.emit('request',request);page.emit('response',response);
+        if(mode==='duplicate')page.emit('response',response);
+      }
+      if(now===400&&finish&&mode!=='no-body'&&mode!=='late-body'){finish();await new Promise(setImmediate);}
+      if(now===600&&finish&&mode!=='no-terminal'){
+        page.emit(mode==='failed'?'requestfailed':'requestfinished',request);
+        if(mode==='page')a.page=observedPage();
+        if(mode==='navigation')page.emit('framenavigated',page);
+        if(mode==='project')a.project='other';
+        if(mode==='session')a.session='other';
+      }
+      if(now===800&&mode==='late-body'){finish();await new Promise(setImmediate);}
+      if(await fn())return true;
+    }
+    throw Error('unsettled');
+  };
+  return {a,actions};
+}
+for(const mode of ['cache','delayed','late-body'])test('baseline v2 guards reopened transitions '+mode,async()=>{
+  const {a,actions}=await baselineTraceFixture(mode);
+  await a.openInspection();
+  const start={cache:400,delayed:1000,'late-body':1200}[mode];
+  assert.deepEqual(actions,[['Project overview',start],['protocol',start+400],['Inspect',start+800],['Split tree',start+1200]]);
+  assert.deepEqual(Array.from(a.receipt.reopen_trace_fences,row=>row.action),['overview','protocol','inspect','split-tree']);
+});
+test('baseline v2 binds the second session before trace initiation',async()=>assert.rejects(baselineTraceFixture('old')));
+for(const mode of ['samples','total','stream','source','origin','query','page','navigation','session','project','body','no-body','no-terminal','failed','status','duplicate'])
+  test('baseline v2 refuses reopened trace '+mode+' before clicking',async()=>{
+    const {a,actions}=await baselineTraceFixture(mode);
+    await assert.rejects(a.openInspection());assert.deepEqual(actions,[]);
+  });
