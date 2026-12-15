@@ -24,6 +24,32 @@ import {createEpochPageReads} from '../epochPageReads.js';
 import {inspectionNavigation,inspectionPageOffset,toggleInspectionBranch,restoreInspectionScroll} from '../inspectionNavigation.js';
 
 const NO_IDS=[];
+// Reconcile focus and highlight on the affected rows only. The page, annotated
+// record and scope-bound handlers remain props so replacements retire old actions.
+const EpochRow=memo(function EpochRow({epoch,page,index,cellUuid,cellLabel,incoming,active,highlighted,
+  selected,targets,disabled,navigationDisabled,onSelect,setTargets,onTagEpoch,onToggleInclusion}){
+  const tags=incoming?incomingRowAnnotation(epoch):undefined;
+  const label=cellLabel+' epoch '+(index+1);
+  const protocol=humanize(epoch.protocol_name?.split('.').at(-1));
+  const target={cellUuid,index,uuid:epoch.epoch_uuid};
+  return <div className={`epoch-row cell-tree-epoch ${tags?'has-shared-tags':''} ${highlighted?'is-highlighted':''} ${active?'active':''} ${selected?'bulk-selected':''} ${epochIncluded(epoch,incoming)===false?'analysis-excluded':''}`}>
+    <button aria-description={tags} title={tags} disabled={navigationDisabled} aria-current={active?'true':undefined}
+      aria-pressed={highlighted??(selected||(!incoming&&!targets.length&&active))}
+      onMouseDown={event=>{if(event.shiftKey)event.preventDefault();}}
+      onClick={event=>onSelect(event,target,epoch,page)} aria-label={'Inspect '+label}>
+      <strong>{index+1}</strong>
+      <time>{epoch.start_time?.split(/[T ]/)[1]?.slice(0,8)||'—'}</time>
+      <span className="epoch-short-protocol" title={protocol}>{protocol||'—'}</span>
+    </button>
+    {incoming&&<>
+      <IncomingEpochSelect epoch={epoch} selected={targets} onSelect={setTargets}
+        onToggle={event=>onSelect(event,target,epoch,page,true)} disabled={disabled}/>
+      <TreeGroupTagButton showLabel label="Tag This Epoch" count={1} disabled={disabled} onClick={event=>onTagEpoch(epoch,event)}/>
+    </>}
+    {onToggleInclusion&&<EpochInclusionToggle incoming={incoming} epoch={epoch} label={label}
+      disabled={disabled} onToggle={onToggleInclusion}/>}
+  </div>;
+});
 function CellEpochPage({rowRegistry,highlightedEpochs,cell,offset,restoreOffset,onFrontier,expected,onFault,revealEpoch,seen=NO_IDS,source,revision,pageReads,focused,onFocus,targets,onSelect,disabled,navigationDisabled=disabled,onToggleInclusion,inclusionForEpoch,setTargets,onTagEpoch}){
   const pageSize=useWorkspaceRequestScope()?.pageSize??60;
   const page=useEpochBrowserPage(source,{cellUuid:cell.cell_uuid,offset},JSON.stringify([revision,source.queryRevision,source.treeRevision]),pageReads);
@@ -58,15 +84,15 @@ function CellEpochPage({rowRegistry,highlightedEpochs,cell,offset,restoreOffset,
   const reveal=ready&&revealEpoch?.cell_uuid===cell.cell_uuid&&!page.data.epochs.some(row=>row.epoch_uuid===revealEpoch.epoch_uuid);
   useEffect(()=>{if(more&&reveal)setExpanded(true);},[more,reveal]);
   const content=<>
-    {(ready?page.data.epochs:[]).map((record,index)=>{const epoch=inclusionForEpoch?inclusionForEpoch(record):record,tags=source.readContext?incomingRowAnnotation(epoch):undefined;return <div key={epoch.epoch_uuid} className={`epoch-row cell-tree-epoch ${tags?'has-shared-tags':''} ${highlightedIds?.has(epoch.epoch_uuid)?'is-highlighted':''} ${focused===epoch.epoch_uuid?'active':''} ${targetIds.has(epoch.epoch_uuid)?'bulk-selected':''} ${epochIncluded(epoch,!!source.readContext)===false?'analysis-excluded':''}`}>
-      <button aria-description={tags} title={tags} disabled={navigationDisabled||page.loading} aria-current={focused===epoch.epoch_uuid?'true':undefined} aria-pressed={highlightedIds?highlightedIds.has(epoch.epoch_uuid):targetIds.has(epoch.epoch_uuid)||(!source.readContext&&!targets.length&&focused===epoch.epoch_uuid)} onMouseDown={event=>{if(event.shiftKey)event.preventDefault();}} onClick={event=>onSelect(event,{cellUuid:cell.cell_uuid,index:offset+index,uuid:epoch.epoch_uuid},epoch,page.data)} aria-label={`Inspect ${datedCellLabel(cell,true)} epoch ${offset+index+1}`}>
-        <strong>{offset+index+1}</strong>
-        <time>{epoch.start_time?.split(/[T ]/)[1]?.slice(0,8)||'—'}</time>
-        <span className="epoch-short-protocol" title={humanize(epoch.protocol_name?.split('.').at(-1))}>{humanize(epoch.protocol_name?.split('.').at(-1))||'—'}</span>
-      </button>
-      {source.readContext&&<><IncomingEpochSelect epoch={epoch} selected={targets} onSelect={setTargets} onToggle={event=>onSelect(event,{cellUuid:cell.cell_uuid,index:offset+index,uuid:epoch.epoch_uuid},epoch,page.data,true)} disabled={disabled||page.loading}/><TreeGroupTagButton showLabel label="Tag This Epoch" count={1} disabled={disabled||page.loading} onClick={event=>onTagEpoch(epoch,event)}/></>}
-      {onToggleInclusion&&<EpochInclusionToggle incoming={!!source.readContext} epoch={epoch} label={`${datedCellLabel(cell,true)} epoch ${offset+index+1}`} disabled={disabled||page.loading} onToggle={onToggleInclusion}/>}
-    </div>;})}
+    {ready&&page.data.epochs.map((record,index)=>{
+      const epoch=inclusionForEpoch?inclusionForEpoch(record):record;
+      return <EpochRow key={epoch.epoch_uuid} epoch={epoch} page={page.data} index={offset+index}
+        cellUuid={cell.cell_uuid} cellLabel={datedCellLabel(cell,true)} incoming={!!source.readContext}
+        active={focused===epoch.epoch_uuid} highlighted={highlightedIds?.has(epoch.epoch_uuid)}
+        selected={targetIds.has(epoch.epoch_uuid)} targets={targets.length?targets:NO_IDS}
+        disabled={disabled} navigationDisabled={navigationDisabled}
+        onSelect={onSelect} setTargets={setTargets} onTagEpoch={onTagEpoch} onToggleInclusion={onToggleInclusion}/>;
+    })}
     {more&&(expanded||offset<restoreOffset||reveal)?<MemoCellEpochPage rowRegistry={rowRegistry} highlightedEpochs={highlightedEpochs} cell={cell} offset={offset+pageSize} restoreOffset={restoreOffset} onFrontier={onFrontier} expected={expected??receipt} onFault={onFault} revealEpoch={reveal?revealEpoch:null} seen={childSeen} source={source} revision={revision} pageReads={pageReads} focused={focused} onFocus={onFocus} targets={targets} onSelect={onSelect} disabled={disabled} navigationDisabled={navigationDisabled} onToggleInclusion={onToggleInclusion} inclusionForEpoch={inclusionForEpoch} setTargets={setTargets} onTagEpoch={onTagEpoch}/>:more&&<button ref={tail} className="epoch-load-more" disabled={navigationDisabled} onFocus={()=>{if(!navigationDisabled)setExpanded(true);}} onClick={()=>setExpanded(true)}>Load more epochs</button>}
 
   </>;
