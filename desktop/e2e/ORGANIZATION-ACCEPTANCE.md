@@ -936,6 +936,15 @@ event completion rather than sleeps or browser-wide network idle. The observer
 stays attached after a fence resolves. The fence proves only completion of the
 observed request set, not that no future request can begin.
 
+On version 3 mask reopen only, reuse the baseline reopened root, route, session,
+source and exact trace checks before Project overview, protocol, Inspect and
+Split tree and at the mask focus, Previous Epochs page, leaf and focus-ready
+fences. Each existing mask completion check shares its five-second budget
+with the 400 ms quiet interval for delayed neighbor warming. Include newly
+initiated mask reads and require both terminal and decoded body completion.
+Cache hits need no request. Mask lifecycle ownership, action labels, terminal
+order and all navigation failures remain in force even on same-document routes.
+
 Cancellation (including ERR_ABORTED), missing bodies, invalid JSON, oversized
 bodies, timeouts, pending reads losing their page/session, and navigation/closure
 while reads remain pending are permanent failures. Old-owner requests cannot be

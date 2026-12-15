@@ -538,8 +538,12 @@ class Acceptance {
           initiated_order:++this.observationOrder,action_label:this.maskObservationLabel,action_sequence:this.maskFenceSequence,
           mask_lifecycle:this.mask===true});
         if(this.reopenTraces&&row.path.endsWith('/trace')&&!row.controller_read){
-          row.reopen_trace=true;row.action_label=this.reopenTraces.action;
-          row.action_sequence=this.receipt.reopen_trace_fences.length;
+          // The mask observer retains its own terminal events, order and labels.
+          if(row.mask_lifecycle)row.mask_reopen_trace=true;
+          else{
+            row.reopen_trace=true;row.action_label=this.reopenTraces.action;
+            row.action_sequence=this.receipt.reopen_trace_fences.length;
+          }
           this.reopenTraces.rows.push(row);
         }
         if(row.mask_lifecycle) {
@@ -572,7 +576,7 @@ class Acceptance {
         this.checkMaskReadOwners();
         if(state)state.body_settled=true;
         provenance.body_settled_order=++this.observationOrder;
-        if(provenance.reopen_trace){
+        if(provenance.reopen_trace||provenance.mask_reopen_trace){
           this.verifyReopenTrace(provenance,value);
           provenance.trace_verified=true;
         }
@@ -734,8 +738,9 @@ class Acceptance {
   }
   async bindRenderer(projectName,baselineReopen=false) {
     this.page=await this.app.firstWindow({timeout:this.budget(45000),projectName});
-    if(baselineReopen){
-      await this.bindLaunchSession();
+    if(baselineReopen)await this.bindLaunchSession();
+    const maskReopen=this.mask&&this.gate?.version===3&&this.firstSession&&!this.reopenTraces&&!this.boundary;
+    if(baselineReopen||maskReopen){
       assert.ok(this.session&&this.session!==this.firstSession);
       this.reopenTraces={project:this.project,path:this.projectPath,session:this.session,rows:[],action:'restore'};
       this.receipt.reopen_trace_fences=[];
@@ -897,6 +902,10 @@ class Acceptance {
   async settleReopenTraces(action,timeout=5000) {
     // Inspector schedules neighbor reads after 180 ms. Cache hits need no request.
     const run=this.reopenTraces,limit=this.budget(Math.min(timeout,5000)),end=performance.now()+limit;
+    if(this.mask){
+      const label=action.includes('mask-')?action:'before-mask-reopen-'+action;
+      await this.awaitObservedReads(label,{timeout:limit});
+    }
     let sequence,settled;
     const checkOwner=()=>{
       assert.ok(performance.now()<end,'Reopened trace deadline');
@@ -911,10 +920,13 @@ class Acceptance {
       const url=run.page.url();
       assert.ok(url===run.initial||run.routes.includes(url),'Reopened document address changed');
     };
+    const remainingBudget=this.mask?Math.floor(end-performance.now()):limit;
+    assert.ok(remainingBudget>0,'Reopened trace deadline');
     await this.poll(async()=>{
       checkOwner();
-      let pending=false;
+      let pending=this.mask&&[...this.maskRequestStates.values()].some(state=>!this.maskReadComplete(state));
       for(const row of run.rows){
+        if(this.mask)assert.ok(this.maskRequestStates.get(row.request_id)?.row===row,'Missing mask trace lifecycle');
         assert.ok(row.observer_page===run.page&&row.owner_token===run.owner&&row.session_id===run.session&&
           new URL(row.url).origin===run.origin&&row.terminal!=='failed','Reopened trace owner or transport changed');
         if(row.terminal!=='finished'||!row.trace_verified)pending=true;
@@ -932,7 +944,7 @@ class Acceptance {
       if(run.action!=='restore')assert.ok(run.page.url()===run.routes[run.action==='overview'?0:1],
         'Reopened destination differs from action');
       return sequence===this.requestSequence;
-    },{timeout:limit});
+    },{timeout:remainingBudget});
     checkOwner();
     assert.equal(sequence,this.requestSequence);
     run.action=action;
@@ -1153,21 +1165,25 @@ class Acceptance {
     });
     return {project_uuid:this.project,protocol_uuid:this.protocol,profile_uuid:this.profile,query_revision:page.query_revision,epochs};
   }
+  async maskFocusFence(label) {
+    if(this.reopenTraces)return this.settleReopenTraces(label);
+    return this.awaitObservedReads(label);
+  }
   async focusMaskEpoch(n,included) {
-    await this.awaitObservedReads('before-mask-focus');
+    await this.maskFocusFence('before-mask-focus');
     const id=this.oracle.epochs[n].uuid;
     const tree=await this.waitForHierarchyReady();
     if(n<60&&await tree.locator('[data-epoch-uuid="'+this.oracle.epochs[60].uuid+'"]').isVisible()) {
-      await this.awaitObservedReads('before-mask-previous-page');
+      await this.maskFocusFence('before-mask-previous-page');
       await tree.getByRole('button',{name:'Previous Epochs page',exact:true}).click();
     }
     await this.expandTo(id);
-    await this.awaitObservedReads('before-mask-leaf-click');
+    await this.maskFocusFence('before-mask-leaf-click');
     await tree.locator('[data-epoch-uuid="'+id+'"]').click();
     await this.poll(async()=>JSON.stringify(await this.selectedOnPage())===JSON.stringify([id]));
     const box=this.page.getByRole('checkbox',{name:'Include in export',exact:true});
     await this.poll(async()=>await box.isVisible()&&await box.isEnabled()&&await box.isChecked()===included);
-    await this.awaitObservedReads('mask-focus-ready');
+    await this.maskFocusFence('mask-focus-ready');
     return box;
   }
   async curateMask(n,changes) {
@@ -1332,16 +1348,20 @@ class Acceptance {
     return {writes:this.maskWrites,refusals,excluded_ordinals:[59,61],reviewed_ordinals:[0]};
   }
   async maskReopen() {
-    await this.reopenProject();
-    this.snapshots.reopened=await this.maskSnapshot();
-    assert.deepEqual(this.snapshots.reopened,{...this.snapshots.after,query_revision:this.snapshots.reopened.query_revision});
-    this.reopened=true;await this.openInspection();
-    for(const n of [59,61])await this.focusMaskEpoch(n,false);
-    await this.focusMaskEpoch(0,true);
-    await this.page.getByText('Optional review marker · Reviewed',{exact:true}).waitFor();
-    await this.saveMask('mixed-reopened.json');
-    await this.projectOwnership();
-    return {same_project_uuid:true,new_session:true,included:61,reviewed:1};
+    try{
+      await this.reopenProject();
+      this.snapshots.reopened=await this.maskSnapshot();
+      assert.deepEqual(this.snapshots.reopened,{...this.snapshots.after,query_revision:this.snapshots.reopened.query_revision});
+      this.reopened=true;await this.openInspection();
+      for(const n of [59,61])await this.focusMaskEpoch(n,false);
+      await this.focusMaskEpoch(0,true);
+      await this.page.getByText('Optional review marker · Reviewed',{exact:true}).waitFor();
+      await this.saveMask('mixed-reopened.json');
+      await this.projectOwnership();
+      return {same_project_uuid:true,new_session:true,included:61,reviewed:1};
+    }finally{
+      if(this.reopenTraces?.root)await this.reopenTraces.root.dispose();
+    }
   }
   async maskReadback(phase) {
     await this.recheckBindings();assert.deepEqual(this.receipt.failures,[]);

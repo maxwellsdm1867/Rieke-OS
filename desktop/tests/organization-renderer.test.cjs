@@ -854,7 +854,7 @@ test('stalled failed-launch descriptor cannot trigger frame access after Quit',a
 });
 
 
-async function baselineTraceFixture(mode) {
+async function baselineTraceFixture(mode,mask=false) {
   let now=0;
   const a=acceptance({clock:class extends Date {static now(){return now;}}}),page=observedPage(),origin='http://127.0.0.1:5000',actions=[];
   const epoch={uuid:'epoch',ordinal:62,stream_uuid:'stream'};
@@ -884,7 +884,11 @@ async function baselineTraceFixture(mode) {
       return fn(root,prior);
     }
   }:{first:()=>button('protocol')};
-  await a.bindRenderer(undefined,true);
+  if(mask){
+    Object.assign(a,{mask:true,gate:{version:3},maskObservationLabel:'mask-reopen',assertActive:()=>{}});
+    await a.bindLaunchSession();
+  }
+  await a.bindRenderer(undefined,!mask);
   await a.bindReopenDocument();
   const request={method:()=>'GET',isNavigationRequest:()=>false,url:()=>(mode==='origin'?origin+'1':origin)+
     '/api/epochs/epoch/trace?stream_uuid=stream&start=0&count='+(mode==='query'?255:256)};
@@ -897,15 +901,26 @@ async function baselineTraceFixture(mode) {
   let finish;
   const response={request:()=>request,status:()=>mode==='status'?500:200,
     json:()=>new Promise((resolve,reject)=>{finish=()=>mode==='body'?reject(Error('No data found for resource')):resolve(a.fixtureJSON.parse(JSON.stringify(value)));})};
+  response.body=async()=>Buffer.from(JSON.stringify(await response.json()));
   a.poll=async(fn,{timeout})=>{
     assert.equal(timeout,5000);
     for(let i=0;i<=25;i++,now+=200){
       if(now===200&&mode!=='cache'){
-        page.emit('request',request);page.emit('response',response);
+        page.emit('request',request);
+        if(mode==='pending-navigation'){
+          history(current);page.emit('requestfailed',request);
+        }
+        page.emit('response',response);
+        if(mode==='pending-navigation'){finish();page.emit('requestfinished',request);}
         if(mode==='duplicate')page.emit('response',response);
       }
       if(now===400&&finish&&mode!=='no-body'&&mode!=='late-body'){finish();await new Promise(setImmediate);}
       if(now===600&&finish&&mode!=='no-terminal'){
+        if(mode==='late-tree'){
+          const tree={...request,url:()=>origin+'/api/tree-pages'};
+          page.emit('request',tree);
+          page.emit('response',{request:()=>tree,status:()=>200,body:async()=>Buffer.from('{}')});
+        }
         page.emit(mode==='failed'?'requestfailed':'requestfinished',request);
         if(mode==='page')a.page=observedPage();
         if(mode==='navigation'){root={};history(current);}
@@ -917,7 +932,7 @@ async function baselineTraceFixture(mode) {
     }
     throw Error('unsettled');
   };
-  return {a,actions,disposed:()=>disposed};
+  return {a,actions,disposed:()=>disposed,advance:ms=>{now+=ms;}};
 }
 for(const mode of ['cache','delayed','late-body'])test('baseline v2 guards reopened transitions '+mode,async()=>{
   const {a,actions}=await baselineTraceFixture(mode);
@@ -942,4 +957,46 @@ for(const [mode,reason] of [['document','document navigation requested'],['reloa
     await assert.rejects(a.reopen(),error=>error.message==='Reopened '+reason);
     assert.equal(actions.length,mode==='query-change'?2:1);
     assert.ok(disposed());
+  });
+
+for(const mode of ['cache','delayed','late-body'])test('mask v3 retains lifecycle through reopened trace transitions '+mode,async()=>{
+  const {a,actions}=await baselineTraceFixture(mode,true);
+  await a.openInspection();
+  assert.equal(actions[0][1],{cache:400,delayed:1000,'late-body':1200}[mode]);
+  for(const label of ['before-mask-focus','before-mask-previous-page','before-mask-leaf-click','mask-focus-ready'])
+    await a.maskFocusFence(label);
+  const labels=['before-mask-reopen-overview','before-mask-reopen-protocol','before-mask-reopen-inspect',
+    'before-mask-reopen-split-tree','before-mask-focus','before-mask-previous-page','before-mask-leaf-click','mask-focus-ready'];
+  assert.deepEqual(Array.from(a.receipt.mask_observation_fences,f=>f.label),labels);
+  assert.equal(a.receipt.reopen_trace_fences.length,labels.length);
+  if(mode!=='cache'){
+    const state=a.maskRequestStates.get(1);
+    assert.ok(a.maskReadComplete(state)&&state.row.trace_verified);
+    assert.equal(state.row.action_label,labels[0]);assert.equal(state.row.action_sequence,1);
+    assert.equal(a.observationOrder,4);
+  }
+});
+for(const mode of ['samples','source','query','status','session','page','no-terminal','no-body','failed','late-tree','pending-navigation'])
+  test('mask v3 retains reopened refusal before navigation '+mode,async()=>{
+    const {a,actions}=await baselineTraceFixture(mode,true);
+    await assert.rejects(a.openInspection());assert.deepEqual(actions,[]);
+    if(mode==='pending-navigation'){
+      await Promise.all(a.pending);
+      assert.deepEqual(Array.from(a.receipt.failures,f=>f.stage),['navigation-with-pending-read','request-failed']);
+      assert.ok(a.receipt.failures.every(f=>f.kind==='mask-request-observation'));
+      await assert.rejects(a.awaitObservedReads('late'));
+    }
+  });
+test('mask reopen completion and quiet share the same time budget',async()=>{
+  const {a,actions,advance}=await baselineTraceFixture('cache',true);
+  a.awaitObservedReads=async()=>advance(5000);
+  await assert.rejects(a.openInspection(),/Reopened trace deadline/);assert.deepEqual(actions,[]);
+});
+for(const [version,mask,firstSession] of [[1,false,'first'],[2,false,undefined],[3,true,undefined],[5,false,'first']])
+  test('mask trace settlement stays off outside version 3 reopen '+version,async()=>{
+    const a=acceptance(),page=observedPage();
+    Object.assign(a,{gate:{version},mask,firstSession,session:'second',
+      app:{firstWindow:async()=>page,verifyRendererSecurity:async()=>{}}});
+    await a.bindRenderer();
+    assert.equal(a.reopenTraces,undefined);assert.equal(a.receipt.reopen_trace_fences,undefined);
   });
